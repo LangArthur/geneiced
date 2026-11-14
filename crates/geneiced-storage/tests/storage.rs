@@ -9,7 +9,7 @@ use futures_executor::block_on;
 use geneiced_core::generator::{GeneratorConfig, generate};
 use geneiced_core::{
     Date, Event, EventKind, EventPlace, FamilyTree, Language, Operation, ParentSlot, Participants,
-    Person, PersonId, Place, Settings, Sex, ThemePreference,
+    Person, PersonId, Place, Settings, Sex, ThemePreference, TreeSettings,
 };
 use geneiced_storage::{Library, StorageError, TreeState, UnavailableReason};
 
@@ -285,6 +285,33 @@ fn settings_round_trip_and_default() {
     settings.theme = None;
     library.save_settings(&settings).unwrap();
     assert_eq!(library.load_settings(defaults).unwrap().theme, None);
+}
+
+#[test]
+fn tree_view_options_are_saved_with_the_tree() {
+    let dir = tempfile::tempdir().unwrap();
+    let library = library(dir.path());
+    let opened = library
+        .create_tree(
+            "Test",
+            person(PersonId::from_raw(0), "Ilda", "Corbel", Sex::Female),
+        )
+        .unwrap();
+    assert_eq!(opened.settings, TreeSettings::default());
+    let mut settings = TreeSettings::default();
+    settings.set_max_generations(Some(7));
+    block_on(opened.autosaver.save_settings(settings)).unwrap();
+    let id = opened.id.clone();
+    drop(opened);
+
+    let reopened = library.open_tree(&id).unwrap();
+    assert_eq!(reopened.settings.max_generations(), Some(7));
+    block_on(reopened.autosaver.save_settings(TreeSettings::default())).unwrap();
+    drop(reopened);
+    assert_eq!(
+        library.open_tree(&id).unwrap().settings,
+        TreeSettings::default()
+    );
 }
 
 #[test]

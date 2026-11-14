@@ -8,10 +8,11 @@ The requirements are described in [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ## Status
 
-Milestone 1 (foundations) is done: data model, SQLite storage with migrations
-and autosave, application shell (menu bar, navigation bar, start-up flow,
-settings, notifications) and English and French localisation. The family tree
-view, editing, timeline, fan chart, statistics and GEDCOM export come next.
+Milestones 1 (foundations) and 2 (family tree view) are done: data model,
+SQLite storage with migrations and autosave, application shell, English and
+French localisation, and the family tree view with its cards, Sosa numbers,
+smooth panning and zooming, and search. Editing, the timeline, the fan chart,
+statistics and GEDCOM export come next.
 
 ## Building and running
 
@@ -42,13 +43,23 @@ unit-tested:
 
 | Crate | Content |
 | --- | --- |
-| `geneiced-core` | Data model, dates, validation, reversible operations, undo history, settings |
+| `geneiced-core` | Data model, dates, validation, reversible operations, undo history, settings, Sosa numbers, name search |
 | `geneiced-storage` | SQLite library, versioned schemas and migrations, autosave worker |
 | `geneiced-i18n` | English and French texts (Fluent), dates and names formatting |
+| `geneiced-layout` | Layout of the tree view, camera and smooth transitions |
 | `geneiced` | The iced application |
 
 Test data is always fictional. `geneiced-core` provides a generator of large
-fictional trees behind its `test-support` feature.
+fictional trees behind its `test-support` feature. To try the application on
+a large tree, write one into a separate library and start on it:
+
+```bash
+cargo run -p geneiced-storage --example generate_tree -- target/demo-library 12 85 10
+```
+
+```bash
+GENEICED_LIBRARY=target/demo-library cargo run --release
+```
 
 ## Licence
 

@@ -172,6 +172,13 @@ pub fn theme(preference: ThemePreference) -> Theme {
     Theme::custom_with_fn(name, base_palette(&extended), move |_| extended)
 }
 
+/// Style of secondary text widgets.
+pub fn muted(theme: &Theme) -> iced::widget::text::Style {
+    iced::widget::text::Style {
+        color: Some(muted_text(theme)),
+    }
+}
+
 /// Secondary text (help, subtitles), readable on every surface.
 pub fn muted_text(theme: &Theme) -> Color {
     if theme.extended_palette().is_dark {
@@ -246,6 +253,139 @@ pub fn banner(theme: &Theme) -> container::Style {
         background: Some(palette.warning.base.color.into()),
         text_color: Some(palette.warning.base.text),
         ..container::Style::default()
+    }
+}
+
+/// Colours of the tree view, drawn on a canvas rather than with widgets.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TreeColors {
+    pub canvas: Color,
+    pub card: Color,
+    pub text: Color,
+    pub muted: Color,
+    pub line: Color,
+    /// Ring around the selected person's card.
+    pub selected: Color,
+    /// Border of the card under the pointer.
+    pub hovered: Color,
+    /// Card borders by sex. Blue and pink are not part of the palette.
+    pub male: Color,
+    pub female: Color,
+    pub unknown: Color,
+    /// Text drawn on the sex colours.
+    pub on_sex: Color,
+    /// Marker of repeated nodes.
+    pub repeated: Color,
+    pub on_repeated: Color,
+    /// Shadow under the cards.
+    pub shadow: Color,
+}
+
+impl TreeColors {
+    pub fn sex(&self, sex: geneiced_core::Sex) -> Color {
+        match sex {
+            geneiced_core::Sex::Male => self.male,
+            geneiced_core::Sex::Female => self.female,
+            geneiced_core::Sex::Unknown => self.unknown,
+        }
+    }
+}
+
+pub fn tree_colors(theme: &Theme) -> TreeColors {
+    let palette = theme.extended_palette();
+    if palette.is_dark {
+        TreeColors {
+            canvas: n(2),
+            card: n(3),
+            text: n(8),
+            muted: n(6),
+            line: n(5),
+            selected: p(6),
+            hovered: p(7),
+            male: iced::color!(0x6E9EFF),
+            female: iced::color!(0xF28AC0),
+            unknown: n(6),
+            on_sex: n(1),
+            repeated: palette.warning.base.color,
+            on_repeated: palette.warning.base.text,
+            shadow: Color::from_rgba(0.0, 0.0, 0.0, 0.35),
+        }
+    } else {
+        TreeColors {
+            canvas: n(8),
+            card: n(8),
+            text: n(2),
+            muted: n(4),
+            line: n(5),
+            selected: p(4),
+            hovered: p(5),
+            male: iced::color!(0x1D4ED8),
+            female: iced::color!(0xAD1457),
+            unknown: n(4),
+            on_sex: n(8),
+            repeated: palette.warning.base.color,
+            on_repeated: palette.warning.base.text,
+            shadow: Color::from_rgba(0.0, 0.0, 0.0, 0.18),
+        }
+    }
+}
+
+/// Surface of a person's default picture: their sex colour, faded into the
+/// card.
+pub fn picture_background(colors: &TreeColors, sex: geneiced_core::Sex) -> Color {
+    let tint = colors.sex(sex);
+    let card = colors.card;
+    let mix = |a: f32, b: f32| a * 0.2 + b * 0.8;
+    Color::from_rgb(
+        mix(tint.r, card.r),
+        mix(tint.g, card.g),
+        mix(tint.b, card.b),
+    )
+}
+
+/// Text buttons that look like links, for example the relatives listed on a
+/// full card.
+pub fn link(theme: &Theme, status: button::Status) -> button::Style {
+    let palette = theme.extended_palette();
+    let color = if palette.is_dark { p(7) } else { p(3) };
+    let background = match status {
+        button::Status::Hovered | button::Status::Pressed => {
+            Some(palette.background.neutral.color.into())
+        }
+        _ => None,
+    };
+    button::Style {
+        background,
+        text_color: color,
+        border: Border {
+            radius: 4.0.into(),
+            ..Border::default()
+        },
+        ..button::Style::default()
+    }
+}
+
+/// The highlighted entry of a list, such as the search result chosen with the
+/// arrow keys.
+pub fn list_entry(highlighted: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
+    move |theme, status| {
+        let palette = theme.extended_palette();
+        let background = match (highlighted, status) {
+            (true, _) => Some(palette.primary.weak),
+            (false, button::Status::Hovered | button::Status::Pressed) => {
+                Some(palette.background.neutral)
+            }
+            (false, _) => None,
+        };
+        button::Style {
+            background: background.map(|pair| pair.color.into()),
+            text_color: background.map_or(palette.background.weak.text, |pair| pair.text),
+            border: Border {
+                radius: 6.0.into(),
+                ..Border::default()
+            },
+            ..button::Style::default()
+        }
     }
 }
 
@@ -352,6 +492,31 @@ mod tests {
                 let ratio = contrast(surface.color, muted);
                 assert!(ratio >= 4.5, "{preference:?}: contrast {ratio:.2}");
             }
+        }
+    }
+
+    #[test]
+    fn tree_view_text_meets_wcag_aa() {
+        for preference in ThemePreference::ALL {
+            let theme = theme(preference);
+            let colors = tree_colors(&theme);
+            let pairs = [
+                ("text", colors.card, colors.text),
+                ("muted", colors.card, colors.muted),
+                ("male", colors.male, colors.on_sex),
+                ("female", colors.female, colors.on_sex),
+                ("unknown", colors.unknown, colors.on_sex),
+                ("repeated", colors.repeated, colors.on_repeated),
+            ];
+            for (name, background, text) in pairs {
+                let ratio = contrast(background, text);
+                assert!(ratio >= 4.5, "{preference:?} {name}: contrast {ratio:.2}");
+            }
+            // Links on panels.
+            let link = link(&theme, button::Status::Active).text_color;
+            let panel = theme.extended_palette().background.weak.color;
+            let ratio = contrast(panel, link);
+            assert!(ratio >= 4.5, "{preference:?} link: contrast {ratio:.2}");
         }
     }
 

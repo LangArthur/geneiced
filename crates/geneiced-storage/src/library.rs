@@ -14,7 +14,7 @@
 use std::fmt;
 use std::path::{Path, PathBuf};
 
-use geneiced_core::{FamilyTree, Language, Person, Settings, ThemePreference};
+use geneiced_core::{FamilyTree, Language, Person, Settings, ThemePreference, TreeSettings};
 use rusqlite::{Connection, OptionalExtension, params};
 use uuid::Uuid;
 
@@ -99,6 +99,8 @@ pub struct TreeSummary {
 pub struct OpenedTree {
     pub id: TreeId,
     pub tree: FamilyTree,
+    /// View options saved with the tree.
+    pub settings: TreeSettings,
     pub autosaver: Autosaver,
     pub pictures_dir: PathBuf,
 }
@@ -239,6 +241,7 @@ impl Library {
         }
         let connection = tree_file::open(&path)?;
         let tree = tree_file::load(&connection)?;
+        let settings = tree_file::load_settings(&connection)?;
         let pictures_dir = dir.join(PICTURES_DIR);
         std::fs::create_dir_all(&pictures_dir)
             .map_err(|source| StorageError::io(&pictures_dir, source))?;
@@ -250,6 +253,7 @@ impl Library {
         Ok(OpenedTree {
             id: id.clone(),
             tree,
+            settings,
             autosaver,
             pictures_dir,
         })

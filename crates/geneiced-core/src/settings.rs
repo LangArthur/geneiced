@@ -1,4 +1,5 @@
-//! User preferences, shared by all the trees of the library.
+//! User preferences, shared by all the trees of the library, and the view
+//! options of each tree.
 
 use crate::history::History;
 
@@ -87,6 +88,33 @@ impl Default for Settings {
     }
 }
 
+/// View options of one tree, saved in the tree's file. They are not part of
+/// the tree's data: changing them is not an undoable action.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct TreeSettings {
+    /// Maximum number of ancestor generations shown above the selected
+    /// person in the tree view; `None` shows them all.
+    max_generations: Option<u32>,
+}
+
+impl TreeSettings {
+    pub const MAX_GENERATIONS_RANGE: std::ops::RangeInclusive<u32> = 1..=999;
+
+    pub fn max_generations(&self) -> Option<u32> {
+        self.max_generations
+    }
+
+    /// Sets the generation limit, clamped to [`Self::MAX_GENERATIONS_RANGE`].
+    pub fn set_max_generations(&mut self, limit: Option<u32>) {
+        self.max_generations = limit.map(|limit| {
+            limit.clamp(
+                *Self::MAX_GENERATIONS_RANGE.start(),
+                *Self::MAX_GENERATIONS_RANGE.end(),
+            )
+        });
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -119,5 +147,19 @@ mod tests {
         assert_eq!(settings.undo_history_size(), 500);
         settings.set_undo_history_size(42);
         assert_eq!(settings.undo_history_size(), 42);
+    }
+
+    #[test]
+    fn generation_limit_is_clamped() {
+        let mut settings = TreeSettings::default();
+        assert_eq!(settings.max_generations(), None);
+        settings.set_max_generations(Some(0));
+        assert_eq!(settings.max_generations(), Some(1));
+        settings.set_max_generations(Some(5_000));
+        assert_eq!(settings.max_generations(), Some(999));
+        settings.set_max_generations(Some(12));
+        assert_eq!(settings.max_generations(), Some(12));
+        settings.set_max_generations(None);
+        assert_eq!(settings.max_generations(), None);
     }
 }

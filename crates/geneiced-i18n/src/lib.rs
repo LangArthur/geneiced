@@ -8,7 +8,7 @@ use std::borrow::Cow;
 
 use fluent_bundle::concurrent::FluentBundle;
 use fluent_bundle::{FluentArgs, FluentResource, FluentValue};
-use geneiced_core::{CommandKind, Date, Language, PartialDate, Person, Qualifier, Sex};
+use geneiced_core::{CommandKind, Date, EventKind, Language, PartialDate, Person, Qualifier, Sex};
 use unic_langid::{LanguageIdentifier, langid};
 
 mod messages;
@@ -220,6 +220,20 @@ impl Localizer {
         })
     }
 
+    /// Name of an event type: built-in types are translated, custom types
+    /// keep the name the user gave them (`custom_name`).
+    pub fn event_kind(&self, kind: EventKind, custom_name: Option<&str>) -> String {
+        match kind {
+            EventKind::Birth => self.text(msg::EVENT_BIRTH),
+            EventKind::Baptism => self.text(msg::EVENT_BAPTISM),
+            EventKind::Marriage => self.text(msg::EVENT_MARRIAGE),
+            EventKind::Death => self.text(msg::EVENT_DEATH),
+            EventKind::Custom(_) => {
+                custom_name.map_or_else(|| self.text(msg::UNKNOWN), str::to_owned)
+            }
+        }
+    }
+
     /// A person's name on one line: their first names and last name, the
     /// known ones only, or "Unknown" when none is known.
     pub fn person_name(&self, person: &Person) -> String {
@@ -268,7 +282,7 @@ mod tests {
     fn every_message_formats_without_errors() {
         let args: Vec<(&str, FluentValue<'_>)> = [
             "tree", "error", "name", "action", "reason", "path", "month", "year", "date", "start",
-            "end",
+            "end", "number", "names", "place", "source",
         ]
         .into_iter()
         .map(|name| (name, FluentValue::from("x")))
@@ -326,13 +340,13 @@ mod tests {
     fn plurals_follow_each_language() {
         let en = Localizer::new(Language::English);
         let fr = Localizer::new(Language::French);
-        let count = |localizer: &Localizer, n: usize| {
-            localizer.format(msg::TREE_PAGE_PERSONS, &[("count", n.into())])
+        let children = |localizer: &Localizer, n: usize| {
+            localizer.format(msg::FULL_CARD_CHILDREN, &[("count", n.into())])
         };
-        assert_eq!(count(&en, 1), "1 person");
-        assert_eq!(count(&en, 0), "0 persons");
-        assert_eq!(count(&fr, 0), "0 personne");
-        assert_eq!(count(&fr, 3), "3 personnes");
+        assert_eq!(children(&en, 1), "Child");
+        assert_eq!(children(&en, 0), "Children");
+        assert_eq!(children(&fr, 0), "Enfant");
+        assert_eq!(children(&fr, 3), "Enfants");
     }
 
     #[test]
@@ -353,6 +367,18 @@ mod tests {
         assert_eq!(fr.person_name(&person), "Valbrume");
         person.first_names = vec!["Aube".into(), "Line".into()];
         assert_eq!(fr.person_name(&person), "Aube Line Valbrume");
+    }
+
+    #[test]
+    fn event_kinds_are_translated_except_custom_ones() {
+        let fr = Localizer::new(Language::French);
+        assert_eq!(fr.event_kind(EventKind::Baptism, None), "Baptême");
+        let custom = EventKind::Custom(geneiced_core::EventTypeId::from_raw(1));
+        assert_eq!(
+            fr.event_kind(custom, Some("Service militaire")),
+            "Service militaire"
+        );
+        assert_eq!(fr.event_kind(custom, None), "Inconnu");
     }
 
     #[test]

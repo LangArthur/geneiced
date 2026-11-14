@@ -64,12 +64,50 @@ sex-unknown-long = Unknown
 ## Pages
 
 page-not-available = This page will be available in a future version.
-tree-page-root = Root person: { $name }
-tree-page-persons = { $count ->
-    [one] { $count } person
-   *[other] { $count } persons
+
+## Family tree page
+
+tree-search-placeholder = Search a person…
+tree-search-no-results = No person found.
+tree-search-more-results = Only the first { $count } matches are listed: refine the search.
+tree-search-result-birth = Birth: { $date }
+tree-generations = Generations
+tree-generations-all = All
+tree-fit = Fit to screen
+tree-show-root = Root person
+tree-truncated = { $count ->
+    [one] The tree is too large to show completely: 1 generation is shown.
+   *[other] The tree is too large to show completely: { $count } generations are shown.
 }
-tree-page-placeholder = The tree view will be available in a future version.
+tree-unavailable = The tree cannot be shown.
+
+## Summary and full cards
+
+card-sosa = Sosa { $number }
+card-birth = b. { $date }
+card-death = d. { $date }
+full-card-married-name = Married name: { $name }
+full-card-nicknames = Nicknames: { $names }
+full-card-profession = Profession
+full-card-parents = Parents
+full-card-partners = { $count ->
+    [one] Partner
+   *[other] Partners
+}
+full-card-children = { $count ->
+    [one] Child
+   *[other] Children
+}
+full-card-events = Events
+full-card-no-events = No events recorded.
+full-card-notes = Notes
+full-card-place = Place: { $place }
+full-card-source = Source: { $source }
+full-card-with = With
+event-birth = Birth
+event-baptism = Baptism
+event-marriage = Marriage
+event-death = Death
 
 ## Settings
 
@@ -98,6 +136,7 @@ notify-create-failed = The tree could not be created: { $error }
 notify-list-failed = The trees could not be listed: { $error }
 notify-settings-failed = The settings could not be saved: { $error }
 notify-tree-created = The tree “{ $name }” was created.
+notify-tree-settings-failed = The view options could not be saved: { $error }
 
 ## Errors, inserted into notifications
 

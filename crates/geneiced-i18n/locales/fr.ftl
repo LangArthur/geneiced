@@ -64,12 +64,49 @@ sex-unknown-long = Inconnu
 ## Pages
 
 page-not-available = Cette page sera disponible dans une prochaine version.
-tree-page-root = Personne racine : { $name }
-tree-page-persons = { $count ->
-    [one] { $count } personne
-   *[other] { $count } personnes
+## Family tree page
+
+tree-search-placeholder = Rechercher une personne…
+tree-search-no-results = Aucune personne trouvée.
+tree-search-more-results = Seuls les { $count } premiers résultats sont listés : précisez la recherche.
+tree-search-result-birth = Naissance : { $date }
+tree-generations = Générations
+tree-generations-all = Toutes
+tree-fit = Ajuster à l’écran
+tree-show-root = Personne racine
+tree-truncated = { $count ->
+    [one] L’arbre est trop grand pour être affiché entièrement : 1 génération est affichée.
+   *[other] L’arbre est trop grand pour être affiché entièrement : { $count } générations sont affichées.
 }
-tree-page-placeholder = La vue de l’arbre sera disponible dans une prochaine version.
+tree-unavailable = L’arbre ne peut pas être affiché.
+
+## Summary and full cards
+
+card-sosa = Sosa { $number }
+card-birth = ° { $date }
+card-death = † { $date }
+full-card-married-name = Nom d’usage : { $name }
+full-card-nicknames = Surnoms : { $names }
+full-card-profession = Profession
+full-card-parents = Parents
+full-card-partners = { $count ->
+    [one] Conjoint
+   *[other] Conjoints
+}
+full-card-children = { $count ->
+    [one] Enfant
+   *[other] Enfants
+}
+full-card-events = Événements
+full-card-no-events = Aucun événement enregistré.
+full-card-notes = Notes
+full-card-place = Lieu : { $place }
+full-card-source = Source : { $source }
+full-card-with = Avec
+event-birth = Naissance
+event-baptism = Baptême
+event-marriage = Mariage
+event-death = Décès
 
 ## Settings
 
@@ -98,6 +135,7 @@ notify-create-failed = L’arbre n’a pas pu être créé : { $error }
 notify-list-failed = Les arbres n’ont pas pu être listés : { $error }
 notify-settings-failed = Les paramètres n’ont pas pu être enregistrés : { $error }
 notify-tree-created = L’arbre « { $name } » a été créé.
+notify-tree-settings-failed = Les options d’affichage n’ont pas pu être enregistrées : { $error }
 
 ## Errors, inserted into notifications
 

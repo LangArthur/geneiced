@@ -13,7 +13,7 @@ use std::sync::mpsc;
 use std::thread::JoinHandle;
 
 use futures_channel::oneshot;
-use geneiced_core::Operation;
+use geneiced_core::{Operation, TreeSettings};
 use rusqlite::Connection;
 
 use crate::error::{Result, StorageError};
@@ -25,6 +25,10 @@ enum Request {
         done: oneshot::Sender<Result<()>>,
     },
     Flush {
+        done: oneshot::Sender<Result<()>>,
+    },
+    SaveSettings {
+        settings: TreeSettings,
         done: oneshot::Sender<Result<()>>,
     },
 }
@@ -75,6 +79,18 @@ impl Autosaver {
     pub fn flush(&self) -> impl Future<Output = Result<()>> + Send + 'static {
         let (done, receiver) = oneshot::channel();
         self.send(Request::Flush { done });
+        Self::outcome(receiver)
+    }
+
+    /// Writes the view options of the tree. They are independent of the
+    /// tree's data, so they are written even when earlier changes are still
+    /// waiting to be saved. Requests are handled in order: the last one wins.
+    pub fn save_settings(
+        &self,
+        settings: TreeSettings,
+    ) -> impl Future<Output = Result<()>> + Send + 'static {
+        let (done, receiver) = oneshot::channel();
+        self.send(Request::SaveSettings { settings, done });
         Self::outcome(receiver)
     }
 
@@ -144,6 +160,13 @@ impl Worker {
                         .write_pending()
                         .and_then(|()| tree_file::checkpoint(&self.connection));
                     // The caller may have stopped waiting; nothing to do then.
+                    let _ = done.send(result);
+                }
+                Request::SaveSettings { settings, done } => {
+                    let result = tree_file::save_settings(&mut self.connection, &settings);
+                    if let Err(error) = &result {
+                        tracing::error!(path = %self.path.display(), %error, "saving the view options failed");
+                    }
                     let _ = done.send(result);
                 }
             }

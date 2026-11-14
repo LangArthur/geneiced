@@ -9,7 +9,7 @@ use iced::widget::{
 };
 use iced::{Alignment, Element, Length, Padding, Theme};
 
-use crate::app::{App, Dialog, Message, Page, TreeState, Workspace};
+use crate::app::{App, Dialog, Message, Page, TreeState};
 use crate::errors;
 use crate::icons;
 use crate::theme;
@@ -25,12 +25,6 @@ const TREE_LIST_HEIGHT: f32 = 420.0;
 
 fn bar_text(theme: &Theme) -> iced::Color {
     theme.extended_palette().background.weaker.text
-}
-
-fn muted(theme: &Theme) -> text::Style {
-    text::Style {
-        color: Some(theme::muted_text(theme)),
-    }
 }
 
 pub fn view(app: &App) -> Element<'_, Message> {
@@ -151,7 +145,7 @@ fn content(app: &App) -> Element<'_, Message> {
                 )),
                 text(errors::describe(l, &failure.error))
                     .size(13)
-                    .style(muted),
+                    .style(theme::muted),
             ]
             .spacing(12)
             .max_width(560),
@@ -164,7 +158,10 @@ fn content(app: &App) -> Element<'_, Message> {
             TreeState::Loading => center(text(l.text(msg::LOADING_TREE))).into(),
             TreeState::Closed { has_trees } => welcome(l, *has_trees),
             TreeState::Open(workspace) => match app.page() {
-                Page::FamilyTree => family_tree_page(l, workspace),
+                Page::FamilyTree => {
+                    crate::tree_page::view(&workspace.view, workspace.document.tree(), l)
+                        .map(Message::Tree)
+                }
                 page => placeholder_page(l, page),
             },
         }
@@ -205,35 +202,10 @@ fn welcome(l: &Localizer, has_trees: bool) -> Element<'_, Message> {
     center(
         column![
             text(l.text(msg::WELCOME_TITLE)).size(30),
-            text(l.text(msg::WELCOME_SUBTITLE)).style(muted),
+            text(l.text(msg::WELCOME_SUBTITLE)).style(theme::muted),
             actions,
         ]
         .spacing(16)
-        .align_x(Alignment::Center),
-    )
-    .into()
-}
-
-fn family_tree_page<'a>(l: &Localizer, workspace: &'a Workspace) -> Element<'a, Message> {
-    let tree = workspace.document.tree();
-    let root = tree
-        .person(tree.root())
-        .map(|person| l.person_name(person))
-        .unwrap_or_else(|| l.text(msg::UNKNOWN));
-    center(
-        column![
-            text(tree.name().to_owned()).size(28),
-            text(l.format(msg::TREE_PAGE_ROOT, &[("name", root.into())])),
-            text(l.format(
-                msg::TREE_PAGE_PERSONS,
-                &[("count", tree.person_count().into())]
-            ))
-            .style(muted),
-            text(l.text(msg::TREE_PAGE_PLACEHOLDER))
-                .size(13)
-                .style(muted),
-        ]
-        .spacing(10)
         .align_x(Alignment::Center),
     )
     .into()
@@ -243,7 +215,7 @@ fn placeholder_page(l: &Localizer, page: Page) -> Element<'_, Message> {
     center(
         column![
             text(l.text(page.title())).size(28),
-            text(l.text(msg::PAGE_NOT_AVAILABLE)).style(muted),
+            text(l.text(msg::PAGE_NOT_AVAILABLE)).style(theme::muted),
         ]
         .spacing(10)
         .align_x(Alignment::Center),
@@ -296,7 +268,7 @@ fn settings_page(app: &App) -> Element<'_, Message> {
             ],
         ))
         .size(13)
-        .style(muted),
+        .style(theme::muted),
     ]
     .spacing(6);
 
@@ -330,8 +302,12 @@ fn open_tree_dialog<'a>(
         _ => None,
     };
     let body: Element<'a, Message> = match listing {
-        None => text(l.text(msg::LOADING_LIBRARY)).style(muted).into(),
-        Some([]) => text(l.text(msg::OPEN_TREE_EMPTY)).style(muted).into(),
+        None => text(l.text(msg::LOADING_LIBRARY))
+            .style(theme::muted)
+            .into(),
+        Some([]) => text(l.text(msg::OPEN_TREE_EMPTY))
+            .style(theme::muted)
+            .into(),
         Some(trees) => {
             let entries = trees
                 .iter()

@@ -28,7 +28,7 @@ impl Schema {
 /// "GENT": a Geneiced tree.
 pub(crate) const TREE: Schema = Schema {
     application_id: 0x4745_4E54,
-    migrations: &[TREE_V1],
+    migrations: &[TREE_V1, TREE_V2],
 };
 
 /// "GENL": the library of a user (settings and last opened tree).
@@ -104,6 +104,15 @@ CREATE TABLE event (
 CREATE INDEX event_by_person ON event (person_id);
 CREATE INDEX event_by_partner ON event (partner_id) WHERE partner_id IS NOT NULL;
 CREATE INDEX event_by_date ON event (date_sort);
+"#;
+
+/// View options of the tree (for example the generation limit of the tree
+/// view), as key-value pairs.
+const TREE_V2: &str = r#"
+CREATE TABLE tree_setting (
+    key TEXT PRIMARY KEY NOT NULL,
+    value TEXT NOT NULL
+) STRICT, WITHOUT ROWID;
 "#;
 
 const LIBRARY_V1: &str = r#"
@@ -275,6 +284,40 @@ mod tests {
             )
             .unwrap();
         assert_eq!(has_ok, 0);
+    }
+
+    #[test]
+    fn version_1_trees_are_upgraded_with_a_backup() {
+        const TREE_AS_V1: Schema = Schema {
+            application_id: TREE.application_id,
+            migrations: &[TREE_V1],
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("tree.sqlite");
+        let mut connection = Connection::open(&path).unwrap();
+        migrate(&mut connection, &TREE_AS_V1, &path).unwrap();
+        connection
+            .execute_batch(
+                "INSERT INTO person (id, last_name, sex, profession, notes)
+                 VALUES (1, 'Corbel', 'F', '', '');
+                 INSERT INTO tree (id, name, root_person_id) VALUES (1, 'Kept', 1);",
+            )
+            .unwrap();
+
+        migrate(&mut connection, &TREE, &path).unwrap();
+        assert_eq!(version(&connection), 2);
+        let name: String = connection
+            .query_row("SELECT name FROM tree", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(name, "Kept");
+        connection
+            .execute(
+                "INSERT INTO tree_setting (key, value) VALUES ('max_generations', '5')",
+                [],
+            )
+            .unwrap();
+        let backup = Connection::open(dir.path().join("tree.sqlite.v1.bak")).unwrap();
+        assert_eq!(version(&backup), 1);
     }
 
     #[test]

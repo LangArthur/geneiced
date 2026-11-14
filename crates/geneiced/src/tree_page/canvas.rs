@@ -1,0 +1,557 @@
+//! Drawing of the tree view, and the pointer interactions on it.
+//!
+//! Only the cards and lines inside the viewport are drawn, and the level of
+//! detail drops when zooming out (no text, then plain blocks), so that panning
+//! and zooming stay smooth on huge trees.
+
+use geneiced_core::{FamilyTree, Sex};
+use geneiced_i18n::{Localizer, msg};
+use geneiced_layout::{Camera, NodeId, Rect, TreeLayout};
+use iced::advanced::mouse::Click;
+use iced::advanced::mouse::click::Kind;
+use iced::widget::canvas::{Action, Event, Frame, Geometry, Path, Program, Stroke, Text};
+use iced::{
+    Color, Font, Pixels, Point, Rectangle, Renderer, Size, Theme, Vector, alignment, mouse, window,
+};
+
+use super::labels::{BOLD, Labels};
+use super::metrics;
+use super::{Message, layout_size};
+use crate::pictures::Pictures;
+use crate::theme::{self, TreeColors};
+
+/// Below this zoom, card texts are unreadable: only the last name is drawn,
+/// in a larger font.
+pub(super) const TEXT_MIN_ZOOM: f32 = 0.45;
+/// Below this zoom, even the last name is unreadable and not drawn.
+pub(super) const NAME_MIN_ZOOM: f32 = 0.3;
+/// Below this zoom, cards are plain blocks.
+const DETAIL_MIN_ZOOM: f32 = 0.2;
+/// Zoom factor of one wheel notch.
+const WHEEL_STEP: f32 = 1.2;
+/// Pixels of a high-precision scroll counted as one notch.
+const PIXELS_PER_NOTCH: f32 = 50.0;
+
+/// The tree view drawn on a canvas.
+#[derive(Debug)]
+pub struct TreeCanvas<'a> {
+    pub layout: &'a TreeLayout,
+    pub tree: &'a FamilyTree,
+    pub camera: Camera,
+    pub labels: &'a Labels,
+    pub localizer: &'a Localizer,
+    pub pictures: &'a Pictures,
+    pub hovered: Option<NodeId>,
+    /// Changes whenever the layout is rebuilt, so that node identifiers kept
+    /// by the canvas are forgotten.
+    pub revision: u64,
+}
+
+#[derive(Debug, Default)]
+pub struct CanvasState {
+    size: Option<Size>,
+    revision: u64,
+    hovered: Option<NodeId>,
+    /// Last pointer position while the tree is dragged.
+    drag: Option<Point>,
+    last_click: Option<Click>,
+}
+
+impl TreeCanvas<'_> {
+    fn viewport(bounds: Rectangle) -> geneiced_layout::Size {
+        layout_size(bounds.size())
+    }
+
+    /// The node under a position of the viewport.
+    fn node_at(&self, position: Point, bounds: Rectangle) -> Option<NodeId> {
+        let point = self.camera.to_layout(
+            geneiced_layout::Point::new(position.x, position.y),
+            Self::viewport(bounds),
+        );
+        self.layout.node_at(point)
+    }
+
+    /// The repeated-node marker under a position of the viewport.
+    fn marker_at(&self, position: Point, bounds: Rectangle) -> Option<NodeId> {
+        if self.camera.zoom() < TEXT_MIN_ZOOM {
+            return None;
+        }
+        let point = self.camera.to_layout(
+            geneiced_layout::Point::new(position.x, position.y),
+            Self::viewport(bounds),
+        );
+        let area = Rect::new(point.x, point.y, 0.0, 0.0).expanded(metrics::PILL_HEIGHT);
+        self.layout.nodes_in(area).find(|id| {
+            self.layout.node(*id).is_some_and(|node| {
+                !self.layout.occurrences(node.person).is_empty()
+                    && repeated_marker(node.rect).contains(point)
+            })
+        })
+    }
+
+    fn hovered_at(&self, cursor: mouse::Cursor, bounds: Rectangle) -> Option<NodeId> {
+        cursor
+            .position_in(bounds)
+            .and_then(|position| self.node_at(position, bounds))
+    }
+}
+
+/// Rectangle of the repeated-node marker of a card, in layout units: a pill
+/// across the bottom edge, on the right.
+fn repeated_marker(card: Rect) -> Rect {
+    Rect::new(
+        card.right() - metrics::PADDING - metrics::MARKER_WIDTH,
+        card.bottom() - metrics::PILL_HEIGHT / 2.0,
+        metrics::MARKER_WIDTH,
+        metrics::PILL_HEIGHT,
+    )
+}
+
+impl Program<Message> for TreeCanvas<'_> {
+    type State = CanvasState;
+
+    fn update(
+        &self,
+        state: &mut CanvasState,
+        event: &Event,
+        bounds: Rectangle,
+        cursor: mouse::Cursor,
+    ) -> Option<Action<Message>> {
+        if state.revision != self.revision {
+            state.revision = self.revision;
+            state.hovered = None;
+            state.last_click = None;
+        }
+        // Checked on window events only, so that no pointer event is lost.
+        if matches!(event, Event::Window(_)) && state.size != Some(bounds.size()) {
+            state.size = Some(bounds.size());
+            return Some(Action::publish(Message::Viewport(bounds.size())));
+        }
+        match event {
+            Event::Mouse(mouse::Event::CursorMoved { .. }) => {
+                if let Some(last) = state.drag {
+                    let position = cursor.position()?;
+                    state.drag = Some(position);
+                    let delta = position - last;
+                    return Some(Action::publish(Message::Pan(delta)).and_capture());
+                }
+                self.publish_hover(state, cursor, bounds)
+            }
+            // The camera may have moved under a still pointer.
+            Event::Window(window::Event::RedrawRequested(_)) => {
+                if state.drag.is_some() {
+                    return None;
+                }
+                self.publish_hover(state, cursor, bounds)
+            }
+            Event::Mouse(mouse::Event::CursorLeft) => {
+                state.hovered.take()?;
+                Some(Action::publish(Message::Hover(None)))
+            }
+            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
+                let position = cursor.position_in(bounds)?;
+                if let Some(node) = self.marker_at(position, bounds) {
+                    return Some(Action::publish(Message::NextOccurrence(node)).and_capture());
+                }
+                let click = Click::new(position, mouse::Button::Left, state.last_click);
+                state.last_click = Some(click);
+                if click.kind() == Kind::Double
+                    && let Some(node) = self.node_at(position, bounds)
+                {
+                    state.drag = None;
+                    return Some(Action::publish(Message::SelectNode(node)).and_capture());
+                }
+                state.drag = cursor.position();
+                Some(Action::publish(Message::Pressed).and_capture())
+            }
+            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
+                state.drag.take()?;
+                Some(Action::capture())
+            }
+            Event::Mouse(mouse::Event::WheelScrolled { delta }) => {
+                let position = cursor.position_in(bounds)?;
+                let notches = match delta {
+                    mouse::ScrollDelta::Lines { y, .. } => *y,
+                    mouse::ScrollDelta::Pixels { y, .. } => y / PIXELS_PER_NOTCH,
+                };
+                if notches == 0.0 {
+                    return None;
+                }
+                let anchor = Vector::new(
+                    position.x - bounds.width / 2.0,
+                    position.y - bounds.height / 2.0,
+                );
+                Some(
+                    Action::publish(Message::Zoom {
+                        factor: WHEEL_STEP.powf(notches),
+                        anchor,
+                    })
+                    .and_capture(),
+                )
+            }
+            _ => None,
+        }
+    }
+
+    fn draw(
+        &self,
+        _state: &CanvasState,
+        renderer: &Renderer,
+        theme: &Theme,
+        bounds: Rectangle,
+        _cursor: mouse::Cursor,
+    ) -> Vec<Geometry> {
+        let colors = theme::tree_colors(theme);
+        let mut frame = Frame::new(renderer, bounds.size());
+        frame.fill_rectangle(Point::ORIGIN, bounds.size(), colors.canvas);
+
+        let viewport = Self::viewport(bounds);
+        let zoom = self.camera.zoom();
+        // Markers and rings overflow the cards a little.
+        let visible = self.camera.visible(viewport).expanded(metrics::PILL_HEIGHT);
+
+        let thickness = (metrics::LINE * zoom).max(1.0);
+        for segment in self.layout.segments_in(visible) {
+            let from = self.camera.to_screen(segment.from, viewport);
+            let to = self.camera.to_screen(segment.to, viewport);
+            let top_left = Point::new(
+                from.x.min(to.x) - thickness / 2.0,
+                from.y.min(to.y) - thickness / 2.0,
+            );
+            let size = Size::new(
+                (from.x - to.x).abs() + thickness,
+                (from.y - to.y).abs() + thickness,
+            );
+            frame.fill_rectangle(top_left, size, colors.line);
+        }
+
+        let selected = self.layout.selected();
+        for id in self.layout.nodes_in(visible) {
+            let Some(node) = self.layout.node(id) else {
+                continue;
+            };
+            let rect = self.camera.rect_to_screen(node.rect, viewport);
+            let card = Rectangle::new(
+                Point::new(rect.x, rect.y),
+                Size::new(rect.width, rect.height),
+            );
+            let sex = self
+                .tree
+                .person(node.person)
+                .map_or(Sex::Unknown, |person| person.sex);
+            let style = CardStyle {
+                colors: &colors,
+                sex,
+                selected: id == selected,
+                hovered: self.hovered == Some(id),
+                zoom,
+            };
+            if zoom < DETAIL_MIN_ZOOM {
+                draw_block(&mut frame, card, &style);
+                continue;
+            }
+            draw_card_body(&mut frame, card, &style, self.pictures);
+            if zoom < NAME_MIN_ZOOM {
+                continue;
+            }
+            if zoom < TEXT_MIN_ZOOM {
+                self.draw_overview_name(&mut frame, card, node.person, &colors, zoom);
+                continue;
+            }
+            self.draw_card_texts(&mut frame, card, node.person, &colors, zoom);
+            if let Some(sosa) = &node.sosa {
+                let label = self
+                    .localizer
+                    .format(msg::CARD_SOSA, &[("number", sosa.to_string().into())]);
+                draw_sosa(&mut frame, card, &label, &style);
+            }
+            let occurrences = self.layout.occurrences(node.person);
+            if let Some(position) = occurrences.iter().position(|other| *other == id) {
+                let label = format!("{}/{}", position + 1, occurrences.len());
+                let marker = self
+                    .camera
+                    .rect_to_screen(repeated_marker(node.rect), viewport);
+                draw_marker(&mut frame, marker, &label, &colors, zoom);
+            }
+        }
+        vec![frame.into_geometry()]
+    }
+
+    fn mouse_interaction(
+        &self,
+        state: &CanvasState,
+        bounds: Rectangle,
+        cursor: mouse::Cursor,
+    ) -> mouse::Interaction {
+        if state.drag.is_some() {
+            return mouse::Interaction::Grabbing;
+        }
+        match cursor.position_in(bounds) {
+            Some(position) if self.marker_at(position, bounds).is_some() => {
+                mouse::Interaction::Pointer
+            }
+            Some(_) => mouse::Interaction::Grab,
+            None => mouse::Interaction::default(),
+        }
+    }
+}
+
+impl TreeCanvas<'_> {
+    fn publish_hover(
+        &self,
+        state: &mut CanvasState,
+        cursor: mouse::Cursor,
+        bounds: Rectangle,
+    ) -> Option<Action<Message>> {
+        let hovered = self.hovered_at(cursor, bounds);
+        if hovered == state.hovered {
+            return None;
+        }
+        state.hovered = hovered;
+        Some(Action::publish(Message::Hover(hovered)))
+    }
+
+    fn draw_overview_name(
+        &self,
+        frame: &mut Frame,
+        card: Rectangle,
+        person: geneiced_core::PersonId,
+        colors: &TreeColors,
+        zoom: f32,
+    ) {
+        let Some(texts) = self.labels.get(person) else {
+            return;
+        };
+        frame.fill_text(Text {
+            content: texts.overview_name.clone(),
+            position: Point::new(card.x + metrics::TEXT_X * zoom, card.center_y()),
+            max_width: f32::INFINITY,
+            color: colors.text,
+            size: Pixels(metrics::OVERVIEW_NAME_SIZE * zoom),
+            font: BOLD,
+            align_x: iced::advanced::text::Alignment::Left,
+            align_y: alignment::Vertical::Center,
+            ..Text::default()
+        });
+    }
+
+    fn draw_card_texts(
+        &self,
+        frame: &mut Frame,
+        card: Rectangle,
+        person: geneiced_core::PersonId,
+        colors: &TreeColors,
+        zoom: f32,
+    ) {
+        let Some(texts) = self.labels.get(person) else {
+            return;
+        };
+        let x = card.x + metrics::TEXT_X * zoom;
+        let lines = [
+            (
+                &texts.last_name,
+                metrics::NAME_Y,
+                metrics::NAME_SIZE,
+                BOLD,
+                colors.text,
+            ),
+            (
+                &texts.first_names,
+                metrics::FIRST_NAMES_Y,
+                metrics::FIRST_NAMES_SIZE,
+                Font::DEFAULT,
+                colors.text,
+            ),
+            (
+                &texts.birth,
+                metrics::BIRTH_Y,
+                metrics::DATE_SIZE,
+                Font::DEFAULT,
+                colors.muted,
+            ),
+            (
+                &texts.death,
+                metrics::DEATH_Y,
+                metrics::DATE_SIZE,
+                Font::DEFAULT,
+                colors.muted,
+            ),
+        ];
+        for (content, y, size, font, color) in lines {
+            frame.fill_text(Text {
+                content: content.clone(),
+                position: Point::new(x, card.y + y * zoom),
+                max_width: f32::INFINITY,
+                color,
+                size: Pixels(size * zoom),
+                font,
+                align_x: iced::advanced::text::Alignment::Left,
+                align_y: alignment::Vertical::Top,
+                ..Text::default()
+            });
+        }
+    }
+}
+
+struct CardStyle<'a> {
+    colors: &'a TreeColors,
+    sex: Sex,
+    selected: bool,
+    hovered: bool,
+    zoom: f32,
+}
+
+/// Far away: a block in the sex colour, ringed when selected.
+fn draw_block(frame: &mut Frame, card: Rectangle, style: &CardStyle<'_>) {
+    if style.selected {
+        let ring = 6.0 * style.zoom.max(0.5);
+        frame.fill_rectangle(
+            Point::new(card.x - ring, card.y - ring),
+            Size::new(card.width + 2.0 * ring, card.height + 2.0 * ring),
+            style.colors.selected,
+        );
+    }
+    frame.fill_rectangle(card.position(), card.size(), style.colors.sex(style.sex));
+}
+
+fn draw_card_body(frame: &mut Frame, card: Rectangle, style: &CardStyle<'_>, pictures: &Pictures) {
+    let zoom = style.zoom;
+    let colors = style.colors;
+    let radius = metrics::RADIUS * zoom;
+    if style.selected {
+        let gap = 5.0 * zoom;
+        let ring = Path::rounded_rectangle(
+            Point::new(card.x - gap, card.y - gap),
+            Size::new(card.width + 2.0 * gap, card.height + 2.0 * gap),
+            (radius + gap).into(),
+        );
+        frame.stroke(
+            &ring,
+            Stroke::default()
+                .with_color(colors.selected)
+                .with_width(3.0 * zoom),
+        );
+    }
+    let shadow = Path::rounded_rectangle(
+        Point::new(card.x, card.y + 3.0 * zoom),
+        card.size(),
+        radius.into(),
+    );
+    frame.fill(&shadow, colors.shadow);
+    let body = Path::rounded_rectangle(card.position(), card.size(), radius.into());
+    frame.fill(&body, colors.card);
+    let (border_color, border_width) = if style.hovered {
+        (colors.hovered, metrics::BORDER_HOVERED)
+    } else {
+        (colors.sex(style.sex), metrics::BORDER)
+    };
+    frame.stroke(
+        &body,
+        Stroke::default()
+            .with_color(border_color)
+            .with_width(border_width * zoom),
+    );
+
+    let picture = Rectangle::new(
+        Point::new(
+            card.x + metrics::PADDING * zoom,
+            card.y + (metrics::CARD_HEIGHT - metrics::PICTURE) / 2.0 * zoom,
+        ),
+        Size::new(metrics::PICTURE * zoom, metrics::PICTURE * zoom),
+    );
+    frame.fill(
+        &Path::rounded_rectangle(picture.position(), picture.size(), (8.0 * zoom).into()),
+        theme::picture_background(colors, style.sex),
+    );
+    let inset = 6.0 * zoom;
+    frame.draw_svg(
+        Rectangle::new(
+            Point::new(picture.x + inset, picture.y + inset),
+            Size::new(picture.width - 2.0 * inset, picture.height - 2.0 * inset),
+        ),
+        iced::advanced::svg::Svg::new(pictures.default_for(style.sex).clone())
+            .color(colors.sex(style.sex)),
+    );
+}
+
+/// Estimated width of a pill label: pills are centred, so a rough estimate
+/// with some padding is enough and avoids measuring text on every frame.
+fn pill_width(label: &str, size: f32) -> f32 {
+    label.chars().count() as f32 * size * 0.62 + size * 1.4
+}
+
+/// The Sosa number, in a pill across the top edge of the card, on the right.
+fn draw_sosa(frame: &mut Frame, card: Rectangle, label: &str, style: &CardStyle<'_>) {
+    let zoom = style.zoom;
+    let size = metrics::PILL_TEXT * zoom;
+    let height = metrics::PILL_HEIGHT * zoom;
+    let width = pill_width(label, size);
+    let pill = Rectangle::new(
+        Point::new(
+            card.x + card.width - metrics::PADDING * zoom - width,
+            card.y - height / 2.0,
+        ),
+        Size::new(width, height),
+    );
+    draw_pill(
+        frame,
+        pill,
+        label,
+        style.colors.sex(style.sex),
+        style.colors.on_sex,
+        size,
+    );
+}
+
+fn draw_marker(frame: &mut Frame, marker: Rect, label: &str, colors: &TreeColors, zoom: f32) {
+    let pill = Rectangle::new(
+        Point::new(marker.x, marker.y),
+        Size::new(marker.width, marker.height),
+    );
+    draw_pill(
+        frame,
+        pill,
+        label,
+        colors.repeated,
+        colors.on_repeated,
+        metrics::PILL_TEXT * zoom,
+    );
+}
+
+fn draw_pill(
+    frame: &mut Frame,
+    pill: Rectangle,
+    label: &str,
+    background: Color,
+    text: Color,
+    size: f32,
+) {
+    frame.fill(
+        &Path::rounded_rectangle(pill.position(), pill.size(), (pill.height / 2.0).into()),
+        background,
+    );
+    frame.fill_text(Text {
+        content: label.to_owned(),
+        position: pill.center(),
+        max_width: f32::INFINITY,
+        color: text,
+        size: Pixels(size),
+        font: BOLD,
+        align_x: iced::advanced::text::Alignment::Center,
+        align_y: alignment::Vertical::Center,
+        ..Text::default()
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pills_grow_with_their_label() {
+        assert!(pill_width("Sosa 1024", 11.0) > pill_width("Sosa 2", 11.0));
+        let marker = repeated_marker(Rect::new(0.0, 0.0, 248.0, 104.0));
+        assert_eq!(marker.bottom() - marker.height / 2.0, 104.0);
+        assert!(marker.right() < 248.0);
+    }
+}

@@ -15,6 +15,7 @@ use crate::new_tree;
 use crate::shortcuts::{Shortcut, shortcut};
 use crate::theme;
 use crate::toast::{ToastKind, Toasts};
+use crate::tree_page::{self, TreeView};
 
 /// Pages of the navigation bar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -54,6 +55,8 @@ impl Page {
 pub struct Workspace {
     pub id: TreeId,
     pub document: Document,
+    /// The family tree page of this tree.
+    pub view: TreeView,
     autosaver: Autosaver,
     /// Number of the next background save.
     next_save: u64,
@@ -72,6 +75,18 @@ impl Workspace {
             move |result| Message::Persisted {
                 tree: tree.clone(),
                 save,
+                result: result.map_err(Arc::new),
+            },
+        )
+    }
+
+    /// Saves the view options of the tree in the background.
+    fn save_view_settings(&self) -> Task<Message> {
+        let tree = self.id.clone();
+        Task::perform(
+            self.autosaver.save_settings(self.view.settings()),
+            move |result| Message::TreeSettingsSaved {
+                tree: tree.clone(),
                 result: result.map_err(Arc::new),
             },
         )
@@ -140,6 +155,11 @@ pub enum Message {
         result: Result<(), Arc<StorageError>>,
     },
     Flushed {
+        tree: TreeId,
+        result: Result<(), Arc<StorageError>>,
+    },
+    Tree(tree_page::Message),
+    TreeSettingsSaved {
         tree: TreeId,
         result: Result<(), Arc<StorageError>>,
     },
@@ -339,6 +359,11 @@ impl App {
         if !self.toasts.is_empty() {
             subscriptions.push(time::every(Duration::from_millis(250)).map(Message::Tick));
         }
+        if let TreeState::Open(workspace) = &self.tree
+            && self.page == Page::FamilyTree
+        {
+            subscriptions.push(workspace.view.subscription().map(Message::Tree));
+        }
         Subscription::batch(subscriptions)
     }
 
@@ -439,12 +464,41 @@ impl App {
                 self.saved(&tree, None, result);
                 Task::none()
             }
+            Message::Tree(message) => {
+                let TreeState::Open(workspace) = &mut self.tree else {
+                    return Task::none();
+                };
+                let before = workspace.view.settings();
+                workspace
+                    .view
+                    .update(message, workspace.document.tree(), &self.localizer);
+                if workspace.view.settings() == before {
+                    Task::none()
+                } else {
+                    workspace.save_view_settings()
+                }
+            }
+            Message::TreeSettingsSaved { tree, result } => {
+                let current =
+                    matches!(&self.tree, TreeState::Open(workspace) if workspace.id == tree);
+                if let Err(error) = result
+                    && current
+                {
+                    self.notify_error(msg::NOTIFY_TREE_SETTINGS_FAILED, &error);
+                }
+                Task::none()
+            }
             Message::LanguageSelected(language) => {
                 if self.settings.language == language {
                     return Task::none();
                 }
                 self.settings.language = language;
                 self.localizer = Localizer::new(language);
+                if let TreeState::Open(workspace) = &mut self.tree {
+                    workspace
+                        .view
+                        .language_changed(workspace.document.tree(), &self.localizer);
+                }
                 self.save_settings()
             }
             Message::ThemeSelected(preference) => {
@@ -546,9 +600,11 @@ impl App {
         match result {
             Ok(opened) => {
                 let name = opened.tree.name().to_owned();
+                let view = TreeView::new(&opened.tree, opened.settings);
                 self.tree = TreeState::Open(Box::new(Workspace {
                     id: opened.id,
                     document: Document::new(opened.tree, self.settings.undo_history_size()),
+                    view,
                     autosaver: opened.autosaver,
                     next_save: 0,
                     failed_save: None,
@@ -591,8 +647,32 @@ impl App {
             Shortcut::Escape => {
                 if self.menu_open {
                     self.menu_open = false;
-                } else {
+                } else if self.dialog.is_some() {
                     self.dialog = None;
+                } else if let Some(workspace) = self.tree_page_workspace() {
+                    workspace.view.escape();
+                }
+                Task::none()
+            }
+            Shortcut::Arrow {
+                direction,
+                captured,
+            } => {
+                let localizer = &self.localizer;
+                let workspace = match &mut self.tree {
+                    TreeState::Open(workspace)
+                        if self.page == Page::FamilyTree
+                            && self.dialog.is_none()
+                            && !self.menu_open =>
+                    {
+                        workspace
+                    }
+                    _ => return Task::none(),
+                };
+                if !workspace.view.move_search_highlight(direction) && !captured {
+                    workspace
+                        .view
+                        .step(direction, workspace.document.tree(), localizer);
                 }
                 Task::none()
             }
@@ -626,6 +706,11 @@ impl App {
                 match result {
                     Ok(Some(applied)) => {
                         let task = workspace.persist(&applied);
+                        workspace.view.tree_changed(
+                            workspace.document.tree(),
+                            &applied.operations,
+                            &self.localizer,
+                        );
                         let action = self.localizer.command(applied.kind);
                         let id = if undo {
                             msg::NOTIFY_UNDO
@@ -655,6 +740,18 @@ impl App {
                     }
                 }
             }
+        }
+    }
+
+    /// The open tree, when its family tree page is shown without a dialog
+    /// or menu over it.
+    fn tree_page_workspace(&mut self) -> Option<&mut Workspace> {
+        if self.page != Page::FamilyTree || self.dialog.is_some() || self.menu_open {
+            return None;
+        }
+        match &mut self.tree {
+            TreeState::Open(workspace) => Some(workspace),
+            _ => None,
         }
     }
 
@@ -823,12 +920,57 @@ mod tests {
 
         assert_eq!(app.page(), Page::FamilyTree);
         assert_eq!(app.title(), "Valbrume — Geneiced");
-        assert!(shows(&app, "Root person: Aube Valbrume"));
+        assert!(shows(&app, "Fit to screen"));
+        assert!(shows(&app, "Generations"));
         assert!(shows(&app, "The tree “Valbrume” was created."));
         let TreeState::Open(workspace) = app.tree() else {
             panic!("the tree should be open");
         };
         assert_eq!(library.last_tree().unwrap(), Some(workspace.id.clone()));
+    }
+
+    #[test]
+    fn the_search_selects_a_person_of_the_tree() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut app, library) = start(dir.path());
+        open_new_tree(&mut app, &library);
+        let _ = app.update(Message::Tree(tree_page::Message::SearchChanged(
+            "valb".into(),
+        )));
+        assert!(shows(&app, "Aube Valbrume"));
+        assert!(shows(&app, "Birth: Unknown"));
+        let messages = click(&app, "Aube Valbrume");
+        assert!(matches!(
+            messages.as_slice(),
+            [Message::Tree(tree_page::Message::Select(_))]
+        ));
+        for message in messages {
+            let _ = app.update(message);
+        }
+        assert!(!shows(&app, "Birth: Unknown"));
+
+        let _ = app.update(Message::Tree(tree_page::Message::SearchChanged(
+            "nobody".into(),
+        )));
+        assert!(shows(&app, "No person found."));
+        let _ = app.update(Message::Shortcut(Shortcut::Escape));
+        assert!(!shows(&app, "No person found."));
+    }
+
+    #[test]
+    fn the_generation_limit_is_kept_with_the_tree() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut app, library) = start(dir.path());
+        open_new_tree(&mut app, &library);
+        let _ = app.update(Message::Tree(tree_page::Message::GenerationsSelected(
+            Some(4),
+        )));
+        let TreeState::Open(workspace) = app.tree() else {
+            panic!("the tree should be open");
+        };
+        // Saving it is covered by the storage tests; the pick list draws
+        // its own label, which the simulator cannot find.
+        assert_eq!(workspace.view.settings().max_generations(), Some(4));
     }
 
     #[test]

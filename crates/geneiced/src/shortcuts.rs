@@ -3,6 +3,14 @@
 use iced::keyboard::{Key, Modifiers, key::Named};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Direction {
+    Up,
+    Down,
+    Left,
+    Right,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Shortcut {
     Undo,
     Redo,
@@ -11,6 +19,12 @@ pub enum Shortcut {
     Escape,
     FocusNext,
     FocusPrevious,
+    /// An arrow key without modifiers. `captured` tells whether a widget
+    /// already used it, for example to move the cursor of a text field.
+    Arrow {
+        direction: Direction,
+        captured: bool,
+    },
 }
 
 /// The shortcut triggered by a key press, if any.
@@ -22,6 +36,20 @@ pub fn shortcut(key: &Key, modifiers: Modifiers, captured: bool) -> Option<Short
     let command = modifiers.command() && !modifiers.alt();
     match key.as_ref() {
         Key::Named(Named::Escape) => Some(Shortcut::Escape),
+        Key::Named(
+            named @ (Named::ArrowUp | Named::ArrowDown | Named::ArrowLeft | Named::ArrowRight),
+        ) if modifiers.is_empty() => {
+            let direction = match named {
+                Named::ArrowUp => Direction::Up,
+                Named::ArrowDown => Direction::Down,
+                Named::ArrowLeft => Direction::Left,
+                _ => Direction::Right,
+            };
+            Some(Shortcut::Arrow {
+                direction,
+                captured,
+            })
+        }
         Key::Named(Named::Tab) if !captured && !command => Some(if modifiers.shift() {
             Shortcut::FocusPrevious
         } else {
@@ -66,6 +94,28 @@ mod tests {
         assert_eq!(shortcut(&char_key("s"), ctrl, true), Some(Shortcut::Save));
         assert_eq!(
             shortcut(&Key::Named(Named::Tab), Modifiers::empty(), true),
+            None
+        );
+    }
+
+    #[test]
+    fn arrows_report_whether_a_widget_used_them() {
+        assert_eq!(
+            shortcut(&Key::Named(Named::ArrowLeft), Modifiers::empty(), true),
+            Some(Shortcut::Arrow {
+                direction: Direction::Left,
+                captured: true
+            })
+        );
+        assert_eq!(
+            shortcut(&Key::Named(Named::ArrowDown), Modifiers::empty(), false),
+            Some(Shortcut::Arrow {
+                direction: Direction::Down,
+                captured: false
+            })
+        );
+        assert_eq!(
+            shortcut(&Key::Named(Named::ArrowUp), Modifiers::SHIFT, false),
             None
         );
     }

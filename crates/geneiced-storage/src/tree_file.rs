@@ -5,7 +5,7 @@ use std::path::Path;
 use geneiced_core::{
     CustomEventType, Date, Event, EventId, EventKind, EventPlace, EventTypeId, FamilyTree,
     Operation, ParentSlot, Participants, Person, PersonId, PictureFile, Place, PlaceId, Sex,
-    TreeParts,
+    TreeParts, TreeSettings,
 };
 use rusqlite::{Connection, OpenFlags, OptionalExtension, Transaction, params};
 
@@ -64,6 +64,45 @@ pub(crate) fn read_name(connection: &Connection) -> Result<String> {
         .query_row("SELECT name FROM tree WHERE id = 1", [], |row| row.get(0))
         .optional()?
         .ok_or_else(|| StorageError::Corrupted("the tree has no header row".into()))
+}
+
+const KEY_MAX_GENERATIONS: &str = "max_generations";
+
+/// View options of the tree. Missing or invalid values fall back to the
+/// defaults: they are preferences, not data.
+pub(crate) fn load_settings(connection: &Connection) -> Result<TreeSettings> {
+    let mut settings = TreeSettings::default();
+    let max_generations: Option<String> = connection
+        .query_row(
+            "SELECT value FROM tree_setting WHERE key = ?1",
+            [KEY_MAX_GENERATIONS],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if let Some(value) = max_generations {
+        match value.parse::<u32>() {
+            Ok(limit) => settings.set_max_generations(Some(limit)),
+            Err(_) => tracing::warn!(value, "ignoring invalid generation limit"),
+        }
+    }
+    Ok(settings)
+}
+
+pub(crate) fn save_settings(connection: &mut Connection, settings: &TreeSettings) -> Result<()> {
+    let transaction = connection.transaction()?;
+    match settings.max_generations() {
+        Some(limit) => transaction.execute(
+            "INSERT INTO tree_setting (key, value) VALUES (?1, ?2)
+             ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+            params![KEY_MAX_GENERATIONS, limit.to_string()],
+        )?,
+        None => transaction.execute(
+            "DELETE FROM tree_setting WHERE key = ?1",
+            [KEY_MAX_GENERATIONS],
+        )?,
+    };
+    transaction.commit()?;
+    Ok(())
 }
 
 /// Writes a whole tree into an empty, migrated database.

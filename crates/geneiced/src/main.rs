@@ -9,9 +9,11 @@ mod errors;
 mod handoff;
 mod icons;
 mod new_tree;
+mod pictures;
 mod shortcuts;
 mod theme;
 mod toast;
+mod tree_page;
 mod view;
 
 use iced::Size;
