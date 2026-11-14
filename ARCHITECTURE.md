@@ -1,0 +1,382 @@
+# Geneiced
+
+Geneiced is a genealogy application focused on simplicity, offline use and ease of use. It is professional-grade software that must be stable, fully tested and deployable in the real world. No hacks, no shortcuts.
+
+This file is the source of truth for requirements. Decisions taken during implementation, and progress, are recorded in [CLAUDE.md](CLAUDE.md).
+
+# Working rules
+
+- IMPORTANT: do not look outside the working directory, and do not use other code on this computer as a reference.
+- Do things properly: this is production-grade software, not a hack project.
+- Commit and push to the `dev` branch. IMPORTANT: review the code before committing, and make sure every change follows the code style, meets production-grade quality standards, and is covered by passing unit tests where relevant. The branching workflow will be detailed after v1.
+- The project is in constant evolution: keep room for evolution in the code architecture.
+- When this file does not answer a question, ask instead of guessing, then record the answer in the "Decisions" section of CLAUDE.md. Known gaps are listed under [Open questions](#open-questions).
+
+# Tech stack
+
+- Rust, latest stable release.
+- iced 0.14, GPU renderer only (no CPU rendering fallback in v1).
+- SQLite for storage.
+- `thiserror` for error types. `anyhow` is not used.
+- `tracing` for logging.
+- Platforms: Windows is required, Linux is nice to have. No installer and no automatic updates.
+- Strictly offline: the application never accesses the network.
+
+# Scope
+
+## v1 milestones, in order
+
+1. **Foundations**: Cargo workspace, data model, SQLite storage with migrations and autosave, application shell (menu bar, navigation bar, start-up flow, settings, notifications), English and French localisation.
+2. **Family tree view**: layout, summary and full cards, panning and zooming, Sosa-Stradonitz numbering, search.
+3. **Editing**: add, edit and delete persons, events, places, sources and pictures; undo/redo; keyboard shortcuts; data warnings; suspected duplicates.
+4. **Timeline**.
+5. **Fan chart**.
+6. **Statistics and relationship calculator**.
+7. **GEDCOM 7 export**.
+
+## Out of scope for v1
+
+- Graph view (V2): a free-floating network showing the relations of all persons, in another visual view. The network is not built with an animation. Deferred because of its algorithmic complexity.
+- Minimap of the tree (V2).
+- Export as PDF or image, and reports (V2).
+- A browsable list of the undo history (maybe V2).
+- Online map (maybe V2; the offline requirement will be reviewed then).
+- Siblings in the tree view.
+- Adding children or partners: only parents can be added in v1.
+- When deleting a person, re-attaching the persons linked to them to someone else instead of deleting their ancestors (V2).
+- GEDCOM 7 import.
+- Heredis `.hmwsav` import.
+
+# Glossary
+
+- **Tree**: one family tree, like a project. The library holds several trees.
+- **Root person**: the person a tree is built from (Sosa number 1). Created together with the tree and cannot be changed. Every other person in the tree is an ancestor of the root person.
+- **Selected person**: the person the tree view and fan chart are currently displayed from. It changes as the user navigates.
+- **Repeated node**: an ancestor drawn more than once in the tree view, because they are reachable through several lines (pedigree collapse).
+- **Suspected duplicate**: two person records that may describe the same real person.
+
+# Data model
+
+## Person
+
+- Last name: exactly one (the birth name, also called maiden name).
+- First names: one or more, ordered.
+- Married name: optional, at most one.
+- Nicknames: zero or more.
+- Sex: male, female or unknown. Displayed as H / F / Inconnu in French and M / F / Unknown in English.
+- Profession: a single free-text field.
+- Profile picture: optional. See [Pictures](#pictures).
+- Notes: plain text.
+- Birth, baptism, death and other facts are stored as [events](#events).
+
+## Relationships
+
+- A tree is the root person plus their ancestors. Persons are only ever added as parents; children cannot be added in v1.
+- Parent links: each person has at most two parents, of any sex. Two parents of the same sex are allowed.
+- Each parent occupies one of two slots, which drive the tree layout and Sosa numbering. For a child with Sosa number n:
+  - the first slot is drawn on the father's side and gets Sosa number 2n;
+  - the second slot is drawn on the mother's side and gets Sosa number 2n + 1.
+- Slot assignment: a male parent takes the first slot and a female parent the second, when that slot is free. Otherwise (same sex as the other parent, or unknown sex), the parent takes the slot still available, the first one if both are free.
+- If a parent's sex changes later and the slot matching the new sex is free, the parent moves to it.
+- Couples: the two parents of a person are linked as a couple.
+- Divorces, remarriages and partners who are not in the tree are recorded only as events on the person, with the other spouse described in the event's text.
+- A person can never be their own ancestor. Any edit that would create such a cycle (for example copying a person's own descendant as their parent, or merging a person with one of their ancestors) is refused, not just warned about, because the tree could not be drawn.
+
+## Events
+
+- Built-in types: birth, baptism, marriage, death.
+- Users can create custom event types (a name chosen by the user) for any other event. Custom types are reusable within the tree.
+- Fields: type, date, place, description (free text), source (free text).
+- A person has at most one birth and one death event.
+- An event involves either one person or two partners (for example a marriage). A shared event is stored once: editing it from either partner's card updates it for both.
+
+## Dates
+
+- Exact dates: day, month and year.
+- Vague dates: month and year only, year only, qualified ("about", "before", "after"), ranges ("between X and Y"), and unknown.
+- Gregorian calendar only in v1.
+- Unknown dates are displayed as "Unknown" ("Inconnu" in French).
+- Dates are displayed in the format of the selected language.
+- Vague dates must still be sortable in event lists.
+
+## Places
+
+- Places are reusable records shared across the events of a tree: when entering a place, the user picks an existing one or creates a new one.
+- An event can also use a free-text place instead, for one-off places that are not worth a record (for example "at sea").
+
+## Sources
+
+- A source belongs to an event and is a single free-text field. The user decides how precise it is.
+
+## Pictures
+
+- Pictures are used only as profile pictures, at most one per person.
+- When chosen, the image file is copied into the tree's storage; the original file is never referenced again.
+- At least PNG and JPEG are supported.
+- A person without a picture is shown with a default picture that depends on their sex.
+
+## Data quality
+
+- Impossible or suspicious data is flagged with a warning but never blocked (except cycles, see [Relationships](#relationships)). Initial checks:
+  - death before birth;
+  - an event dated before birth or after death;
+  - a parent born after their child.
+- Warnings show as an icon on the summary card, with details in the full card.
+- Suspected duplicates are highlighted, and the user decides what to do with them (for example merge them, or mark them as distinct persons).
+- Two persons are suspected duplicates when they have the same first names, the same last name, the same birth date and the same death date.
+
+# Storage
+
+- One library per user, in the operating system's per-user data directory.
+- Each tree is one SQLite database file, plus a folder holding that tree's pictures.
+- The database schema is versioned. Migrations run automatically when a tree is opened and must never lose data.
+- Autosave: every change is written immediately, inside a transaction. A crash must never corrupt a tree. Ctrl+S forces any pending write to be flushed.
+- Names are indexed so that search stays fast on large trees (see [Search](#search)).
+- The library remembers the last opened tree.
+- No specific privacy handling (no encryption, no GDPR-specific features): the data stays on the user's computer, and securing it is the user's responsibility.
+
+# Application shell
+
+## Start-up
+
+- First start: a screen with a "Create a new tree" button. Creating a tree asks for its name and creates its root person.
+- Later starts: the last edited tree opens directly.
+
+## Menu bar
+
+A menu bar at the top of the window, like the one in VS Code, with a **File** menu:
+
+- New tree.
+- Open tree (lists the trees of the library).
+
+## Navigation bar
+
+A navigation bar on the left side, opened with a hamburger icon (as in most web apps), with these entries:
+
+- Family tree.
+- Timeline.
+- Statistics.
+- Relationship calculator.
+- Export.
+- Settings.
+
+## Settings
+
+- Language: English or French.
+- Theme: light or dark. Defaults to the operating system's theme when it can be detected, otherwise light.
+- Undo history size (default 20).
+
+## Notifications
+
+- Short, non-blocking notifications that disappear on their own, used for example after an undo or redo.
+
+# Family tree page
+
+The most important page of the application. It offers several views of the tree: the tree view (default) and the fan chart. The graph view comes in V2.
+
+## Tree view
+
+- Shows the selected person, all their ancestors, and a single generation of descendants: their children present in the tree (the line leading down towards the root person). Siblings are not shown in v1.
+- The selected person's partner (the other parent of the child shown below them) is shown next to them. The partner's own ancestors are not shown until the partner becomes the selected person.
+- By default there is no limit on the number of ancestor generations. An option sets a maximum number of generations, mainly for performance on large trees.
+- When a tree opens, the selected person is the root person.
+- Repeated nodes: an ancestor reachable through several lines is drawn at each place. A button on their card jumps between all occurrences of that person in the tree. Repeated nodes appear when Add parent copies an existing person (see [Editing](#editing)), or when the user merges two suspected duplicates.
+- Sosa-Stradonitz numbers are computed from the root person (root = 1; for person n, the parent in the first slot is 2n and the parent in the second slot is 2n + 1) and shown on every card. A repeated ancestor has one Sosa number per occurrence.
+
+## Summary card
+
+Each person in the tree is shown as a summary card with:
+
+- name;
+- picture (the person's own, or the default picture for their sex);
+- birth date and death date ("Unknown" when missing);
+- sex, shown by a coloured border: blue for male, pink for female, neutral for unknown;
+- Sosa number;
+- a warning icon when the person has data warnings.
+
+## Full card
+
+- Hovering a summary card opens the person's full card after a short delay. The full card stays open while the pointer is over it, so its links can be clicked. Escape closes it.
+- The full card is also where a person is edited: its fields can be modified directly, with no separate edit mode. Once the user starts editing, the card stays open until Escape or a click outside it, even if the pointer leaves it.
+- A change is saved when the field loses focus or Enter is pressed. Each saved change is one undoable action.
+- Contents:
+  - all names (first names, last name, married name, nicknames);
+  - profile picture (the person's own or the default);
+  - date and place of birth, date and place of death;
+  - profession;
+  - relationships: parents, children and partner. Clicking one makes that person the selected person and centres the tree on them;
+  - list of events, each with its type, date, place, description and source;
+  - notes;
+  - data warnings, if any.
+
+## Navigation
+
+- Click and hold to move the tree in every direction. The arrow keys also move it.
+- The mouse wheel zooms. The zoom range will be tuned during development.
+- Panning and zooming are smooth (animated).
+- Double-clicking a person makes them the selected person and centres the tree on them, with an animated move.
+- A fit-to-screen button is nice to have.
+
+## Editing
+
+- Right-clicking a person opens a context menu with:
+  - Add parent (also Ctrl+N on the selected person);
+  - Delete.
+- Adding a parent opens a form inside a card that floats over the family tree.
+  - The form does not ask for a slot: it follows from the sex entered (see [Relationships](#relationships)).
+  - When the person already has one parent, the sex field is pre-filled with the opposite sex. The user can change it.
+  - The menu entry is disabled when both parents already exist.
+- Instead of entering a new person, the form can copy an existing person of the tree, chosen with the search. The form is filled with a full copy of that person, whose fields cannot be edited. The form is then saved automatically, and the copy is merged with the original: the existing person becomes the parent and appears in the tree as a [repeated node](#tree-view).
+- Adding a parent, including the automatic merge, is one undoable action.
+- Existing persons are edited directly in their full card (see [Full card](#full-card)).
+- Deleting a person deletes that person and all their ancestors, except ancestors still linked to the root person through another line (see [Repeated nodes](#tree-view)), which are kept.
+  - A confirmation first shows how many persons will be deleted.
+  - The root person cannot be deleted.
+  - The whole deletion is one undoable action.
+- Every edit can be undone (see [Undo and redo](#undo-and-redo)).
+
+## Search
+
+- A search bar on the family tree page focuses the tree on a person.
+- Matches first names, last name (maiden name) and married name.
+- Partial matches. Case and accents are ignored (`e` matches `é`). No spelling variants.
+- Each result shows the person's name and birth date, to tell apart persons with the same name.
+- Choosing a result makes that person the selected person and centres the tree on them.
+- Target: results in under 250 ms. This is a soft target that may be revised during development.
+
+## Fan chart
+
+- Shows the ancestors of the selected person only, as a fan.
+- The number of generations is configurable.
+- Same hover and click behaviour as the tree view.
+
+# Timeline page
+
+- Shows the events of the whole tree on a time axis.
+- Only events with an exact date (day, month and year) are placed. Events with a vague or unknown date are not shown.
+- Events are filtered by type: the user chooses which event types (built-in and custom) are shown.
+- The timeline moves like the tree: click and hold to pan. A fit-to-screen option shows the whole range.
+- Hovering an event shows a card. The card links to the family tree page, centred on the person concerned.
+
+# Statistics page
+
+- Shows statistics about the tree. The list of figures is to be defined (see [Open questions](#open-questions)).
+
+# Relationship calculator page
+
+- The user picks two persons (using the same search as the family tree page).
+- The page shows how they are related (for example "second cousin"), in the selected language, and the chain of persons that links them.
+
+# Export page
+
+- Exports the whole tree to GEDCOM 7. There is no filtering, including of living persons.
+- Exporting as GEDZIP (GEDCOM 7 and the pictures in a single zip file) is nice to have if easy, but not mandatory.
+- A person's two parents are exported as a GEDCOM family: the parent in the first slot as `HUSB` and the parent in the second slot as `WIFE`, whatever their sex.
+
+# Undo and redo
+
+- Every change goes through a single command layer, so that every edit can be undone.
+- One edit is one action (for example, saving the add-parent form, changing a field in a full card, or deleting a person with their ancestors).
+- Each undo or redo shows a notification summarising what changed, for example "Undo: description update".
+- The history size defaults to 20 actions and can be changed in Settings.
+- The history is kept in memory only. It is cleared when the application closes or when another tree is opened.
+- Imports, when they exist, are not undoable.
+
+# Keyboard shortcuts
+
+| Shortcut | Action |
+| --- | --- |
+| Ctrl+Z | Undo |
+| Ctrl+Y | Redo |
+| Ctrl+N | Add a parent to the selected person |
+| Arrow keys | Move the tree |
+| Ctrl+S | Force a save |
+| Escape | Close the open card (for example a person's full card) |
+| Tab | Move the focus to the next field of a form or card (for example from "first name" to "last name") |
+| Shift+Tab | Move the focus to the previous field |
+
+# Localisation
+
+- The interface is available in English and French. All user-facing text is translatable; none is hard-coded.
+- Dates are formatted according to the selected language.
+
+# Performance
+
+- Family trees can quickly become huge. Store person data efficiently, while keeping it searchable.
+- 60 fps while using the application, including panning and zooming.
+- Adding a person to the tree feels instant, with no visible loading.
+- A delay is acceptable when rendering a huge tree.
+- Search: see [Search](#search).
+
+# Design
+
+- Sober but trendy.
+- Light and dark themes, chosen in [Settings](#settings).
+- The only animations are smooth panning and zooming.
+- Male and female summary cards have a blue or pink border (see [Summary card](#summary-card)). These two colours are not part of the palette below.
+- Text and background colour pairs meet WCAG AA contrast (4.5:1).
+
+## Palette
+
+Reference image: [docs/palette.png](docs/palette.png). Each colour has eight shades, numbered from 1 (darkest) to 8 (lightest).
+
+| Shade | Primary | Neutral | UICP |
+| --- | --- | --- | --- |
+| Base | `#00D46F` | `#484848` | `#F9C688` |
+| 1 | `#000900` | `#030303` | `#0E0000` |
+| 2 | `#002600` | `#171717` | `#2E0A00` |
+| 3 | `#004300` | `#2F2F2F` | `#4D2100` |
+| 4 | `#006A00` | `#505050` | `#754200` |
+| 5 | `#009508` | `#777777` | `#A06929` |
+| 6 | `#00BD46` | `#9D9D9D` | `#C89055` |
+| 7 | `#58E273` | `#C1C1C1` | `#EBB57E` |
+| 8 | `#84FD97` | `#DEDEDE` | `#FFD3A0` |
+
+Use of each colour:
+
+- **Neutral** (grey): backgrounds, cards, panels, borders and text. The dark theme uses dark shades for surfaces and light shades for text; the light theme does the opposite.
+- **Primary** (green): interactive and highlighted elements, such as buttons, links, the keyboard focus, the selected person and search matches.
+- **UICP** (orange): things that need attention, such as data warnings, suspected duplicates and repeated-node markers.
+
+# Engineering
+
+## Workspace
+
+- A single Cargo workspace.
+- Logic that does not need a window lives in library crates, so it can be unit-tested; the iced application is a thin layer on top. Planned members:
+  - `geneiced-core`: data model, validation, commands and undo history, Sosa numbering, relationship calculation, statistics;
+  - `geneiced-storage`: SQLite library, migrations, autosave;
+  - `geneiced-layout`: tree, fan chart and timeline layout;
+  - `geneiced-gedcom`: GEDCOM 7 export (milestone 7);
+  - `geneiced`: the iced application.
+
+## Code style
+
+- `rustfmt` with default settings.
+- `clippy` must pass with no warnings.
+- No `unwrap()` or `expect()` on recoverable errors outside tests.
+- Doc comments on public items are not required.
+- Errors use `thiserror`. `anyhow` is not used.
+- Logging uses `tracing`.
+
+## Testing
+
+- Test as much as possible. Every crate that has no UI has unit tests.
+- Storage has integration tests (migrations, autosave, crash safety).
+- UI tests only if a crate allows simple UI testing (check iced 0.14's own testing support first). Otherwise, UI testing is set aside.
+- There is no coverage target.
+- Test data is always fictional, never real family data, because the repository is on GitHub.
+- A generator of large fictional trees supports performance tests.
+
+## Dependencies
+
+- Every dependency must have a licence compatible with MIT. If a needed dependency is not compatible, raise the question before adding it: the project's licence may be adapted.
+
+## Continuous integration
+
+- GitHub Actions running the build, `rustfmt`, `clippy` and the tests is nice to have.
+
+# Open questions
+
+1. **Statistics** (to be answered later): which figures should be shown?
+2. **Performance** (to be answered later): what reference tree size should benchmarks use (for example 100,000 persons)?
