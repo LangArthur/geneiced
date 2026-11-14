@@ -1,0 +1,416 @@
+//! Integration tests of the storage: trees, autosave, settings and crash
+//! safety. All data is fictional.
+
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+use std::path::Path;
+
+use futures_executor::block_on;
+use geneiced_core::generator::{GeneratorConfig, generate};
+use geneiced_core::{
+    Date, Event, EventKind, EventPlace, FamilyTree, Language, Operation, ParentSlot, Participants,
+    Person, PersonId, Place, Settings, Sex, ThemePreference,
+};
+use geneiced_storage::{Library, StorageError, TreeState, UnavailableReason};
+
+fn person(id: PersonId, first: &str, last: &str, sex: Sex) -> Person {
+    Person {
+        first_names: vec![first.to_owned()],
+        last_name: last.to_owned(),
+        sex,
+        ..Person::new(id)
+    }
+}
+
+fn library(dir: &Path) -> Library {
+    Library::open(dir.join("library")).unwrap()
+}
+
+/// Asserts that two trees hold exactly the same records.
+fn assert_same_tree(a: &FamilyTree, b: &FamilyTree) {
+    let (a, b) = (a.to_parts(), b.to_parts());
+    assert_eq!(a.name, b.name);
+    assert_eq!(a.root, b.root);
+    assert_eq!(a.persons, b.persons);
+    assert_eq!(a.parent_links, b.parent_links);
+    assert_eq!(a.events, b.events);
+    assert_eq!(a.places, b.places);
+    assert_eq!(a.event_types, b.event_types);
+}
+
+/// Every record of `tree`, except its root person, as insert operations.
+fn insert_operations(tree: &FamilyTree) -> Vec<Operation> {
+    let parts = tree.to_parts();
+    let mut operations: Vec<Operation> = Vec::new();
+    operations.extend(parts.places.into_iter().map(Operation::InsertPlace));
+    operations.extend(
+        parts
+            .persons
+            .into_iter()
+            .filter(|person| person.id != tree.root())
+            .map(Operation::InsertPerson),
+    );
+    operations.extend(parts.parent_links.into_iter().map(|(child, slot, parent)| {
+        Operation::SetParent {
+            child,
+            slot,
+            old: None,
+            new: Some(parent),
+        }
+    }));
+    operations.extend(parts.events.into_iter().map(Operation::InsertEvent));
+    operations
+}
+
+#[test]
+fn a_created_tree_reopens_identically() {
+    let dir = tempfile::tempdir().unwrap();
+    let library = library(dir.path());
+    let root = Person {
+        first_names: vec!["  Zéphyrine ".into(), "Aube".into()],
+        last_name: "Valbrume".into(),
+        nicknames: vec!["Zéphy".into()],
+        sex: Sex::Female,
+        ..Person::new(PersonId::from_raw(0))
+    };
+    let opened = library.create_tree(" Valbrume family ", root).unwrap();
+    assert_eq!(opened.tree.name(), "Valbrume family");
+    let root = opened.tree.person(opened.tree.root()).unwrap().clone();
+    assert_eq!(root.first_names, ["Zéphyrine", "Aube"]);
+    assert!(opened.pictures_dir.is_dir());
+    let id = opened.id.clone();
+    let tree = opened.tree.clone();
+    drop(opened);
+
+    let reopened = library.open_tree(&id).unwrap();
+    assert_same_tree(&reopened.tree, &tree);
+    assert_eq!(library.last_tree().unwrap(), Some(id.clone()));
+
+    let trees = library.trees().unwrap();
+    assert_eq!(trees.len(), 1);
+    assert_eq!(trees[0].id, id);
+    assert_eq!(
+        trees[0].state,
+        TreeState::Available {
+            name: "Valbrume family".into()
+        }
+    );
+}
+
+#[test]
+fn autosaved_changes_survive_reopening() {
+    let dir = tempfile::tempdir().unwrap();
+    let library = library(dir.path());
+    let mut opened = library
+        .create_tree(
+            "Test",
+            person(PersonId::from_raw(0), "Ilda", "Corbel", Sex::Female),
+        )
+        .unwrap();
+    let tree = &mut opened.tree;
+    let root = tree.root();
+    let father = tree.new_person_id();
+    let place = Place {
+        id: tree.new_place_id(),
+        name: "Brumeval".into(),
+    };
+    let birth = Event {
+        date: Date::exact(1890, 2, 14).unwrap(),
+        place: Some(EventPlace::Record(place.id)),
+        description: "Born at the mill".into(),
+        source: "Parish register, folio 12".into(),
+        ..Event::new(
+            tree.new_event_id(),
+            EventKind::Birth,
+            Participants::Single(father),
+        )
+    };
+    let marriage = Event {
+        date: "BET 1910 AND 1912".parse().unwrap(),
+        place: Some(EventPlace::FreeText("at sea".into())),
+        ..Event::new(
+            tree.new_event_id(),
+            EventKind::Marriage,
+            Participants::Single(father),
+        )
+    };
+    let batches = vec![
+        vec![
+            Operation::InsertPerson(person(father, "Odon", "Corbel", Sex::Male)),
+            Operation::SetParent {
+                child: root,
+                slot: ParentSlot::First,
+                old: None,
+                new: Some(father),
+            },
+        ],
+        vec![
+            Operation::InsertPlace(place),
+            Operation::InsertEvent(birth),
+            Operation::InsertEvent(marriage),
+        ],
+        vec![Operation::RenameTree {
+            old: "Test".into(),
+            new: "Corbel".into(),
+        }],
+    ];
+    for batch in batches {
+        tree.apply_all(&batch).unwrap();
+        block_on(opened.autosaver.persist(batch)).unwrap();
+    }
+    block_on(opened.autosaver.flush()).unwrap();
+    let expected = opened.tree.clone();
+    let id = opened.id.clone();
+    drop(opened);
+
+    let reopened = library.open_tree(&id).unwrap();
+    assert_same_tree(&reopened.tree, &expected);
+}
+
+#[test]
+fn undoing_changes_is_persisted() {
+    let dir = tempfile::tempdir().unwrap();
+    let library = library(dir.path());
+    let mut opened = library
+        .create_tree(
+            "Test",
+            person(PersonId::from_raw(0), "Ilda", "Corbel", Sex::Female),
+        )
+        .unwrap();
+    let original = opened.tree.clone();
+    let mother = opened.tree.new_person_id();
+    let operations = vec![
+        Operation::InsertPerson(person(mother, "Rozenn", "Ardal", Sex::Female)),
+        Operation::SetParent {
+            child: opened.tree.root(),
+            slot: ParentSlot::Second,
+            old: None,
+            new: Some(mother),
+        },
+    ];
+    opened.tree.apply_all(&operations).unwrap();
+    // Not awaited: the undo is queued behind it and must apply after it.
+    let first = opened.autosaver.persist(operations.clone());
+    let inverse = geneiced_core::operation::invert_all(&operations);
+    opened.tree.apply_all(&inverse).unwrap();
+    block_on(opened.autosaver.persist(inverse)).unwrap();
+    block_on(first).unwrap();
+    let id = opened.id.clone();
+    drop(opened);
+
+    let reopened = library.open_tree(&id).unwrap();
+    assert_same_tree(&reopened.tree, &original);
+}
+
+#[test]
+fn a_failed_write_changes_nothing_and_blocks_later_writes() {
+    let dir = tempfile::tempdir().unwrap();
+    let library = library(dir.path());
+    let opened = library
+        .create_tree(
+            "Test",
+            person(PersonId::from_raw(0), "Ilda", "Corbel", Sex::Female),
+        )
+        .unwrap();
+    let original = opened.tree.clone();
+    let ghost = PersonId::from_raw(99);
+    // The parent does not exist in the database: the foreign key fails.
+    let broken = vec![
+        Operation::InsertPerson(person(PersonId::from_raw(2), "Odon", "Corbel", Sex::Male)),
+        Operation::SetParent {
+            child: original.root(),
+            slot: ParentSlot::First,
+            old: None,
+            new: Some(ghost),
+        },
+    ];
+    let error = block_on(opened.autosaver.persist(broken)).unwrap_err();
+    assert!(matches!(error, StorageError::Sqlite(_)), "{error}");
+
+    let valid = vec![Operation::RenameTree {
+        old: "Test".into(),
+        new: "Renamed".into(),
+    }];
+    // Waits behind the broken batch, which keeps failing.
+    let later = opened.autosaver.persist(valid);
+    assert!(matches!(
+        block_on(opened.autosaver.flush()),
+        Err(StorageError::SaveFailed(_))
+    ));
+    let id = opened.id.clone();
+    drop(opened);
+    drop(later);
+
+    let reopened = library.open_tree(&id).unwrap();
+    assert_same_tree(&reopened.tree, &original);
+}
+
+#[test]
+fn large_trees_round_trip() {
+    let dir = tempfile::tempdir().unwrap();
+    let library = library(dir.path());
+    let generated = generate(GeneratorConfig {
+        generations: 12,
+        parent_probability: 95,
+        seed: 42,
+    })
+    .unwrap();
+    let root = generated.person(generated.root()).unwrap().clone();
+    let mut opened = library.create_tree(generated.name(), root).unwrap();
+    let operations = insert_operations(&generated);
+    opened.tree.apply_all(&operations).unwrap();
+    block_on(opened.autosaver.persist(operations)).unwrap();
+    assert_same_tree(&opened.tree, &generated);
+    let id = opened.id.clone();
+    drop(opened);
+
+    let reopened = library.open_tree(&id).unwrap();
+    assert!(reopened.tree.person_count() > 500);
+    assert_same_tree(&reopened.tree, &generated);
+}
+
+#[test]
+fn settings_round_trip_and_default() {
+    let dir = tempfile::tempdir().unwrap();
+    let library = library(dir.path());
+    let defaults = Settings::new(Language::French);
+    assert_eq!(library.load_settings(defaults).unwrap(), defaults);
+
+    let mut settings = Settings::new(Language::English);
+    settings.theme = Some(ThemePreference::Dark);
+    settings.set_undo_history_size(35);
+    library.save_settings(&settings).unwrap();
+    assert_eq!(library.load_settings(defaults).unwrap(), settings);
+
+    settings.theme = None;
+    library.save_settings(&settings).unwrap();
+    assert_eq!(library.load_settings(defaults).unwrap().theme, None);
+}
+
+#[test]
+fn newer_trees_are_listed_but_not_opened() {
+    let dir = tempfile::tempdir().unwrap();
+    let library = library(dir.path());
+    let opened = library
+        .create_tree(
+            "Future",
+            person(PersonId::from_raw(0), "Ilda", "Corbel", Sex::Female),
+        )
+        .unwrap();
+    let id = opened.id.clone();
+    let path = opened.autosaver.path().to_owned();
+    drop(opened);
+
+    let connection = rusqlite::Connection::open(&path).unwrap();
+    connection.pragma_update(None, "user_version", 99).unwrap();
+    drop(connection);
+
+    let trees = library.trees().unwrap();
+    assert_eq!(
+        trees[0].state,
+        TreeState::Unavailable {
+            reason: UnavailableReason::NewerFormat
+        }
+    );
+    assert!(matches!(
+        library.open_tree(&id),
+        Err(StorageError::NewerFormat { found: 99, .. })
+    ));
+}
+
+#[test]
+fn missing_last_tree_is_forgotten() {
+    let dir = tempfile::tempdir().unwrap();
+    let library = library(dir.path());
+    assert_eq!(library.last_tree().unwrap(), None);
+    let opened = library
+        .create_tree(
+            "Gone",
+            person(PersonId::from_raw(0), "Ilda", "Corbel", Sex::Female),
+        )
+        .unwrap();
+    let id = opened.id.clone();
+    drop(opened);
+    std::fs::remove_dir_all(library.root().join("trees").join(id.as_str())).unwrap();
+    assert_eq!(library.last_tree().unwrap(), None);
+    assert!(matches!(
+        library.open_tree(&id),
+        Err(StorageError::TreeNotFound(_))
+    ));
+}
+
+const CRASH_CHILD_ENV: &str = "GENEICED_CRASH_TEST_LIBRARY";
+const CRASH_BATCHES: i64 = 200;
+
+/// Run in a child process by `a_crash_never_corrupts_a_tree`: writes changes
+/// and aborts the process abruptly, without any cleanup, while writing.
+#[test]
+fn crash_child() {
+    let Ok(root) = std::env::var(CRASH_CHILD_ENV) else {
+        return;
+    };
+    let library = Library::open(root).unwrap();
+    let mut opened = library
+        .create_tree(
+            "Crash",
+            person(PersonId::from_raw(0), "Ilda", "Corbel", Sex::Female),
+        )
+        .unwrap();
+    let mut child = opened.tree.root();
+    for index in 0..CRASH_BATCHES {
+        let parent = opened.tree.new_person_id();
+        let batch = vec![
+            Operation::InsertPerson(person(
+                parent,
+                "Odon",
+                &format!("Corbel {index}"),
+                Sex::Male,
+            )),
+            Operation::SetParent {
+                child,
+                slot: ParentSlot::First,
+                old: None,
+                new: Some(parent),
+            },
+        ];
+        opened.tree.apply_all(&batch).unwrap();
+        let pending = opened.autosaver.persist(batch);
+        if index == CRASH_BATCHES / 2 {
+            // Make sure some changes are on disk, then crash while the rest
+            // are being written.
+            block_on(pending).unwrap();
+        } else {
+            drop(pending);
+        }
+        child = parent;
+    }
+    std::process::abort();
+}
+
+#[test]
+fn a_crash_never_corrupts_a_tree() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("library");
+    let status = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "crash_child", "--nocapture", "--test-threads=1"])
+        .env(CRASH_CHILD_ENV, &root)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .unwrap();
+    assert!(!status.success(), "the child process should have aborted");
+
+    let library = Library::open(&root).unwrap();
+    let id = library.last_tree().unwrap().expect("the tree was created");
+    let reopened = library.open_tree(&id).unwrap();
+    let tree = &reopened.tree;
+    // Whatever was written is a consistent prefix of the changes: a single
+    // line of ancestors, each linked to the previous one.
+    let count = i64::try_from(tree.person_count()).unwrap();
+    assert!(count > CRASH_BATCHES / 2, "saved {count} persons");
+    assert!(count <= CRASH_BATCHES + 1);
+    assert_eq!(
+        tree.ancestors_and_self(tree.root()).len(),
+        tree.person_count()
+    );
+}

@@ -1,0 +1,1003 @@
+//! Application state and update logic.
+
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use geneiced_core::{Applied, Document, Language, Settings, ThemePreference};
+use geneiced_i18n::{Arg, Localizer, MessageId, msg};
+use geneiced_storage::{Autosaver, Library, OpenedTree, StorageError, TreeId, TreeSummary};
+use iced::{Subscription, Task, Theme, event, keyboard, system, time, widget, window};
+
+use crate::background;
+use crate::errors;
+use crate::handoff::Handoff;
+use crate::new_tree;
+use crate::shortcuts::{Shortcut, shortcut};
+use crate::theme;
+use crate::toast::{ToastKind, Toasts};
+
+/// Pages of the navigation bar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Page {
+    FamilyTree,
+    Timeline,
+    Statistics,
+    Relationship,
+    Export,
+    Settings,
+}
+
+impl Page {
+    pub const ALL: [Page; 6] = [
+        Page::FamilyTree,
+        Page::Timeline,
+        Page::Statistics,
+        Page::Relationship,
+        Page::Export,
+        Page::Settings,
+    ];
+
+    pub fn title(self) -> MessageId {
+        match self {
+            Page::FamilyTree => msg::NAV_FAMILY_TREE,
+            Page::Timeline => msg::NAV_TIMELINE,
+            Page::Statistics => msg::NAV_STATISTICS,
+            Page::Relationship => msg::NAV_RELATIONSHIP,
+            Page::Export => msg::NAV_EXPORT,
+            Page::Settings => msg::NAV_SETTINGS,
+        }
+    }
+}
+
+/// An open tree.
+#[derive(Debug)]
+pub struct Workspace {
+    pub id: TreeId,
+    pub document: Document,
+    autosaver: Autosaver,
+    /// Number of the next background save.
+    next_save: u64,
+    /// Latest save that failed and was not followed by a successful one.
+    failed_save: Option<u64>,
+}
+
+impl Workspace {
+    /// Saves applied operations in the background, in order.
+    fn persist(&mut self, applied: &Applied) -> Task<Message> {
+        let tree = self.id.clone();
+        let save = self.next_save;
+        self.next_save += 1;
+        Task::perform(
+            self.autosaver.persist(applied.operations.clone()),
+            move |result| Message::Persisted {
+                tree: tree.clone(),
+                save,
+                result: result.map_err(Arc::new),
+            },
+        )
+    }
+
+    /// Records the outcome of a save. Saves happen in order, so a success
+    /// means every earlier change is saved too; outcomes may arrive out of
+    /// order, so an older success does not hide a newer failure.
+    fn saved(&mut self, save: Option<u64>, ok: bool) {
+        let latest = save.unwrap_or(u64::MAX);
+        if ok {
+            if self.failed_save.is_some_and(|failed| latest > failed) {
+                self.failed_save = None;
+            }
+        } else {
+            self.failed_save = Some(self.failed_save.map_or(latest, |failed| failed.max(latest)));
+        }
+    }
+}
+
+#[derive(Debug)]
+pub enum TreeState {
+    /// A tree is being opened.
+    Loading,
+    /// No tree is open: the start screen is shown.
+    Closed {
+        has_trees: bool,
+    },
+    Open(Box<Workspace>),
+}
+
+#[derive(Debug)]
+pub enum Dialog {
+    NewTree(new_tree::Form),
+    /// `None` while the trees are being listed.
+    OpenTree(Option<Vec<TreeSummary>>),
+}
+
+/// Why the library could not be opened at start-up.
+#[derive(Debug)]
+pub struct LibraryFailure {
+    pub location: String,
+    pub error: StorageError,
+}
+
+#[derive(Debug, Clone)]
+pub enum Message {
+    SystemTheme(iced::theme::Mode),
+    ToggleNavigation,
+    ToggleMenu,
+    CloseMenu,
+    Navigate(Page),
+    ShowNewTree,
+    ShowOpenTree,
+    CloseDialog,
+    NewTree(new_tree::Message),
+    TreesListed(Result<Vec<TreeSummary>, Arc<StorageError>>),
+    OpenTree(TreeId),
+    TreeOpened {
+        created: bool,
+        result: Handoff<Result<OpenedTree, StorageError>>,
+    },
+    Persisted {
+        tree: TreeId,
+        save: u64,
+        result: Result<(), Arc<StorageError>>,
+    },
+    Flushed {
+        tree: TreeId,
+        result: Result<(), Arc<StorageError>>,
+    },
+    LanguageSelected(Language),
+    ThemeSelected(ThemePreference),
+    UndoHistorySizeChanged(String),
+    SettingsSaved(Result<(), Arc<StorageError>>),
+    Shortcut(Shortcut),
+    DismissToast(u64),
+    Tick(Instant),
+    CloseRequested(window::Id),
+    ReadyToClose(Result<(), Arc<StorageError>>),
+}
+
+pub struct App {
+    library: Result<Library, LibraryFailure>,
+    settings: Settings,
+    system_theme: Option<ThemePreference>,
+    theme: Theme,
+    localizer: Localizer,
+    page: Page,
+    tree: TreeState,
+    nav_open: bool,
+    menu_open: bool,
+    dialog: Option<Dialog>,
+    toasts: Toasts,
+    /// Closing was requested once while changes could not be saved.
+    close_warned: bool,
+    undo_history_size_draft: String,
+    settings_saves: SettingsSaves,
+}
+
+/// Orders the background saves of the settings, so that a slow save never
+/// overwrites a newer one.
+#[derive(Debug, Default)]
+struct SettingsSaves {
+    /// Generation of the latest settings handed to a save.
+    latest: u64,
+    /// Generation of the settings on disk.
+    saved: Arc<Mutex<u64>>,
+}
+
+impl App {
+    pub fn boot() -> (Self, Task<Message>) {
+        let locale_language = sys_locale::get_locale()
+            .map(|locale| Language::from_locale(&locale))
+            .unwrap_or_default();
+        let library = match library_root() {
+            Ok(root) => Library::open(&root).map_err(|error| LibraryFailure {
+                location: root.display().to_string(),
+                error,
+            }),
+            Err(error) => Err(LibraryFailure {
+                location: String::new(),
+                error,
+            }),
+        };
+        Self::start(library, Settings::new(locale_language))
+    }
+
+    /// Starts on the given library; `defaults` apply to settings never saved.
+    fn start(
+        library: Result<Library, LibraryFailure>,
+        defaults: Settings,
+    ) -> (Self, Task<Message>) {
+        let settings = match &library {
+            Ok(library) => library.load_settings(defaults).unwrap_or_else(|error| {
+                tracing::error!(%error, "cannot load the settings");
+                defaults
+            }),
+            Err(failure) => {
+                tracing::error!(
+                    location = failure.location,
+                    error = %failure.error,
+                    "cannot open the library"
+                );
+                defaults
+            }
+        };
+
+        let mut tasks = vec![system::theme().map(Message::SystemTheme)];
+        let tree = match &library {
+            Ok(library) => match library.last_tree() {
+                Ok(Some(id)) => {
+                    tasks.push(open_tree(library.clone(), id));
+                    TreeState::Loading
+                }
+                Ok(None) => {
+                    tasks.push(list_trees(library.clone()));
+                    TreeState::Closed { has_trees: false }
+                }
+                Err(error) => {
+                    tracing::error!(%error, "cannot read the last opened tree");
+                    tasks.push(list_trees(library.clone()));
+                    TreeState::Closed { has_trees: false }
+                }
+            },
+            Err(_) => TreeState::Closed { has_trees: false },
+        };
+
+        let app = Self {
+            library,
+            theme: theme::theme(settings.theme.unwrap_or(ThemePreference::Light)),
+            localizer: Localizer::new(settings.language),
+            undo_history_size_draft: settings.undo_history_size().to_string(),
+            settings,
+            system_theme: None,
+            page: Page::FamilyTree,
+            tree,
+            nav_open: true,
+            menu_open: false,
+            dialog: None,
+            toasts: Toasts::default(),
+            close_warned: false,
+            settings_saves: SettingsSaves::default(),
+        };
+        (app, Task::batch(tasks))
+    }
+
+    pub fn localizer(&self) -> &Localizer {
+        &self.localizer
+    }
+
+    pub fn library_failure(&self) -> Option<&LibraryFailure> {
+        self.library.as_ref().err()
+    }
+
+    pub fn settings(&self) -> &Settings {
+        &self.settings
+    }
+
+    pub fn page(&self) -> Page {
+        self.page
+    }
+
+    pub fn tree(&self) -> &TreeState {
+        &self.tree
+    }
+
+    pub fn nav_open(&self) -> bool {
+        self.nav_open
+    }
+
+    pub fn menu_open(&self) -> bool {
+        self.menu_open
+    }
+
+    pub fn dialog(&self) -> Option<&Dialog> {
+        self.dialog.as_ref()
+    }
+
+    pub fn toasts(&self) -> &Toasts {
+        &self.toasts
+    }
+
+    /// A save failed and was not retried successfully yet.
+    pub fn unsaved_changes(&self) -> bool {
+        match &self.tree {
+            TreeState::Open(workspace) => workspace.failed_save.is_some(),
+            _ => false,
+        }
+    }
+
+    pub fn undo_history_size_draft(&self) -> &str {
+        &self.undo_history_size_draft
+    }
+
+    /// The theme actually applied: the chosen one, else the operating
+    /// system's, else light.
+    pub fn effective_theme(&self) -> ThemePreference {
+        self.settings
+            .theme
+            .or(self.system_theme)
+            .unwrap_or(ThemePreference::Light)
+    }
+
+    pub fn theme(&self) -> Theme {
+        self.theme.clone()
+    }
+
+    pub fn title(&self) -> String {
+        match &self.tree {
+            TreeState::Open(workspace) => self.localizer.format(
+                msg::WINDOW_TITLE_TREE,
+                &[("tree", workspace.document.tree().name().into())],
+            ),
+            _ => self.localizer.text(msg::APP_TITLE),
+        }
+    }
+
+    pub fn subscription(&self) -> Subscription<Message> {
+        let mut subscriptions = vec![
+            event::listen_with(on_event),
+            window::close_requests().map(Message::CloseRequested),
+            system::theme_changes().map(Message::SystemTheme),
+        ];
+        if !self.toasts.is_empty() {
+            subscriptions.push(time::every(Duration::from_millis(250)).map(Message::Tick));
+        }
+        Subscription::batch(subscriptions)
+    }
+
+    pub fn update(&mut self, message: Message) -> Task<Message> {
+        match message {
+            Message::SystemTheme(mode) => {
+                self.system_theme = match mode {
+                    iced::theme::Mode::Light => Some(ThemePreference::Light),
+                    iced::theme::Mode::Dark => Some(ThemePreference::Dark),
+                    iced::theme::Mode::None => None,
+                };
+                self.refresh_theme();
+                Task::none()
+            }
+            Message::ToggleNavigation => {
+                self.nav_open = !self.nav_open;
+                Task::none()
+            }
+            Message::ToggleMenu => {
+                self.menu_open = !self.menu_open && self.library.is_ok();
+                Task::none()
+            }
+            Message::CloseMenu => {
+                self.menu_open = false;
+                Task::none()
+            }
+            Message::Navigate(page) => {
+                self.page = page;
+                Task::none()
+            }
+            Message::ShowNewTree => {
+                self.menu_open = false;
+                if self.library.is_err() {
+                    return Task::none();
+                }
+                self.dialog = Some(Dialog::NewTree(new_tree::Form::default()));
+                widget::operation::focus(new_tree::NAME_INPUT)
+            }
+            Message::ShowOpenTree => {
+                self.menu_open = false;
+                let Ok(library) = &self.library else {
+                    return Task::none();
+                };
+                self.dialog = Some(Dialog::OpenTree(None));
+                list_trees(library.clone())
+            }
+            Message::CloseDialog => {
+                self.dialog = None;
+                Task::none()
+            }
+            Message::NewTree(message) => self.update_new_tree(message),
+            Message::TreesListed(result) => {
+                match result {
+                    Ok(trees) => {
+                        if let TreeState::Closed { has_trees } = &mut self.tree {
+                            *has_trees = !trees.is_empty();
+                        }
+                        if let Some(Dialog::OpenTree(listing)) = &mut self.dialog {
+                            *listing = Some(trees);
+                        }
+                    }
+                    Err(error) => {
+                        if matches!(self.dialog, Some(Dialog::OpenTree(_))) {
+                            self.dialog = None;
+                        }
+                        self.notify_error(msg::NOTIFY_LIST_FAILED, &error);
+                    }
+                }
+                Task::none()
+            }
+            Message::OpenTree(id) => {
+                self.dialog = None;
+                let Ok(library) = &self.library else {
+                    return Task::none();
+                };
+                if let TreeState::Open(workspace) = &self.tree
+                    && workspace.id == id
+                {
+                    return Task::none();
+                }
+                // The open tree stays open until the other one is loaded.
+                if !matches!(self.tree, TreeState::Open(_)) {
+                    self.tree = TreeState::Loading;
+                }
+                open_tree(library.clone(), id)
+            }
+            Message::TreeOpened { created, result } => {
+                let Some(result) = result.take() else {
+                    return Task::none();
+                };
+                self.tree_opened(created, result)
+            }
+            Message::Persisted { tree, save, result } => {
+                self.saved(&tree, Some(save), result);
+                Task::none()
+            }
+            Message::Flushed { tree, result } => {
+                self.saved(&tree, None, result);
+                Task::none()
+            }
+            Message::LanguageSelected(language) => {
+                if self.settings.language == language {
+                    return Task::none();
+                }
+                self.settings.language = language;
+                self.localizer = Localizer::new(language);
+                self.save_settings()
+            }
+            Message::ThemeSelected(preference) => {
+                self.settings.theme = Some(preference);
+                self.refresh_theme();
+                self.save_settings()
+            }
+            Message::UndoHistorySizeChanged(draft) => {
+                let draft: String = draft.chars().filter(char::is_ascii_digit).take(4).collect();
+                let valid = draft
+                    .parse::<usize>()
+                    .ok()
+                    .filter(|size| Settings::UNDO_HISTORY_SIZE_RANGE.contains(size));
+                self.undo_history_size_draft = draft;
+                match valid {
+                    Some(size) if size != self.settings.undo_history_size() => {
+                        self.settings.set_undo_history_size(size);
+                        if let TreeState::Open(workspace) = &mut self.tree {
+                            workspace.document.set_history_capacity(size);
+                        }
+                        self.save_settings()
+                    }
+                    _ => Task::none(),
+                }
+            }
+            Message::SettingsSaved(result) => {
+                if let Err(error) = result {
+                    self.notify_error(msg::NOTIFY_SETTINGS_FAILED, &error);
+                }
+                Task::none()
+            }
+            Message::Shortcut(shortcut) => self.shortcut(shortcut),
+            Message::DismissToast(id) => {
+                self.toasts.dismiss(id);
+                Task::none()
+            }
+            Message::Tick(now) => {
+                self.toasts.expire(now);
+                Task::none()
+            }
+            Message::CloseRequested(_window) => match &self.tree {
+                TreeState::Open(workspace) => {
+                    Task::perform(workspace.autosaver.flush(), |result| {
+                        Message::ReadyToClose(result.map_err(Arc::new))
+                    })
+                }
+                _ => Task::done(Message::ReadyToClose(Ok(()))),
+            },
+            Message::ReadyToClose(result) => {
+                if let Err(error) = result
+                    && !self.close_warned
+                {
+                    // Warn once; closing again quits anyway.
+                    self.close_warned = true;
+                    if let TreeState::Open(workspace) = &mut self.tree {
+                        workspace.saved(None, false);
+                    }
+                    self.notify_error(msg::NOTIFY_SAVE_FAILED, &error);
+                    return Task::none();
+                }
+                // Stops the autosave worker once it wrote everything.
+                self.tree = TreeState::Closed { has_trees: true };
+                iced::exit()
+            }
+        }
+    }
+
+    fn update_new_tree(&mut self, message: new_tree::Message) -> Task<Message> {
+        let Some(Dialog::NewTree(form)) = &mut self.dialog else {
+            return Task::none();
+        };
+        match form.update(message) {
+            new_tree::Action::None => Task::none(),
+            new_tree::Action::Cancel => {
+                self.dialog = None;
+                Task::none()
+            }
+            new_tree::Action::Create { name, root } => {
+                let Ok(library) = &self.library else {
+                    return Task::none();
+                };
+                let library = library.clone();
+                Task::perform(
+                    background::run(move || library.create_tree(&name, *root)),
+                    |result| Message::TreeOpened {
+                        created: true,
+                        result: Handoff::new(result),
+                    },
+                )
+            }
+        }
+    }
+
+    fn tree_opened(
+        &mut self,
+        created: bool,
+        result: Result<OpenedTree, StorageError>,
+    ) -> Task<Message> {
+        match result {
+            Ok(opened) => {
+                let name = opened.tree.name().to_owned();
+                self.tree = TreeState::Open(Box::new(Workspace {
+                    id: opened.id,
+                    document: Document::new(opened.tree, self.settings.undo_history_size()),
+                    autosaver: opened.autosaver,
+                    next_save: 0,
+                    failed_save: None,
+                }));
+                self.close_warned = false;
+                self.page = Page::FamilyTree;
+                if created {
+                    self.dialog = None;
+                    let text = self
+                        .localizer
+                        .format(msg::NOTIFY_TREE_CREATED, &[("name", name.into())]);
+                    self.notify(ToastKind::Info, text);
+                }
+                Task::none()
+            }
+            Err(error) => {
+                let error = Arc::new(error);
+                if created {
+                    if let Some(Dialog::NewTree(form)) = &mut self.dialog {
+                        form.creation_failed();
+                    }
+                    self.notify_error(msg::NOTIFY_CREATE_FAILED, &error);
+                    Task::none()
+                } else {
+                    self.notify_error(msg::NOTIFY_OPEN_FAILED, &error);
+                    if matches!(self.tree, TreeState::Loading) {
+                        self.tree = TreeState::Closed { has_trees: false };
+                    }
+                    match &self.library {
+                        Ok(library) => list_trees(library.clone()),
+                        Err(_) => Task::none(),
+                    }
+                }
+            }
+        }
+    }
+
+    fn shortcut(&mut self, shortcut: Shortcut) -> Task<Message> {
+        match shortcut {
+            Shortcut::Escape => {
+                if self.menu_open {
+                    self.menu_open = false;
+                } else {
+                    self.dialog = None;
+                }
+                Task::none()
+            }
+            Shortcut::FocusNext => widget::operation::focus_next(),
+            Shortcut::FocusPrevious => widget::operation::focus_previous(),
+            Shortcut::Save => match &self.tree {
+                TreeState::Open(workspace) => {
+                    let tree = workspace.id.clone();
+                    Task::perform(workspace.autosaver.flush(), move |result| {
+                        Message::Flushed {
+                            tree: tree.clone(),
+                            result: result.map_err(Arc::new),
+                        }
+                    })
+                }
+                _ => Task::none(),
+            },
+            Shortcut::Undo | Shortcut::Redo => {
+                if self.dialog.is_some() {
+                    return Task::none();
+                }
+                let TreeState::Open(workspace) = &mut self.tree else {
+                    return Task::none();
+                };
+                let undo = shortcut == Shortcut::Undo;
+                let result = if undo {
+                    workspace.document.undo()
+                } else {
+                    workspace.document.redo()
+                };
+                match result {
+                    Ok(Some(applied)) => {
+                        let task = workspace.persist(&applied);
+                        let action = self.localizer.command(applied.kind);
+                        let id = if undo {
+                            msg::NOTIFY_UNDO
+                        } else {
+                            msg::NOTIFY_REDO
+                        };
+                        let text = self.localizer.format(id, &[("action", action.into())]);
+                        self.notify(ToastKind::Info, text);
+                        task
+                    }
+                    Ok(None) => {
+                        let id = if undo {
+                            msg::NOTIFY_NOTHING_TO_UNDO
+                        } else {
+                            msg::NOTIFY_NOTHING_TO_REDO
+                        };
+                        self.notify(ToastKind::Info, self.localizer.text(id));
+                        Task::none()
+                    }
+                    Err(error) => {
+                        tracing::error!(%error, "undo or redo failed");
+                        self.notify(
+                            ToastKind::Error,
+                            self.localizer.text(msg::NOTIFY_EDIT_FAILED),
+                        );
+                        Task::none()
+                    }
+                }
+            }
+        }
+    }
+
+    /// Outcome of a background save (`save`) or of a flush (`None`).
+    fn saved(&mut self, tree: &TreeId, save: Option<u64>, result: Result<(), Arc<StorageError>>) {
+        let TreeState::Open(workspace) = &mut self.tree else {
+            return;
+        };
+        if workspace.id != *tree {
+            // A late result for a tree that was closed since.
+            return;
+        }
+        workspace.saved(save, result.is_ok());
+        match result {
+            Ok(()) if save.is_none() => {
+                self.notify(ToastKind::Info, self.localizer.text(msg::NOTIFY_SAVED));
+            }
+            Ok(()) => {}
+            Err(error) => self.notify_error(msg::NOTIFY_SAVE_FAILED, &error),
+        }
+    }
+
+    fn refresh_theme(&mut self) {
+        self.theme = theme::theme(self.effective_theme());
+    }
+
+    fn save_settings(&mut self) -> Task<Message> {
+        let Ok(library) = &self.library else {
+            return Task::none();
+        };
+        let library = library.clone();
+        let settings = self.settings;
+        self.settings_saves.latest += 1;
+        let generation = self.settings_saves.latest;
+        let saved = Arc::clone(&self.settings_saves.saved);
+        let job = move || {
+            let mut saved = saved
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if *saved > generation {
+                return Ok(());
+            }
+            library.save_settings(&settings)?;
+            *saved = generation;
+            Ok(())
+        };
+        Task::perform(background::run(job), |result| {
+            Message::SettingsSaved(result.map_err(Arc::new))
+        })
+    }
+
+    fn notify(&mut self, kind: ToastKind, text: String) {
+        self.toasts.push(kind, text, Instant::now());
+    }
+
+    fn notify_error(&mut self, id: MessageId, error: &StorageError) {
+        let error = errors::describe(&self.localizer, error);
+        let text = self.localizer.format(id, &[("error", Arg::from(error))]);
+        self.notify(ToastKind::Error, text);
+    }
+}
+
+/// Environment variable that overrides the library location, for example to
+/// keep a separate library for testing.
+const LIBRARY_ENV: &str = "GENEICED_LIBRARY";
+
+pub fn library_root() -> Result<std::path::PathBuf, StorageError> {
+    match std::env::var_os(LIBRARY_ENV) {
+        Some(path) if !path.is_empty() => Ok(path.into()),
+        _ => Library::default_root(),
+    }
+}
+
+fn on_event(event: iced::Event, status: event::Status, _window: window::Id) -> Option<Message> {
+    match event {
+        iced::Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. }) => {
+            shortcut(&key, modifiers, status == event::Status::Captured).map(Message::Shortcut)
+        }
+        _ => None,
+    }
+}
+
+fn open_tree(library: Library, id: TreeId) -> Task<Message> {
+    Task::perform(background::run(move || library.open_tree(&id)), |result| {
+        Message::TreeOpened {
+            created: false,
+            result: Handoff::new(result),
+        }
+    })
+}
+
+fn list_trees(library: Library) -> Task<Message> {
+    Task::perform(background::run(move || library.trees()), |result| {
+        Message::TreesListed(result.map_err(Arc::new))
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use geneiced_core::{Command, CommandKind, Operation, Person, PersonId, Sex};
+    use iced_test::simulator;
+
+    use super::*;
+    use crate::view::view;
+
+    fn start(dir: &Path) -> (App, Library) {
+        let library = Library::open(dir.join("library")).unwrap();
+        let (app, _) = App::start(Ok(library.clone()), Settings::new(Language::English));
+        (app, library)
+    }
+
+    /// Clicks the widget showing `label` and returns the produced messages.
+    fn click(app: &App, label: &str) -> Vec<Message> {
+        let mut ui = simulator(view(app));
+        if let Err(error) = ui.click(label) {
+            panic!("cannot click {label:?}: {error}");
+        }
+        ui.into_messages().collect()
+    }
+
+    fn shows(app: &App, label: &str) -> bool {
+        simulator(view(app)).find(label).is_ok()
+    }
+
+    fn open_new_tree(app: &mut App, library: &Library) {
+        let root = Person {
+            first_names: vec!["Aube".into()],
+            last_name: "Valbrume".into(),
+            sex: Sex::Female,
+            ..Person::new(PersonId::from_raw(1))
+        };
+        let opened = library.create_tree("Valbrume", root).unwrap();
+        let _ = app.update(Message::TreeOpened {
+            created: true,
+            result: Handoff::new(Ok(opened)),
+        });
+    }
+
+    #[test]
+    fn first_start_offers_to_create_a_tree() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut app, _) = start(dir.path());
+        assert!(shows(&app, "Welcome to Geneiced"));
+
+        let messages = click(&app, "Create a new tree");
+        assert!(matches!(messages.as_slice(), [Message::ShowNewTree]));
+        let _ = app.update(Message::ShowNewTree);
+        assert!(matches!(app.dialog(), Some(Dialog::NewTree(_))));
+        assert!(shows(&app, "Root person"));
+
+        let messages = click(&app, "Cancel");
+        for message in messages {
+            let _ = app.update(message);
+        }
+        assert!(app.dialog().is_none());
+    }
+
+    #[test]
+    fn a_created_tree_opens_on_the_family_tree_page() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut app, library) = start(dir.path());
+        let _ = app.update(Message::Navigate(Page::Settings));
+        open_new_tree(&mut app, &library);
+
+        assert_eq!(app.page(), Page::FamilyTree);
+        assert_eq!(app.title(), "Valbrume — Geneiced");
+        assert!(shows(&app, "Root person: Aube Valbrume"));
+        assert!(shows(&app, "The tree “Valbrume” was created."));
+        let TreeState::Open(workspace) = app.tree() else {
+            panic!("the tree should be open");
+        };
+        assert_eq!(library.last_tree().unwrap(), Some(workspace.id.clone()));
+    }
+
+    #[test]
+    fn settings_change_the_language_immediately() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut app, _) = start(dir.path());
+        let messages = click(&app, "Settings");
+        assert!(matches!(
+            messages.as_slice(),
+            [Message::Navigate(Page::Settings)]
+        ));
+        let _ = app.update(Message::Navigate(Page::Settings));
+
+        assert!(shows(&app, "Undo history size"));
+        // Radio labels are drawn by the radio itself and cannot be selected
+        // by the simulator: send the message the radio produces.
+        let _ = app.update(Message::LanguageSelected(Language::French));
+        assert!(shows(&app, "Paramètres"));
+        assert_eq!(app.settings().language, Language::French);
+    }
+
+    #[test]
+    fn undo_history_size_accepts_only_valid_sizes() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut app, _) = start(dir.path());
+        let _ = app.update(Message::UndoHistorySizeChanged("4x2".into()));
+        assert_eq!(app.undo_history_size_draft(), "42");
+        assert_eq!(app.settings().undo_history_size(), 42);
+        let _ = app.update(Message::UndoHistorySizeChanged("0".into()));
+        assert_eq!(app.settings().undo_history_size(), 42);
+        let _ = app.update(Message::UndoHistorySizeChanged("501".into()));
+        assert_eq!(app.settings().undo_history_size(), 42);
+    }
+
+    #[test]
+    fn undo_and_redo_are_notified() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut app, library) = start(dir.path());
+        open_new_tree(&mut app, &library);
+        let _ = app.update(Message::Shortcut(Shortcut::Undo));
+        assert!(shows(&app, "Nothing to undo."));
+
+        let TreeState::Open(workspace) = &mut app.tree else {
+            panic!("the tree should be open");
+        };
+        workspace
+            .document
+            .execute(Command::new(
+                CommandKind::RenameTree,
+                vec![Operation::RenameTree {
+                    old: "Valbrume".into(),
+                    new: "Valbrume and Corbel".into(),
+                }],
+            ))
+            .unwrap();
+
+        let _ = app.update(Message::Shortcut(Shortcut::Undo));
+        assert_eq!(app.title(), "Valbrume — Geneiced");
+        assert!(shows(&app, "Undo: tree rename"));
+        let _ = app.update(Message::Shortcut(Shortcut::Redo));
+        assert_eq!(app.title(), "Valbrume and Corbel — Geneiced");
+        assert!(shows(&app, "Redo: tree rename"));
+    }
+
+    #[test]
+    fn an_older_save_success_does_not_hide_a_newer_failure() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut app, library) = start(dir.path());
+        open_new_tree(&mut app, &library);
+        let TreeState::Open(workspace) = &app.tree else {
+            panic!("the tree should be open");
+        };
+        let tree = workspace.id.clone();
+        let failure = || Err(Arc::new(StorageError::Interrupted));
+        let _ = app.update(Message::Persisted {
+            tree: tree.clone(),
+            save: 1,
+            result: failure(),
+        });
+        let _ = app.update(Message::Persisted {
+            tree: tree.clone(),
+            save: 0,
+            result: Ok(()),
+        });
+        assert!(app.unsaved_changes());
+        assert!(shows(
+            &app,
+            "Some changes are not saved yet. Press Ctrl+S to try again."
+        ));
+        let _ = app.update(Message::Flushed {
+            tree,
+            result: Ok(()),
+        });
+        assert!(!app.unsaved_changes());
+    }
+
+    #[test]
+    fn closing_with_unsaved_changes_warns_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut app, library) = start(dir.path());
+        open_new_tree(&mut app, &library);
+        let _ = app.update(Message::ReadyToClose(Err(Arc::new(
+            StorageError::Interrupted,
+        ))));
+        assert!(matches!(app.tree(), TreeState::Open(_)));
+        assert!(app.unsaved_changes());
+        let _ = app.update(Message::ReadyToClose(Err(Arc::new(
+            StorageError::Interrupted,
+        ))));
+        assert!(matches!(app.tree(), TreeState::Closed { .. }));
+    }
+
+    #[test]
+    fn a_failed_open_keeps_the_current_tree() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut app, library) = start(dir.path());
+        open_new_tree(&mut app, &library);
+        let missing = TreeId::parse("67e55044-10b1-426f-9247-bb680e5fe0c8").unwrap();
+        let _ = app.update(Message::OpenTree(missing.clone()));
+        assert!(matches!(app.tree(), TreeState::Open(_)));
+        let _ = app.update(Message::TreeOpened {
+            created: false,
+            result: Handoff::new(Err(StorageError::TreeNotFound(missing.to_string()))),
+        });
+        assert!(matches!(app.tree(), TreeState::Open(_)));
+        assert_eq!(app.title(), "Valbrume — Geneiced");
+    }
+
+    #[test]
+    fn escape_closes_the_menu_then_the_dialog() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut app, _) = start(dir.path());
+        let _ = app.update(Message::ShowNewTree);
+        let _ = app.update(Message::ToggleMenu);
+        assert!(app.menu_open());
+        let _ = app.update(Message::Shortcut(Shortcut::Escape));
+        assert!(!app.menu_open());
+        assert!(app.dialog().is_some());
+        let _ = app.update(Message::Shortcut(Shortcut::Escape));
+        assert!(app.dialog().is_none());
+    }
+
+    #[test]
+    fn the_file_menu_offers_new_and_open() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut app, _) = start(dir.path());
+        let messages = click(&app, "File");
+        assert!(matches!(messages.as_slice(), [Message::ToggleMenu]));
+        let _ = app.update(Message::ToggleMenu);
+        let messages = click(&app, "Open tree…");
+        assert!(matches!(messages.as_slice(), [Message::ShowOpenTree]));
+        let _ = app.update(Message::ShowOpenTree);
+        assert!(!app.menu_open());
+        assert!(matches!(app.dialog(), Some(Dialog::OpenTree(None))));
+        let _ = app.update(Message::TreesListed(Ok(Vec::new())));
+        assert!(shows(&app, "The library has no tree yet."));
+    }
+
+    #[test]
+    fn a_library_failure_is_explained() {
+        let failure = LibraryFailure {
+            location: "C:/nowhere".into(),
+            error: StorageError::NoDataDirectory,
+        };
+        let (mut app, _) = App::start(Err(failure), Settings::new(Language::English));
+        assert!(shows(&app, "The library cannot be opened"));
+        let _ = app.update(Message::ToggleMenu);
+        assert!(!app.menu_open());
+        let _ = app.update(Message::ShowNewTree);
+        assert!(app.dialog().is_none());
+    }
+}

@@ -1,0 +1,373 @@
+//! Light and dark themes built from the Geneiced palette, and shared styles.
+//!
+//! Each palette colour has eight shades, from 1 (darkest) to 8 (lightest).
+//! Neutral is used for surfaces and text, Primary for interactive and
+//! highlighted elements, and UICP for things that need attention.
+
+use iced::theme::palette::{
+    Background, Danger, Extended, Pair, Primary, Secondary, Success, Warning,
+};
+use iced::theme::{Palette, Theme};
+use iced::widget::{button, container};
+use iced::{Border, Color, Shadow, Vector};
+
+use geneiced_core::ThemePreference;
+
+/// Shades 1 (darkest) to 8 (lightest) of each palette colour.
+pub mod shade {
+    use iced::{Color, color};
+
+    pub const PRIMARY: [Color; 8] = [
+        color!(0x000900),
+        color!(0x002600),
+        color!(0x004300),
+        color!(0x006A00),
+        color!(0x009508),
+        color!(0x00BD46),
+        color!(0x58E273),
+        color!(0x84FD97),
+    ];
+    pub const NEUTRAL: [Color; 8] = [
+        color!(0x030303),
+        color!(0x171717),
+        color!(0x2F2F2F),
+        color!(0x505050),
+        color!(0x777777),
+        color!(0x9D9D9D),
+        color!(0xC1C1C1),
+        color!(0xDEDEDE),
+    ];
+    pub const UICP: [Color; 8] = [
+        color!(0x0E0000),
+        color!(0x2E0A00),
+        color!(0x4D2100),
+        color!(0x754200),
+        color!(0xA06929),
+        color!(0xC89055),
+        color!(0xEBB57E),
+        color!(0xFFD3A0),
+    ];
+}
+
+/// Shade `n` (1 to 8) of a palette colour.
+const fn s(colors: &[Color; 8], n: usize) -> Color {
+    colors[n - 1]
+}
+
+const fn n(shade: usize) -> Color {
+    s(&shade::NEUTRAL, shade)
+}
+
+const fn p(shade: usize) -> Color {
+    s(&shade::PRIMARY, shade)
+}
+
+const fn u(shade: usize) -> Color {
+    s(&shade::UICP, shade)
+}
+
+const fn pair(color: Color, text: Color) -> Pair {
+    Pair { color, text }
+}
+
+fn light_extended() -> Extended {
+    Extended {
+        background: Background {
+            base: pair(n(8), n(2)),
+            weakest: pair(n(8), n(2)),
+            weaker: pair(n(7), n(2)),
+            weak: pair(n(7), n(2)),
+            neutral: pair(n(6), n(1)),
+            strong: pair(n(5), n(1)),
+            stronger: pair(n(4), n(8)),
+            strongest: pair(n(3), n(8)),
+        },
+        primary: Primary {
+            base: pair(p(4), n(8)),
+            weak: pair(p(7), n(1)),
+            strong: pair(p(3), n(8)),
+        },
+        secondary: Secondary {
+            base: pair(n(4), n(8)),
+            weak: pair(n(6), n(1)),
+            strong: pair(n(3), n(8)),
+        },
+        success: Success {
+            base: pair(p(4), n(8)),
+            weak: pair(p(7), n(1)),
+            strong: pair(p(3), n(8)),
+        },
+        warning: Warning {
+            base: pair(u(4), n(8)),
+            weak: pair(u(7), n(1)),
+            strong: pair(u(3), n(8)),
+        },
+        danger: Danger {
+            base: pair(u(3), n(8)),
+            weak: pair(u(7), n(1)),
+            strong: pair(u(2), n(8)),
+        },
+        is_dark: false,
+    }
+}
+
+fn dark_extended() -> Extended {
+    Extended {
+        background: Background {
+            base: pair(n(2), n(8)),
+            weakest: pair(n(2), n(8)),
+            weaker: pair(n(3), n(8)),
+            weak: pair(n(3), n(8)),
+            neutral: pair(n(4), n(8)),
+            strong: pair(n(5), n(1)),
+            stronger: pair(n(6), n(1)),
+            strongest: pair(n(7), n(1)),
+        },
+        primary: Primary {
+            base: pair(p(6), n(1)),
+            weak: pair(p(4), n(8)),
+            strong: pair(p(7), n(1)),
+        },
+        secondary: Secondary {
+            base: pair(n(6), n(1)),
+            weak: pair(n(4), n(8)),
+            strong: pair(n(7), n(1)),
+        },
+        success: Success {
+            base: pair(p(6), n(1)),
+            weak: pair(p(4), n(8)),
+            strong: pair(p(7), n(1)),
+        },
+        warning: Warning {
+            base: pair(u(7), n(1)),
+            weak: pair(u(4), n(8)),
+            strong: pair(u(8), n(1)),
+        },
+        danger: Danger {
+            base: pair(u(6), n(1)),
+            weak: pair(u(4), n(8)),
+            strong: pair(u(7), n(1)),
+        },
+        is_dark: true,
+    }
+}
+
+fn base_palette(extended: &Extended) -> Palette {
+    Palette {
+        background: extended.background.base.color,
+        text: extended.background.base.text,
+        primary: extended.primary.base.color,
+        success: extended.success.base.color,
+        warning: extended.warning.base.color,
+        danger: extended.danger.base.color,
+    }
+}
+
+/// The iced theme for a theme preference.
+pub fn theme(preference: ThemePreference) -> Theme {
+    let (name, extended) = match preference {
+        ThemePreference::Light => ("Geneiced Light", light_extended()),
+        ThemePreference::Dark => ("Geneiced Dark", dark_extended()),
+    };
+    Theme::custom_with_fn(name, base_palette(&extended), move |_| extended)
+}
+
+/// Secondary text (help, subtitles), readable on every surface.
+pub fn muted_text(theme: &Theme) -> Color {
+    if theme.extended_palette().is_dark {
+        n(6)
+    } else {
+        n(3)
+    }
+}
+
+/// Surface of floating panels: dialogs, menus and notifications.
+pub fn panel(theme: &Theme) -> container::Style {
+    let palette = theme.extended_palette();
+    container::Style {
+        background: Some(palette.background.weak.color.into()),
+        text_color: Some(palette.background.weak.text),
+        border: Border {
+            color: palette.background.neutral.color,
+            width: 1.0,
+            radius: 8.0.into(),
+        },
+        shadow: Shadow {
+            color: Color::from_rgba(0.0, 0.0, 0.0, 0.25),
+            offset: Vector::new(0.0, 4.0),
+            blur_radius: 16.0,
+        },
+        snap: true,
+    }
+}
+
+/// Menu bar and navigation bar.
+pub fn bar(theme: &Theme) -> container::Style {
+    let palette = theme.extended_palette();
+    container::Style {
+        background: Some(palette.background.weaker.color.into()),
+        text_color: Some(palette.background.weaker.text),
+        border: Border {
+            color: palette.background.neutral.color,
+            width: 0.0,
+            radius: 0.0.into(),
+        },
+        ..container::Style::default()
+    }
+}
+
+/// Dims the interface behind a dialog.
+pub fn backdrop(_theme: &Theme) -> container::Style {
+    container::Style {
+        background: Some(Color::from_rgba(0.0, 0.0, 0.0, 0.45).into()),
+        ..container::Style::default()
+    }
+}
+
+/// Error notifications and banners.
+pub fn attention(theme: &Theme) -> container::Style {
+    let palette = theme.extended_palette();
+    container::Style {
+        background: Some(palette.warning.base.color.into()),
+        text_color: Some(palette.warning.base.text),
+        border: Border {
+            radius: 8.0.into(),
+            ..Border::default()
+        },
+        ..panel(theme)
+    }
+}
+
+/// A message spanning the width of the page, such as the unsaved changes
+/// warning.
+pub fn banner(theme: &Theme) -> container::Style {
+    let palette = theme.extended_palette();
+    container::Style {
+        background: Some(palette.warning.base.color.into()),
+        text_color: Some(palette.warning.base.text),
+        ..container::Style::default()
+    }
+}
+
+/// Entries of menus and of the navigation bar; `selected` highlights the
+/// current page.
+pub fn menu_entry(selected: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
+    move |theme, status| {
+        let palette = theme.extended_palette();
+        let background = match (selected, status) {
+            (true, _) => Some(palette.primary.base),
+            (false, button::Status::Hovered | button::Status::Pressed) => {
+                Some(palette.background.neutral)
+            }
+            (false, _) => None,
+        };
+        let text_color = match status {
+            button::Status::Disabled => palette.background.strong.color,
+            _ => background.map_or(palette.background.weak.text, |pair| pair.text),
+        };
+        button::Style {
+            background: background.map(|pair| pair.color.into()),
+            text_color,
+            border: Border {
+                radius: 6.0.into(),
+                ..Border::default()
+            },
+            ..button::Style::default()
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// WCAG relative luminance.
+    fn luminance(color: Color) -> f32 {
+        let channel = |c: f32| {
+            if c <= 0.039_28 {
+                c / 12.92
+            } else {
+                ((c + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * channel(color.r) + 0.7152 * channel(color.g) + 0.0722 * channel(color.b)
+    }
+
+    fn contrast(a: Color, b: Color) -> f32 {
+        let (a, b) = (luminance(a), luminance(b));
+        (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    }
+
+    fn pairs(extended: &Extended) -> Vec<(&'static str, Pair)> {
+        let background = &extended.background;
+        vec![
+            ("background.base", background.base),
+            ("background.weakest", background.weakest),
+            ("background.weaker", background.weaker),
+            ("background.weak", background.weak),
+            ("background.neutral", background.neutral),
+            ("background.strong", background.strong),
+            ("background.stronger", background.stronger),
+            ("background.strongest", background.strongest),
+            ("primary.base", extended.primary.base),
+            ("primary.weak", extended.primary.weak),
+            ("primary.strong", extended.primary.strong),
+            ("secondary.base", extended.secondary.base),
+            ("secondary.weak", extended.secondary.weak),
+            ("secondary.strong", extended.secondary.strong),
+            ("success.base", extended.success.base),
+            ("success.weak", extended.success.weak),
+            ("success.strong", extended.success.strong),
+            ("warning.base", extended.warning.base),
+            ("warning.weak", extended.warning.weak),
+            ("warning.strong", extended.warning.strong),
+            ("danger.base", extended.danger.base),
+            ("danger.weak", extended.danger.weak),
+            ("danger.strong", extended.danger.strong),
+        ]
+    }
+
+    #[test]
+    fn every_text_and_background_pair_meets_wcag_aa() {
+        for (theme, extended) in [("light", light_extended()), ("dark", dark_extended())] {
+            for (name, pair) in pairs(&extended) {
+                let ratio = contrast(pair.color, pair.text);
+                assert!(ratio >= 4.5, "{theme} {name}: contrast {ratio:.2}");
+            }
+            // Text drawn directly on panels and bars.
+            let weak = extended.background.weak;
+            let weaker = extended.background.weaker;
+            assert!(contrast(weak.color, weak.text) >= 4.5, "{theme} panels");
+            assert!(contrast(weaker.color, weaker.text) >= 4.5, "{theme} bars");
+        }
+    }
+
+    #[test]
+    fn muted_text_meets_wcag_aa_on_every_surface() {
+        for preference in ThemePreference::ALL {
+            let theme = theme(preference);
+            let muted = muted_text(&theme);
+            let background = theme.extended_palette().background;
+            for surface in [background.base, background.weak, background.weaker] {
+                let ratio = contrast(surface.color, muted);
+                assert!(ratio >= 4.5, "{preference:?}: contrast {ratio:.2}");
+            }
+        }
+    }
+
+    #[test]
+    fn known_contrast_values() {
+        assert!((contrast(Color::BLACK, Color::WHITE) - 21.0).abs() < 0.01);
+        assert!((contrast(n(8), n(8)) - 1.0).abs() < 0.001);
+    }
+
+    #[test]
+    fn themes_expose_their_palettes() {
+        let light = theme(ThemePreference::Light);
+        let dark = theme(ThemePreference::Dark);
+        assert!(!light.extended_palette().is_dark);
+        assert!(dark.extended_palette().is_dark);
+        assert_eq!(light.palette().primary, p(4));
+        assert_eq!(dark.palette().background, n(2));
+    }
+}

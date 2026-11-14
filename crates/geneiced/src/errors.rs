@@ -1,0 +1,61 @@
+//! User-facing descriptions of errors, in the selected language.
+//!
+//! Technical details (SQLite messages, operating system errors) are written
+//! to the log where the error happens; the interface only names the problem.
+
+use geneiced_i18n::{Localizer, msg};
+use geneiced_storage::{StorageError, UnavailableReason};
+
+pub fn describe(l: &Localizer, error: &StorageError) -> String {
+    let path = |path: &std::path::Path| [("path", path.display().to_string().into())];
+    match error {
+        StorageError::Sqlite(_) => l.text(msg::ERROR_DATABASE),
+        StorageError::Io { path: p, .. } => l.format(msg::ERROR_IO, &path(p)),
+        StorageError::WrongFileType(p) => l.format(msg::ERROR_WRONG_FILE_TYPE, &path(p)),
+        StorageError::NewerFormat { .. } => l.text(msg::ERROR_NEWER_FORMAT),
+        StorageError::Corrupted(_) => l.text(msg::ERROR_CORRUPTED),
+        StorageError::Model(_) => l.text(msg::ERROR_INVALID_CONTENT),
+        StorageError::NoDataDirectory => l.text(msg::ERROR_NO_DATA_DIRECTORY),
+        StorageError::InvalidTreeId(_) | StorageError::TreeNotFound(_) => {
+            l.text(msg::ERROR_TREE_NOT_FOUND)
+        }
+        StorageError::SaveFailed(_) => l.text(msg::ERROR_SAVE_FAILED),
+        StorageError::WorkerStopped | StorageError::Interrupted => l.text(msg::ERROR_INTERRUPTED),
+    }
+}
+
+pub fn unavailable(l: &Localizer, reason: UnavailableReason) -> String {
+    l.text(match reason {
+        UnavailableReason::NewerFormat => msg::TREE_UNAVAILABLE_NEWER_FORMAT,
+        UnavailableReason::WrongFileType => msg::TREE_UNAVAILABLE_WRONG_FILE_TYPE,
+        UnavailableReason::Unreadable => msg::TREE_UNAVAILABLE_UNREADABLE,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use geneiced_core::Language;
+
+    use super::*;
+
+    #[test]
+    fn errors_are_described_in_the_selected_language() {
+        let fr = Localizer::new(Language::French);
+        let error = StorageError::NewerFormat {
+            path: "tree.sqlite".into(),
+            found: 9,
+            supported: 1,
+        };
+        assert_eq!(
+            describe(&fr, &error),
+            "il a été créé par une version plus récente de Geneiced"
+        );
+        let en = Localizer::new(Language::English);
+        let error = StorageError::WrongFileType("notes.txt".into());
+        assert_eq!(describe(&en, &error), "notes.txt is not a Geneiced file");
+        assert_eq!(
+            unavailable(&en, UnavailableReason::Unreadable),
+            "the file cannot be read"
+        );
+    }
+}

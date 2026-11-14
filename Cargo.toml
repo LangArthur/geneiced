@@ -1,0 +1,54 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/geneiced-core",
+    "crates/geneiced-storage",
+    "crates/geneiced-i18n",
+    "crates/geneiced",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.90"
+license = "MIT"
+repository = "https://github.com/LangArthur/geneiced"
+publish = false
+
+[workspace.dependencies]
+geneiced-core = { path = "crates/geneiced-core" }
+geneiced-storage = { path = "crates/geneiced-storage" }
+geneiced-i18n = { path = "crates/geneiced-i18n" }
+
+fluent-bundle = "0.16"
+futures-channel = "0.3"
+futures-executor = "0.3"
+iced = { version = "0.14", default-features = false }
+iced_test = "0.14"
+rusqlite = { version = "0.42", features = ["bundled"] }
+sys-locale = "0.3"
+tempfile = "3.27"
+thiserror = "2.0"
+tracing = "0.1"
+tracing-appender = "0.2"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+unic-langid = { version = "0.9", features = ["macros"] }
+uuid = { version = "1.18", features = ["v4"] }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_debug_implementations = "warn"
+unused_qualifications = "warn"
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+dbg_macro = "deny"
+todo = "deny"
+print_stdout = "deny"
+print_stderr = "deny"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1

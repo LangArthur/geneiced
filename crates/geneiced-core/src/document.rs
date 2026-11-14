@@ -1,0 +1,150 @@
+//! An open tree with its undo history: the single entry point for edits.
+
+use crate::history::{Command, CommandKind, History};
+use crate::id::{EventId, EventTypeId, PersonId, PlaceId};
+use crate::operation::Operation;
+use crate::tree::{FamilyTree, ModelError};
+
+/// Operations that were applied to the tree and must now be persisted.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Applied {
+    pub kind: CommandKind,
+    pub operations: Vec<Operation>,
+}
+
+/// An open tree. Every edit goes through [`Document::execute`], so that it
+/// can be undone and persisted.
+#[derive(Debug, Clone)]
+pub struct Document {
+    tree: FamilyTree,
+    history: History,
+}
+
+impl Document {
+    pub fn new(tree: FamilyTree, history_capacity: usize) -> Self {
+        Self {
+            tree,
+            history: History::new(history_capacity),
+        }
+    }
+
+    pub fn tree(&self) -> &FamilyTree {
+        &self.tree
+    }
+
+    pub fn history(&self) -> &History {
+        &self.history
+    }
+
+    pub fn set_history_capacity(&mut self, capacity: usize) {
+        self.history.set_capacity(capacity);
+    }
+
+    pub fn new_person_id(&mut self) -> PersonId {
+        self.tree.new_person_id()
+    }
+
+    pub fn new_event_id(&mut self) -> EventId {
+        self.tree.new_event_id()
+    }
+
+    pub fn new_place_id(&mut self) -> PlaceId {
+        self.tree.new_place_id()
+    }
+
+    pub fn new_event_type_id(&mut self) -> EventTypeId {
+        self.tree.new_event_type_id()
+    }
+
+    /// Applies a command and records it in the history.
+    pub fn execute(&mut self, command: Command) -> Result<Applied, ModelError> {
+        self.tree.apply_all(&command.operations)?;
+        let applied = Applied {
+            kind: command.kind,
+            operations: command.operations.clone(),
+        };
+        self.history.record(command);
+        Ok(applied)
+    }
+
+    /// Cancels the last command, if any.
+    pub fn undo(&mut self) -> Result<Option<Applied>, ModelError> {
+        let Some(inverse) = self.history.next_undo().map(Command::inverse) else {
+            return Ok(None);
+        };
+        self.tree.apply_all(&inverse.operations)?;
+        self.history.mark_undone();
+        Ok(Some(Applied {
+            kind: inverse.kind,
+            operations: inverse.operations,
+        }))
+    }
+
+    /// Does the last undone command again, if any.
+    pub fn redo(&mut self) -> Result<Option<Applied>, ModelError> {
+        let Some(command) = self.history.next_redo().cloned() else {
+            return Ok(None);
+        };
+        self.tree.apply_all(&command.operations)?;
+        self.history.mark_redone();
+        Ok(Some(Applied {
+            kind: command.kind,
+            operations: command.operations,
+        }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::person::Person;
+
+    fn rename(old: &str, new: &str) -> Command {
+        Command::new(
+            CommandKind::RenameTree,
+            vec![Operation::RenameTree {
+                old: old.to_owned(),
+                new: new.to_owned(),
+            }],
+        )
+    }
+
+    fn document() -> Document {
+        Document::new(
+            FamilyTree::new("Original", Person::new(PersonId::from_raw(1))),
+            History::DEFAULT_CAPACITY,
+        )
+    }
+
+    #[test]
+    fn execute_undo_redo() {
+        let mut document = document();
+        let applied = document.execute(rename("Original", "Renamed")).unwrap();
+        assert_eq!(applied.operations, rename("Original", "Renamed").operations);
+        assert_eq!(document.tree().name(), "Renamed");
+
+        let undone = document.undo().unwrap().unwrap();
+        assert_eq!(undone.kind, CommandKind::RenameTree);
+        assert_eq!(undone.operations, rename("Renamed", "Original").operations);
+        assert_eq!(document.tree().name(), "Original");
+
+        document.redo().unwrap().unwrap();
+        assert_eq!(document.tree().name(), "Renamed");
+        assert_eq!(document.redo().unwrap(), None);
+    }
+
+    #[test]
+    fn failed_commands_change_nothing() {
+        let mut document = document();
+        let result = document.execute(rename("Wrong", "Renamed"));
+        assert_eq!(result, Err(ModelError::Stale("tree name")));
+        assert_eq!(document.tree().name(), "Original");
+        assert!(!document.history().can_undo());
+    }
+
+    #[test]
+    fn undo_with_empty_history_does_nothing() {
+        let mut document = document();
+        assert_eq!(document.undo().unwrap(), None);
+    }
+}

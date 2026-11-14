@@ -1,0 +1,435 @@
+//! Layout of the application: menu bar, navigation bar, pages and overlays.
+
+use geneiced_core::{Language, Settings, ThemePreference};
+use geneiced_i18n::{Localizer, msg};
+use geneiced_storage::TreeState as StoredTreeState;
+use iced::widget::{
+    Column, button, center, column, container, mouse_area, opaque, radio, row, scrollable, space,
+    stack, text, text_input, tooltip,
+};
+use iced::{Alignment, Element, Length, Padding, Theme};
+
+use crate::app::{App, Dialog, Message, Page, TreeState, Workspace};
+use crate::errors;
+use crate::icons;
+use crate::theme;
+use crate::toast::ToastKind;
+
+const MENU_BAR_HEIGHT: f32 = 40.0;
+const NAV_WIDTH: f32 = 230.0;
+/// Horizontal position of the File menu, right of the navigation button.
+const FILE_MENU_LEFT: f32 = 48.0;
+/// Trees shown in the open dialog before its list scrolls.
+const TREE_LIST_VISIBLE: usize = 7;
+const TREE_LIST_HEIGHT: f32 = 420.0;
+
+fn bar_text(theme: &Theme) -> iced::Color {
+    theme.extended_palette().background.weaker.text
+}
+
+fn muted(theme: &Theme) -> text::Style {
+    text::Style {
+        color: Some(theme::muted_text(theme)),
+    }
+}
+
+pub fn view(app: &App) -> Element<'_, Message> {
+    let l = app.localizer();
+    let mut body = row![];
+    if app.nav_open() && app.library_failure().is_none() {
+        body = body.push(navigation(app));
+    }
+    body = body.push(content(app));
+    let base = column![menu_bar(app), body.height(Length::Fill)];
+
+    let mut layers: Vec<Element<'_, Message>> = vec![base.into()];
+    if app.menu_open() {
+        layers.push(file_menu(l));
+    }
+    if let Some(dialog) = app.dialog() {
+        layers.push(dialog_overlay(app, dialog));
+    }
+    if !app.toasts().is_empty() {
+        layers.push(toasts(app));
+    }
+    stack(layers)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .into()
+}
+
+fn menu_bar(app: &App) -> Element<'_, Message> {
+    let l = app.localizer();
+    let enabled = app.library_failure().is_none();
+    let toggle = button(icons::menu(bar_text))
+        .padding(8)
+        .style(theme::menu_entry(false))
+        .on_press_maybe(enabled.then_some(Message::ToggleNavigation));
+    let toggle = tooltip(
+        toggle,
+        container(text(l.text(msg::MENU_TOGGLE_NAVIGATION)).size(13))
+            .padding(6)
+            .style(theme::panel),
+        tooltip::Position::Bottom,
+    );
+    let file = button(text(l.text(msg::MENU_FILE)).size(14))
+        .padding([6, 12])
+        .style(theme::menu_entry(app.menu_open()))
+        .on_press_maybe(enabled.then_some(Message::ToggleMenu));
+    container(row![toggle, file].spacing(4).align_y(Alignment::Center))
+        .padding([0, 4])
+        .height(Length::Fixed(MENU_BAR_HEIGHT))
+        .width(Length::Fill)
+        .align_y(Alignment::Center)
+        .style(theme::bar)
+        .into()
+}
+
+fn file_menu(l: &Localizer) -> Element<'_, Message> {
+    let entry = |label: String, message: Message| {
+        button(text(label).size(14))
+            .width(Length::Fill)
+            .padding([8, 12])
+            .style(theme::menu_entry(false))
+            .on_press(message)
+    };
+    let panel = container(
+        column![
+            entry(l.text(msg::MENU_FILE_NEW_TREE), Message::ShowNewTree),
+            entry(l.text(msg::MENU_FILE_OPEN_TREE), Message::ShowOpenTree),
+        ]
+        .spacing(2)
+        .width(Length::Fixed(240.0)),
+    )
+    .padding(4)
+    .style(theme::panel);
+
+    // A click anywhere outside the menu closes it.
+    let dismiss = mouse_area(container(space()).width(Length::Fill).height(Length::Fill))
+        .on_press(Message::CloseMenu);
+    let positioned = container(opaque(panel)).padding(Padding {
+        top: MENU_BAR_HEIGHT,
+        left: FILE_MENU_LEFT,
+        ..Padding::ZERO
+    });
+    stack![dismiss, positioned].into()
+}
+
+fn navigation(app: &App) -> Element<'_, Message> {
+    let l = app.localizer();
+    let tree_open = matches!(app.tree(), TreeState::Open(_));
+    let entries = Page::ALL
+        .into_iter()
+        .fold(Column::new().spacing(2), |entries, page| {
+            // Tree pages need an open tree; settings are always available.
+            let available = tree_open || page == Page::Settings;
+            entries.push(
+                button(text(l.text(page.title())).size(14))
+                    .width(Length::Fill)
+                    .padding([8, 12])
+                    .style(theme::menu_entry(available && app.page() == page))
+                    .on_press_maybe(available.then_some(Message::Navigate(page))),
+            )
+        });
+    container(entries)
+        .padding(8)
+        .width(Length::Fixed(NAV_WIDTH))
+        .height(Length::Fill)
+        .style(theme::bar)
+        .into()
+}
+
+fn content(app: &App) -> Element<'_, Message> {
+    let l = app.localizer();
+    let page: Element<'_, Message> = if let Some(failure) = app.library_failure() {
+        center(
+            column![
+                text(l.text(msg::LIBRARY_ERROR_TITLE)).size(24),
+                text(l.format(
+                    msg::LIBRARY_ERROR_HELP,
+                    &[("path", failure.location.clone().into())],
+                )),
+                text(errors::describe(l, &failure.error))
+                    .size(13)
+                    .style(muted),
+            ]
+            .spacing(12)
+            .max_width(560),
+        )
+        .into()
+    } else if app.page() == Page::Settings {
+        settings_page(app)
+    } else {
+        match app.tree() {
+            TreeState::Loading => center(text(l.text(msg::LOADING_TREE))).into(),
+            TreeState::Closed { has_trees } => welcome(l, *has_trees),
+            TreeState::Open(workspace) => match app.page() {
+                Page::FamilyTree => family_tree_page(l, workspace),
+                page => placeholder_page(l, page),
+            },
+        }
+    };
+
+    let mut content = column![];
+    if app.unsaved_changes() {
+        content = content.push(
+            container(text(l.text(msg::NOTIFY_UNSAVED_BANNER)).size(14))
+                .padding([8, 16])
+                .width(Length::Fill)
+                .style(theme::banner),
+        );
+    }
+    container(content.push(page))
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .into()
+}
+
+fn welcome(l: &Localizer, has_trees: bool) -> Element<'_, Message> {
+    let mut actions = column![
+        button(text(l.text(msg::WELCOME_CREATE_TREE)).size(16))
+            .padding([10, 20])
+            .style(button::primary)
+            .on_press(Message::ShowNewTree)
+    ]
+    .spacing(8)
+    .align_x(Alignment::Center);
+    if has_trees {
+        actions = actions.push(
+            button(text(l.text(msg::WELCOME_OPEN_TREE)).size(14))
+                .padding([8, 16])
+                .style(button::text)
+                .on_press(Message::ShowOpenTree),
+        );
+    }
+    center(
+        column![
+            text(l.text(msg::WELCOME_TITLE)).size(30),
+            text(l.text(msg::WELCOME_SUBTITLE)).style(muted),
+            actions,
+        ]
+        .spacing(16)
+        .align_x(Alignment::Center),
+    )
+    .into()
+}
+
+fn family_tree_page<'a>(l: &Localizer, workspace: &'a Workspace) -> Element<'a, Message> {
+    let tree = workspace.document.tree();
+    let root = tree
+        .person(tree.root())
+        .map(|person| l.person_name(person))
+        .unwrap_or_else(|| l.text(msg::UNKNOWN));
+    center(
+        column![
+            text(tree.name().to_owned()).size(28),
+            text(l.format(msg::TREE_PAGE_ROOT, &[("name", root.into())])),
+            text(l.format(
+                msg::TREE_PAGE_PERSONS,
+                &[("count", tree.person_count().into())]
+            ))
+            .style(muted),
+            text(l.text(msg::TREE_PAGE_PLACEHOLDER))
+                .size(13)
+                .style(muted),
+        ]
+        .spacing(10)
+        .align_x(Alignment::Center),
+    )
+    .into()
+}
+
+fn placeholder_page(l: &Localizer, page: Page) -> Element<'_, Message> {
+    center(
+        column![
+            text(l.text(page.title())).size(28),
+            text(l.text(msg::PAGE_NOT_AVAILABLE)).style(muted),
+        ]
+        .spacing(10)
+        .align_x(Alignment::Center),
+    )
+    .into()
+}
+
+fn settings_page(app: &App) -> Element<'_, Message> {
+    let l = app.localizer();
+    let settings = app.settings();
+    let section = |title: String, body: Element<'static, Message>| {
+        column![text(title).size(17), body].spacing(8)
+    };
+
+    let languages = Language::ALL
+        .into_iter()
+        .fold(row![].spacing(24), |row, language| {
+            row.push(radio(
+                l.language_name(language),
+                language,
+                Some(settings.language),
+                Message::LanguageSelected,
+            ))
+        });
+    let themes = ThemePreference::ALL
+        .into_iter()
+        .fold(row![].spacing(24), |row, preference| {
+            let label = match preference {
+                ThemePreference::Light => l.text(msg::SETTINGS_THEME_LIGHT),
+                ThemePreference::Dark => l.text(msg::SETTINGS_THEME_DARK),
+            };
+            row.push(radio(
+                label,
+                preference,
+                Some(app.effective_theme()),
+                Message::ThemeSelected,
+            ))
+        });
+    let range = Settings::UNDO_HISTORY_SIZE_RANGE;
+    let undo = column![
+        text_input("", app.undo_history_size_draft())
+            .on_input(Message::UndoHistorySizeChanged)
+            .padding(8)
+            .width(Length::Fixed(120.0)),
+        text(l.format(
+            msg::SETTINGS_UNDO_HISTORY_HELP,
+            &[
+                ("min", (*range.start()).into()),
+                ("max", (*range.end()).into()),
+            ],
+        ))
+        .size(13)
+        .style(muted),
+    ]
+    .spacing(6);
+
+    let page = column![
+        text(l.text(msg::SETTINGS_TITLE)).size(28),
+        section(l.text(msg::SETTINGS_LANGUAGE), languages.into()),
+        section(l.text(msg::SETTINGS_THEME), themes.into()),
+        section(l.text(msg::SETTINGS_UNDO_HISTORY), undo.into()),
+    ]
+    .spacing(28)
+    .max_width(640);
+    scrollable(container(page).padding(32).width(Length::Fill)).into()
+}
+
+fn dialog_overlay<'a>(app: &'a App, dialog: &'a Dialog) -> Element<'a, Message> {
+    let l = app.localizer();
+    let card: Element<'a, Message> = match dialog {
+        Dialog::NewTree(form) => form.view(l).map(Message::NewTree),
+        Dialog::OpenTree(listing) => open_tree_dialog(app, listing.as_deref()),
+    };
+    opaque(center(card).style(theme::backdrop))
+}
+
+fn open_tree_dialog<'a>(
+    app: &'a App,
+    listing: Option<&'a [geneiced_storage::TreeSummary]>,
+) -> Element<'a, Message> {
+    let l = app.localizer();
+    let current = match app.tree() {
+        TreeState::Open(workspace) => Some(&workspace.id),
+        _ => None,
+    };
+    let body: Element<'a, Message> = match listing {
+        None => text(l.text(msg::LOADING_LIBRARY)).style(muted).into(),
+        Some([]) => text(l.text(msg::OPEN_TREE_EMPTY)).style(muted).into(),
+        Some(trees) => {
+            let entries = trees
+                .iter()
+                .fold(Column::new().spacing(2), |entries, summary| {
+                    let is_current = current == Some(&summary.id);
+                    let (label, detail, enabled) = match &summary.state {
+                        StoredTreeState::Available { name } => (
+                            name.clone(),
+                            is_current.then(|| l.text(msg::OPEN_TREE_CURRENT)),
+                            !is_current,
+                        ),
+                        StoredTreeState::Unavailable { reason } => (
+                            summary.id.to_string(),
+                            Some(l.format(
+                                msg::OPEN_TREE_UNAVAILABLE,
+                                &[("reason", errors::unavailable(l, *reason).into())],
+                            )),
+                            false,
+                        ),
+                    };
+                    let mut lines = column![text(label).size(15)].spacing(2);
+                    if let Some(detail) = detail {
+                        lines = lines.push(text(detail).size(12));
+                    }
+                    entries.push(
+                        button(lines)
+                            .width(Length::Fill)
+                            .padding([8, 12])
+                            .style(theme::menu_entry(false))
+                            .on_press_maybe(enabled.then(|| Message::OpenTree(summary.id.clone()))),
+                    )
+                });
+            // A shrinking scrollable never scrolls: long lists get a fixed
+            // height instead.
+            let height = if trees.len() > TREE_LIST_VISIBLE {
+                Length::Fixed(TREE_LIST_HEIGHT)
+            } else {
+                Length::Shrink
+            };
+            scrollable(entries).height(height).into()
+        }
+    };
+    let close = button(text(l.text(msg::DIALOG_CLOSE)))
+        .style(button::secondary)
+        .padding([8, 16])
+        .on_press(Message::CloseDialog);
+    container(
+        column![
+            text(l.text(msg::OPEN_TREE_TITLE)).size(22),
+            body,
+            row![space::horizontal(), close],
+        ]
+        .spacing(16),
+    )
+    .padding(24)
+    .width(Length::Fixed(480.0))
+    .style(theme::panel)
+    .into()
+}
+
+type ContainerStyle = fn(&Theme) -> container::Style;
+type ColorOf = fn(&Theme) -> iced::Color;
+
+fn toasts(app: &App) -> Element<'_, Message> {
+    let items = app
+        .toasts()
+        .iter()
+        .fold(Column::new().spacing(8), |items, toast| {
+            let (style, icon_color): (ContainerStyle, ColorOf) = match toast.kind {
+                ToastKind::Info => (theme::panel, |theme| {
+                    theme.extended_palette().background.weak.text
+                }),
+                ToastKind::Error => (theme::attention, |theme| {
+                    theme.extended_palette().warning.base.text
+                }),
+            };
+            items.push(
+                container(
+                    row![
+                        text(toast.text.clone()).size(14).width(Length::Fill),
+                        button(icons::close(icon_color))
+                            .padding(4)
+                            .style(button::text)
+                            .on_press(Message::DismissToast(toast.id)),
+                    ]
+                    .spacing(8)
+                    .align_y(Alignment::Center),
+                )
+                .padding([10, 14])
+                .width(Length::Fill)
+                .style(style),
+            )
+        });
+    container(items.width(Length::Fixed(380.0)))
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .align_x(Alignment::End)
+        .align_y(Alignment::End)
+        .padding(16)
+        .into()
+}
