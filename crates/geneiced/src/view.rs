@@ -162,6 +162,10 @@ fn content(app: &App) -> Element<'_, Message> {
                     crate::tree_page::view(&workspace.view, workspace.document.tree(), l)
                         .map(Message::Tree)
                 }
+                Page::Timeline => {
+                    crate::timeline_page::view(&workspace.timeline, workspace.document.tree(), l)
+                        .map(Message::Timeline)
+                }
                 page => placeholder_page(l, page),
             },
         }

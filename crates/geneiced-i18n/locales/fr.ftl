@@ -83,6 +83,27 @@ tree-truncated = { $count ->
 }
 tree-unavailable = L’arbre ne peut pas être affiché.
 
+## Timeline page
+
+timeline-count = { $count ->
+    [one] { $count } événement
+   *[other] { $count } événements
+}
+timeline-exact-only = Seuls les événements à date exacte (jour, mois et année) sont affichés.
+timeline-types = Types d’événements
+timeline-types-hidden = { $count ->
+    [one] { $count } type masqué
+   *[other] { $count } types masqués
+}
+timeline-types-all = Tout afficher
+timeline-types-none = Tout masquer
+timeline-fit = Ajuster à l’écran
+timeline-empty = Aucun événement n’a encore de date exacte.
+timeline-empty-filtered = Aucun événement des types choisis n’a de date exacte.
+timeline-chip = { $event } · { $names }
+timeline-couple = { $first } et { $second }
+timeline-card-help = Cliquez sur un nom pour afficher la personne dans l’arbre.
+
 ## Summary and full cards
 
 card-sosa = Sosa { $number }

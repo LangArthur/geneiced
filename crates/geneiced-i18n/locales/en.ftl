@@ -84,6 +84,27 @@ tree-truncated = { $count ->
 }
 tree-unavailable = The tree cannot be shown.
 
+## Timeline page
+
+timeline-count = { $count ->
+    [one] { $count } event
+   *[other] { $count } events
+}
+timeline-exact-only = Only events with an exact date (day, month and year) are shown.
+timeline-types = Event types
+timeline-types-hidden = { $count ->
+    [one] { $count } type hidden
+   *[other] { $count } types hidden
+}
+timeline-types-all = Show all
+timeline-types-none = Hide all
+timeline-fit = Fit to screen
+timeline-empty = No event has an exact date yet.
+timeline-empty-filtered = No event of the chosen types has an exact date.
+timeline-chip = { $event } · { $names }
+timeline-couple = { $first } & { $second }
+timeline-card-help = Click a name to show the person in the family tree.
+
 ## Summary and full cards
 
 card-sosa = Sosa { $number }

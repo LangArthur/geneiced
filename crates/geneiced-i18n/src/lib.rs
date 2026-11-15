@@ -284,7 +284,7 @@ mod tests {
     fn every_message_formats_without_errors() {
         let args: Vec<(&str, FluentValue<'_>)> = [
             "tree", "error", "name", "action", "reason", "path", "month", "year", "date", "start",
-            "end", "number", "names", "place", "source", "event",
+            "end", "number", "names", "place", "source", "event", "first", "second",
         ]
         .into_iter()
         .map(|name| (name, FluentValue::from("x")))
@@ -350,6 +350,19 @@ mod tests {
         assert_eq!(children(&en, 0), "Children");
         assert_eq!(children(&fr, 0), "Enfant");
         assert_eq!(children(&fr, 3), "Enfants");
+    }
+
+    #[test]
+    fn timeline_counts_follow_each_language() {
+        let en = Localizer::new(Language::English);
+        let fr = Localizer::new(Language::French);
+        let count = |localizer: &Localizer, n: usize| {
+            localizer.format(msg::TIMELINE_COUNT, &[("count", n.into())])
+        };
+        assert_eq!(count(&en, 1), "1 event");
+        assert_eq!(count(&en, 0), "0 events");
+        assert_eq!(count(&fr, 0), "0 événement");
+        assert_eq!(count(&fr, 2), "2 événements");
     }
 
     #[test]

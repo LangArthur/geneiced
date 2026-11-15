@@ -8,14 +8,16 @@ The requirements are described in [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ## Status
 
-Milestones 1 (foundations), 2 (family tree view) and 3 (editing) are done:
+Milestones 1 (foundations), 2 (family tree view), 3 (editing) and 4
+(timeline) are done:
 data model, SQLite storage with migrations and autosave, application shell,
 English and French localisation, the family tree view with its cards, Sosa
 numbers, smooth panning and zooming, and search, and editing: full cards
 edited in place, adding parents (right-click or Ctrl+N), deleting a person
 with their ancestors, events, places, sources, profile pictures, undo and
-redo, data warnings and suspected duplicates. The timeline, the fan chart,
-statistics and GEDCOM export come next.
+redo, data warnings and suspected duplicates, and the timeline of the events
+with an exact date, filtered by type. The fan chart, statistics and GEDCOM
+export come next.
 
 ## Building and running
 

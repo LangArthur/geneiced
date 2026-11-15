@@ -13,6 +13,7 @@ mod pictures;
 mod select;
 mod shortcuts;
 mod theme;
+mod timeline_page;
 mod toast;
 mod tree_page;
 mod view;

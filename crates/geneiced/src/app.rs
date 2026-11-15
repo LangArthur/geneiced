@@ -3,9 +3,7 @@
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use geneiced_core::{
-    Applied, Document, Language, Settings, ThemePreference, TimelineSettings, TreeSettings,
-};
+use geneiced_core::{Applied, Document, Language, Settings, ThemePreference, TreeSettings};
 use geneiced_i18n::{Arg, Localizer, MessageId, msg};
 use geneiced_storage::{Autosaver, Library, OpenedTree, StorageError, TreeId, TreeSummary};
 use iced::{Subscription, Task, Theme, event, keyboard, mouse, system, time, widget, window};
@@ -16,6 +14,7 @@ use crate::handoff::Handoff;
 use crate::new_tree;
 use crate::shortcuts::{Shortcut, shortcut};
 use crate::theme;
+use crate::timeline_page::{self, TimelineView};
 use crate::toast::{ToastKind, Toasts};
 use crate::tree_page::{self, Notice, TreeView};
 
@@ -59,8 +58,8 @@ pub struct Workspace {
     pub document: Document,
     /// The family tree page of this tree.
     pub view: TreeView,
-    /// Options of the timeline, kept to be saved with the other options.
-    timeline_settings: TimelineSettings,
+    /// The timeline page of this tree.
+    pub timeline: TimelineView,
     autosaver: Autosaver,
     /// Number of the next background save.
     next_save: u64,
@@ -90,7 +89,7 @@ impl Workspace {
         Task::perform(
             self.autosaver.save_settings(TreeSettings {
                 tree_view: self.view.settings(),
-                timeline: self.timeline_settings.clone(),
+                timeline: self.timeline.settings().clone(),
             }),
             move |result| Message::TreeSettingsSaved {
                 tree: tree.clone(),
@@ -166,6 +165,7 @@ pub enum Message {
         result: Result<(), Arc<StorageError>>,
     },
     Tree(tree_page::Message),
+    Timeline(timeline_page::Message),
     TreeSettingsSaved {
         tree: TreeId,
         result: Result<(), Arc<StorageError>>,
@@ -368,15 +368,35 @@ impl App {
         if !self.toasts.is_empty() {
             subscriptions.push(time::every(Duration::from_millis(250)).map(Message::Tick));
         }
-        if let TreeState::Open(workspace) = &self.tree
-            && self.page == Page::FamilyTree
-        {
-            subscriptions.push(workspace.view.subscription().map(Message::Tree));
+        if let TreeState::Open(workspace) = &self.tree {
+            match self.page {
+                Page::FamilyTree => {
+                    subscriptions.push(workspace.view.subscription().map(Message::Tree));
+                }
+                Page::Timeline => {
+                    subscriptions.push(workspace.timeline.subscription().map(Message::Timeline));
+                }
+                _ => {}
+            }
         }
         Subscription::batch(subscriptions)
     }
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
+        let task = self.handle(message);
+        // The timeline follows the tree whatever changed it (edits, undo,
+        // redo), once it is shown.
+        if self.page == Page::Timeline
+            && let TreeState::Open(workspace) = &mut self.tree
+        {
+            workspace
+                .timeline
+                .refresh(&workspace.document, &self.localizer);
+        }
+        task
+    }
+
+    fn handle(&mut self, message: Message) -> Task<Message> {
         match message {
             Message::SystemTheme(mode) => {
                 self.system_theme = match mode {
@@ -489,6 +509,24 @@ impl App {
                 };
                 Task::batch([settings, self.tree_outcome(outcome)])
             }
+            Message::Timeline(timeline_page::Message::ShowPerson(person)) => {
+                self.page = Page::FamilyTree;
+                self.handle(Message::Tree(tree_page::Message::Select(person)))
+            }
+            Message::Timeline(message) => {
+                let TreeState::Open(workspace) = &mut self.tree else {
+                    return Task::none();
+                };
+                let before = workspace.timeline.settings().clone();
+                workspace
+                    .timeline
+                    .update(message, &workspace.document, &self.localizer);
+                if *workspace.timeline.settings() == before {
+                    Task::none()
+                } else {
+                    workspace.save_view_settings()
+                }
+            }
             Message::PointerPressed => match self.tree_page_workspace() {
                 Some(workspace) => workspace.view.pointer_pressed().map(Message::Tree),
                 None => Task::none(),
@@ -510,9 +548,9 @@ impl App {
                 self.settings.language = language;
                 self.localizer = Localizer::new(language);
                 if let TreeState::Open(workspace) = &mut self.tree {
-                    workspace
-                        .view
-                        .language_changed(workspace.document.tree(), &self.localizer);
+                    let tree = workspace.document.tree();
+                    workspace.view.language_changed(tree, &self.localizer);
+                    workspace.timeline.language_changed(tree, &self.localizer);
                 }
                 self.save_settings()
             }
@@ -617,15 +655,24 @@ impl App {
                 let name = opened.tree.name().to_owned();
                 let view =
                     TreeView::new(&opened.tree, opened.settings.tree_view, opened.pictures_dir);
-                self.tree = TreeState::Open(Box::new(Workspace {
+                let mut timeline_settings = opened.settings.timeline;
+                // Identifiers of removed custom types may be reused by now.
+                let pruned = timeline_settings.retain_existing(&opened.tree);
+                let workspace = Workspace {
                     id: opened.id,
                     document: Document::new(opened.tree, self.settings.undo_history_size()),
                     view,
-                    timeline_settings: opened.settings.timeline,
+                    timeline: TimelineView::new(timeline_settings),
                     autosaver: opened.autosaver,
                     next_save: 0,
                     failed_save: None,
-                }));
+                };
+                let save = if pruned {
+                    workspace.save_view_settings()
+                } else {
+                    Task::none()
+                };
+                self.tree = TreeState::Open(Box::new(workspace));
                 self.close_warned = false;
                 self.page = Page::FamilyTree;
                 if created {
@@ -635,7 +682,7 @@ impl App {
                         .format(msg::NOTIFY_TREE_CREATED, &[("name", name.into())]);
                     self.notify(ToastKind::Info, text);
                 }
-                Task::none()
+                save
             }
             Err(error) => {
                 let error = Arc::new(error);
@@ -684,13 +731,19 @@ impl App {
                     self.menu_open = false;
                 } else if self.dialog.is_some() {
                     self.dialog = None;
-                } else if self.page == Page::FamilyTree
-                    && let TreeState::Open(workspace) = &mut self.tree
-                {
-                    let (_, outcome) = workspace
-                        .view
-                        .escape(&mut workspace.document, &self.localizer);
-                    return self.tree_outcome(outcome);
+                } else if let TreeState::Open(workspace) = &mut self.tree {
+                    match self.page {
+                        Page::FamilyTree => {
+                            let (_, outcome) = workspace
+                                .view
+                                .escape(&mut workspace.document, &self.localizer);
+                            return self.tree_outcome(outcome);
+                        }
+                        Page::Timeline => {
+                            workspace.timeline.escape();
+                        }
+                        _ => {}
+                    }
                 }
                 Task::none()
             }
@@ -707,15 +760,22 @@ impl App {
             } => {
                 let localizer = &self.localizer;
                 let workspace = match &mut self.tree {
-                    TreeState::Open(workspace)
-                        if self.page == Page::FamilyTree
-                            && self.dialog.is_none()
-                            && !self.menu_open =>
-                    {
+                    TreeState::Open(workspace) if self.dialog.is_none() && !self.menu_open => {
                         workspace
                     }
                     _ => return Task::none(),
                 };
+                if self.page == Page::Timeline {
+                    if !captured {
+                        workspace
+                            .timeline
+                            .step(direction, workspace.document.tree(), localizer);
+                    }
+                    return Task::none();
+                }
+                if self.page != Page::FamilyTree {
+                    return Task::none();
+                }
                 if !workspace
                     .view
                     .move_highlight(direction, workspace.document.tree())
@@ -925,7 +985,10 @@ fn list_trees(library: Library) -> Task<Message> {
 mod tests {
     use std::path::Path;
 
-    use geneiced_core::{Command, CommandKind, Operation, Person, PersonId, Sex};
+    use geneiced_core::{
+        Command, CommandKind, Date, Event, EventKind, Operation, ParentSlot, Participants, Person,
+        PersonId, Sex,
+    };
     use iced_test::simulator;
 
     use super::*;
@@ -1143,6 +1206,71 @@ mod tests {
             panic!("the tree should be open");
         };
         assert_eq!(workspace.document.tree().person_count(), 1);
+    }
+
+    #[test]
+    fn the_timeline_follows_edits_and_links_to_the_family_tree() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut app, library) = start(dir.path());
+        open_new_tree(&mut app, &library);
+        let messages = click(&app, "Timeline");
+        assert!(matches!(
+            messages.as_slice(),
+            [Message::Navigate(Page::Timeline)]
+        ));
+        let _ = app.update(Message::Navigate(Page::Timeline));
+        assert!(shows(&app, "No event has an exact date yet."));
+
+        // A parent with an exact birth date, added elsewhere.
+        let TreeState::Open(workspace) = &mut app.tree else {
+            panic!("the tree should be open");
+        };
+        let root = workspace.document.tree().root();
+        let parent = workspace.document.new_person_id();
+        let mut birth = Event::new(
+            workspace.document.new_event_id(),
+            EventKind::Birth,
+            Participants::Single(parent),
+        );
+        birth.date = Date::exact(1820, 3, 2).unwrap();
+        let operations = vec![
+            Operation::InsertPerson(Person {
+                first_names: vec!["Odon".into()],
+                last_name: "Valbrume".into(),
+                sex: Sex::Male,
+                ..Person::new(parent)
+            }),
+            Operation::SetParent {
+                child: root,
+                slot: ParentSlot::First,
+                old: None,
+                new: Some(parent),
+            },
+            Operation::InsertEvent(birth),
+        ];
+        workspace
+            .document
+            .execute(Command::new(CommandKind::AddParent, operations.clone()))
+            .unwrap();
+        workspace
+            .view
+            .tree_changed(workspace.document.tree(), &operations, &app.localizer);
+        let _ = app.update(Message::Tick(Instant::now()));
+        assert!(shows(&app, "1 event"));
+
+        let _ = app.update(Message::Timeline(timeline_page::Message::ShowPerson(
+            parent,
+        )));
+        assert_eq!(app.page(), Page::FamilyTree);
+        let TreeState::Open(workspace) = app.tree() else {
+            panic!("the tree should be open");
+        };
+        assert_eq!(workspace.view.selected_person(), parent);
+
+        // Undone while the timeline is shown: it follows.
+        let _ = app.update(Message::Navigate(Page::Timeline));
+        let _ = app.update(Message::Shortcut(Shortcut::Undo));
+        assert!(shows(&app, "No event has an exact date yet."));
     }
 
     #[test]

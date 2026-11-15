@@ -593,6 +593,8 @@ mod tests {
             let pairs = [
                 ("text", colors.card, colors.text),
                 ("muted", colors.card, colors.muted),
+                // Dates of the timeline axis.
+                ("muted on canvas", colors.canvas, colors.muted),
                 ("male", colors.male, colors.on_sex),
                 ("female", colors.female, colors.on_sex),
                 ("unknown", colors.unknown, colors.on_sex),

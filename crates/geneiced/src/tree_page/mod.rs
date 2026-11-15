@@ -12,7 +12,7 @@
 mod canvas;
 mod card;
 mod editor;
-mod labels;
+pub(crate) mod labels;
 mod view;
 
 use std::fmt;
