@@ -4,12 +4,13 @@
 //! detail drops when zooming out (no text, then plain blocks), so that panning
 //! and zooming stay smooth on huge trees.
 
-use geneiced_core::{FamilyTree, Sex};
+use geneiced_core::{DuplicateIndex, FamilyTree, PersonId, Sex, WarningIndex};
 use geneiced_i18n::{Localizer, msg};
 use geneiced_layout::{Camera, NodeId, Rect, TreeLayout};
 use iced::advanced::mouse::Click;
 use iced::advanced::mouse::click::Kind;
 use iced::widget::canvas::{Action, Event, Frame, Geometry, Path, Program, Stroke, Text};
+use iced::widget::image;
 use iced::{
     Color, Font, Pixels, Point, Rectangle, Renderer, Size, Theme, Vector, alignment, mouse, window,
 };
@@ -41,6 +42,8 @@ pub struct TreeCanvas<'a> {
     pub labels: &'a Labels,
     pub localizer: &'a Localizer,
     pub pictures: &'a Pictures,
+    pub warnings: &'a WarningIndex,
+    pub duplicates: &'a DuplicateIndex,
     pub hovered: Option<NodeId>,
     /// Changes whenever the layout is rebuilt, so that node identifiers kept
     /// by the canvas are forgotten.
@@ -164,6 +167,12 @@ impl Program<Message> for TreeCanvas<'_> {
                 state.drag = cursor.position();
                 Some(Action::publish(Message::Pressed).and_capture())
             }
+            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right)) => {
+                let position = cursor.position_in(bounds)?;
+                let node = self.node_at(position, bounds)?;
+                state.drag = None;
+                Some(Action::publish(Message::ContextMenu { node, position }).and_capture())
+            }
             Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
                 state.drag.take()?;
                 Some(Action::capture())
@@ -250,7 +259,11 @@ impl Program<Message> for TreeCanvas<'_> {
                 draw_block(&mut frame, card, &style);
                 continue;
             }
-            draw_card_body(&mut frame, card, &style, self.pictures);
+            let picture = (zoom >= NAME_MIN_ZOOM)
+                .then(|| self.labels.get(node.person))
+                .flatten()
+                .and_then(|texts| texts.picture.as_ref());
+            draw_card_body(&mut frame, card, &style, self.pictures, picture);
             if zoom < NAME_MIN_ZOOM {
                 continue;
             }
@@ -265,6 +278,7 @@ impl Program<Message> for TreeCanvas<'_> {
                     .format(msg::CARD_SOSA, &[("number", sosa.to_string().into())]);
                 draw_sosa(&mut frame, card, &label, &style);
             }
+            self.draw_badges(&mut frame, card, node.person, &colors, zoom);
             let occurrences = self.layout.occurrences(node.person);
             if let Some(position) = occurrences.iter().position(|other| *other == id) {
                 let label = format!("{}/{}", position + 1, occurrences.len());
@@ -297,6 +311,28 @@ impl Program<Message> for TreeCanvas<'_> {
 }
 
 impl TreeCanvas<'_> {
+    /// The warning and duplicate badges of a card, across its top edge on
+    /// the left.
+    fn draw_badges(
+        &self,
+        frame: &mut Frame,
+        card: Rectangle,
+        person: PersonId,
+        colors: &TreeColors,
+        zoom: f32,
+    ) {
+        let size = metrics::BADGE * zoom;
+        let mut x = card.x + metrics::PADDING * zoom;
+        let y = card.y - size / 2.0;
+        if self.warnings.has_warnings(person) {
+            draw_warning_badge(frame, Point::new(x, y), size, colors);
+            x += size + 4.0 * zoom;
+        }
+        if self.duplicates.is_suspected(self.tree, person) {
+            draw_duplicate_badge(frame, Point::new(x, y), size, colors);
+        }
+    }
+
     fn publish_hover(
         &self,
         state: &mut CanvasState,
@@ -315,7 +351,7 @@ impl TreeCanvas<'_> {
         &self,
         frame: &mut Frame,
         card: Rectangle,
-        person: geneiced_core::PersonId,
+        person: PersonId,
         colors: &TreeColors,
         zoom: f32,
     ) {
@@ -339,7 +375,7 @@ impl TreeCanvas<'_> {
         &self,
         frame: &mut Frame,
         card: Rectangle,
-        person: geneiced_core::PersonId,
+        person: PersonId,
         colors: &TreeColors,
         zoom: f32,
     ) {
@@ -414,7 +450,13 @@ fn draw_block(frame: &mut Frame, card: Rectangle, style: &CardStyle<'_>) {
     frame.fill_rectangle(card.position(), card.size(), style.colors.sex(style.sex));
 }
 
-fn draw_card_body(frame: &mut Frame, card: Rectangle, style: &CardStyle<'_>, pictures: &Pictures) {
+fn draw_card_body(
+    frame: &mut Frame,
+    card: Rectangle,
+    style: &CardStyle<'_>,
+    pictures: &Pictures,
+    picture: Option<&image::Handle>,
+) {
     let zoom = style.zoom;
     let colors = style.colors;
     let radius = metrics::RADIUS * zoom;
@@ -452,18 +494,30 @@ fn draw_card_body(frame: &mut Frame, card: Rectangle, style: &CardStyle<'_>, pic
             .with_width(border_width * zoom),
     );
 
-    let picture = Rectangle::new(
+    let picture_area = Rectangle::new(
         Point::new(
             card.x + metrics::PADDING * zoom,
             card.y + (metrics::CARD_HEIGHT - metrics::PICTURE) / 2.0 * zoom,
         ),
         Size::new(metrics::PICTURE * zoom, metrics::PICTURE * zoom),
     );
+    if let Some(handle) = picture {
+        frame.draw_image(
+            picture_area,
+            iced::advanced::image::Image::new(handle.clone()),
+        );
+        return;
+    }
     frame.fill(
-        &Path::rounded_rectangle(picture.position(), picture.size(), (8.0 * zoom).into()),
+        &Path::rounded_rectangle(
+            picture_area.position(),
+            picture_area.size(),
+            (8.0 * zoom).into(),
+        ),
         theme::picture_background(colors, style.sex),
     );
     let inset = 6.0 * zoom;
+    let picture = picture_area;
     frame.draw_svg(
         Rectangle::new(
             Point::new(picture.x + inset, picture.y + inset),
@@ -472,6 +526,48 @@ fn draw_card_body(frame: &mut Frame, card: Rectangle, style: &CardStyle<'_>, pic
         iced::advanced::svg::Svg::new(pictures.default_for(style.sex).clone())
             .color(colors.sex(style.sex)),
     );
+}
+
+/// An orange circle with an exclamation mark: the person has data warnings.
+fn draw_warning_badge(frame: &mut Frame, top_left: Point, size: f32, colors: &TreeColors) {
+    let center = Point::new(top_left.x + size / 2.0, top_left.y + size / 2.0);
+    frame.fill(&Path::circle(center, size / 2.0), colors.repeated);
+    let mark = colors.on_repeated;
+    let width = size * 0.14;
+    frame.fill(
+        &Path::rounded_rectangle(
+            Point::new(center.x - width / 2.0, top_left.y + size * 0.2),
+            Size::new(width, size * 0.38),
+            (width / 2.0).into(),
+        ),
+        mark,
+    );
+    frame.fill(
+        &Path::circle(Point::new(center.x, top_left.y + size * 0.76), width * 0.65),
+        mark,
+    );
+}
+
+/// An orange circle with two overlapping cards: the person has suspected
+/// duplicates.
+fn draw_duplicate_badge(frame: &mut Frame, top_left: Point, size: f32, colors: &TreeColors) {
+    let center = Point::new(top_left.x + size / 2.0, top_left.y + size / 2.0);
+    frame.fill(&Path::circle(center, size / 2.0), colors.repeated);
+    let stroke = Stroke::default()
+        .with_color(colors.on_repeated)
+        .with_width((size * 0.09).max(1.0));
+    let side = size * 0.36;
+    let offset = size * 0.12;
+    for shift in [-offset, offset] {
+        frame.stroke(
+            &Path::rounded_rectangle(
+                Point::new(center.x - side / 2.0 + shift, center.y - side / 2.0 + shift),
+                Size::new(side, side),
+                (side * 0.2).into(),
+            ),
+            stroke,
+        );
+    }
 }
 
 /// Estimated width of a pill label: pills are centred, so a rough estimate

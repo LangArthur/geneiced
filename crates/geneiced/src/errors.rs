@@ -3,6 +3,7 @@
 //! Technical details (SQLite messages, operating system errors) are written
 //! to the log where the error happens; the interface only names the problem.
 
+use geneiced_core::{EditError, ModelError};
 use geneiced_i18n::{Localizer, msg};
 use geneiced_storage::{StorageError, UnavailableReason};
 
@@ -23,6 +24,37 @@ pub fn describe(l: &Localizer, error: &StorageError) -> String {
         StorageError::WorkerStopped | StorageError::Interrupted => l.text(msg::ERROR_INTERRUPTED),
         StorageError::UnsupportedPicture(p) => l.format(msg::ERROR_UNSUPPORTED_PICTURE, &path(p)),
         StorageError::PictureTooLarge(p) => l.format(msg::ERROR_PICTURE_TOO_LARGE, &path(p)),
+    }
+}
+
+/// Why an edit was refused.
+pub fn edit(l: &Localizer, error: &EditError) -> String {
+    match error {
+        EditError::BothParentsKnown => l.text(msg::EDIT_ERROR_BOTH_PARENTS),
+        EditError::AlreadyParent => l.text(msg::EDIT_ERROR_ALREADY_PARENT),
+        EditError::Cycle | EditError::Model(ModelError::Cycle { .. }) => {
+            l.text(msg::EDIT_ERROR_CYCLE)
+        }
+        EditError::UniqueEvent(kind) => l.format(
+            msg::EDIT_ERROR_UNIQUE_EVENT,
+            &[("event", l.event_kind(*kind, None).into())],
+        ),
+        EditError::EmptyTypeName => l.text(msg::EDIT_ERROR_EMPTY_TYPE),
+        EditError::PartnerNotAllowed => l.text(msg::EDIT_ERROR_PARTNER),
+        EditError::ParentsDiffer => l.text(msg::EDIT_ERROR_PARENTS_DIFFER),
+        EditError::SharedChild => l.text(msg::EDIT_ERROR_SHARED_CHILD),
+        EditError::SamePerson => l.text(msg::EDIT_ERROR_SAME_PERSON),
+        EditError::RootPerson => l.text(msg::EDIT_ERROR_ROOT),
+        EditError::Model(ModelError::DuplicateUniqueEvent { kind, .. }) => l.format(
+            msg::EDIT_ERROR_UNIQUE_EVENT,
+            &[("event", l.event_kind(*kind, None).into())],
+        ),
+        EditError::Model(error) => {
+            // The interface only offers valid edits: this is a bug, or the
+            // tree changed in between.
+            tracing::error!(%error, "edit refused by the model");
+            l.text(msg::NOTIFY_EDIT_FAILED)
+        }
     }
 }
 

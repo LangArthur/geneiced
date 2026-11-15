@@ -4,10 +4,13 @@
 //! changes.
 
 use std::collections::HashMap;
+use std::path::Path;
 
 use geneiced_core::{EventKind, FamilyTree, Operation, PersonId};
 use geneiced_i18n::{Localizer, msg};
+use geneiced_storage::pictures;
 use iced::advanced::text::{self, Paragraph as _};
+use iced::widget::image;
 use iced::{Font, Pixels, alignment, font};
 
 use super::metrics;
@@ -20,8 +23,8 @@ pub const BOLD: Font = Font {
     ..Font::DEFAULT
 };
 
-/// The texts of one summary card.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// The texts and picture of one summary card.
+#[derive(Debug, Clone, PartialEq)]
 pub struct CardText {
     pub last_name: String,
     /// The last name in a larger font, shown alone when zoomed out.
@@ -29,6 +32,8 @@ pub struct CardText {
     pub first_names: String,
     pub birth: String,
     pub death: String,
+    /// The thumbnail of the person's own picture.
+    pub picture: Option<image::Handle>,
 }
 
 /// Prepared card texts, by person.
@@ -77,6 +82,7 @@ impl Labels {
         persons: impl IntoIterator<Item = PersonId>,
         tree: &FamilyTree,
         localizer: &Localizer,
+        pictures_dir: &Path,
     ) {
         for id in persons {
             if self.texts.contains_key(&id) {
@@ -113,6 +119,9 @@ impl Labels {
                     metrics::DATE_SIZE,
                     Font::DEFAULT,
                 ),
+                picture: person.picture.as_ref().map(|picture| {
+                    image::Handle::from_path(pictures::thumbnail_path(pictures_dir, picture))
+                }),
             };
             self.texts.insert(id, text);
         }

@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use geneiced_core::{Applied, Document, Language, Settings, ThemePreference};
 use geneiced_i18n::{Arg, Localizer, MessageId, msg};
 use geneiced_storage::{Autosaver, Library, OpenedTree, StorageError, TreeId, TreeSummary};
-use iced::{Subscription, Task, Theme, event, keyboard, system, time, widget, window};
+use iced::{Subscription, Task, Theme, event, keyboard, mouse, system, time, widget, window};
 
 use crate::background;
 use crate::errors;
@@ -15,7 +15,7 @@ use crate::new_tree;
 use crate::shortcuts::{Shortcut, shortcut};
 use crate::theme;
 use crate::toast::{ToastKind, Toasts};
-use crate::tree_page::{self, TreeView};
+use crate::tree_page::{self, Notice, TreeView};
 
 /// Pages of the navigation bar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -168,6 +168,8 @@ pub enum Message {
     UndoHistorySizeChanged(String),
     SettingsSaved(Result<(), Arc<StorageError>>),
     Shortcut(Shortcut),
+    /// A mouse button was pressed anywhere in the window.
+    PointerPressed,
     DismissToast(u64),
     Tick(Instant),
     CloseRequested(window::Id),
@@ -469,15 +471,21 @@ impl App {
                     return Task::none();
                 };
                 let before = workspace.view.settings();
-                workspace
-                    .view
-                    .update(message, workspace.document.tree(), &self.localizer);
-                if workspace.view.settings() == before {
+                let outcome =
+                    workspace
+                        .view
+                        .update(message, &mut workspace.document, &self.localizer);
+                let settings = if workspace.view.settings() == before {
                     Task::none()
                 } else {
                     workspace.save_view_settings()
-                }
+                };
+                Task::batch([settings, self.tree_outcome(outcome)])
             }
+            Message::PointerPressed => match self.tree_page_workspace() {
+                Some(workspace) => workspace.view.pointer_pressed().map(Message::Tree),
+                None => Task::none(),
+            },
             Message::TreeSettingsSaved { tree, result } => {
                 let current =
                     matches!(&self.tree, TreeState::Open(workspace) if workspace.id == tree);
@@ -600,7 +608,7 @@ impl App {
         match result {
             Ok(opened) => {
                 let name = opened.tree.name().to_owned();
-                let view = TreeView::new(&opened.tree, opened.settings);
+                let view = TreeView::new(&opened.tree, opened.settings, opened.pictures_dir);
                 self.tree = TreeState::Open(Box::new(Workspace {
                     id: opened.id,
                     document: Document::new(opened.tree, self.settings.undo_history_size()),
@@ -642,6 +650,24 @@ impl App {
         }
     }
 
+    /// Saves the edits made on the family tree page, shows its notices and
+    /// runs its task.
+    fn tree_outcome(&mut self, outcome: tree_page::Outcome) -> Task<Message> {
+        let mut tasks = vec![outcome.task.map(Message::Tree)];
+        if let TreeState::Open(workspace) = &mut self.tree {
+            for applied in &outcome.applied {
+                tasks.push(workspace.persist(applied));
+            }
+        }
+        for notice in outcome.notices {
+            match notice {
+                Notice::Info(text) => self.notify(ToastKind::Info, text),
+                Notice::Error(text) => self.notify(ToastKind::Error, text),
+            }
+        }
+        Task::batch(tasks)
+    }
+
     fn shortcut(&mut self, shortcut: Shortcut) -> Task<Message> {
         match shortcut {
             Shortcut::Escape => {
@@ -649,11 +675,23 @@ impl App {
                     self.menu_open = false;
                 } else if self.dialog.is_some() {
                     self.dialog = None;
-                } else if let Some(workspace) = self.tree_page_workspace() {
-                    workspace.view.escape();
+                } else if self.page == Page::FamilyTree
+                    && let TreeState::Open(workspace) = &mut self.tree
+                {
+                    let (_, outcome) = workspace
+                        .view
+                        .escape(&mut workspace.document, &self.localizer);
+                    return self.tree_outcome(outcome);
                 }
                 Task::none()
             }
+            Shortcut::AddParent => match self.tree_page_workspace() {
+                Some(workspace) if !workspace.view.has_dialog() => {
+                    let person = workspace.view.selected_person();
+                    self.update(Message::Tree(tree_page::Message::AddParent(person)))
+                }
+                _ => Task::none(),
+            },
             Shortcut::Arrow {
                 direction,
                 captured,
@@ -669,15 +707,35 @@ impl App {
                     }
                     _ => return Task::none(),
                 };
-                if !workspace.view.move_search_highlight(direction) && !captured {
+                if !workspace
+                    .view
+                    .move_highlight(direction, workspace.document.tree())
+                    && !captured
+                {
                     workspace
                         .view
                         .step(direction, workspace.document.tree(), localizer);
                 }
                 Task::none()
             }
-            Shortcut::FocusNext => widget::operation::focus_next(),
-            Shortcut::FocusPrevious => widget::operation::focus_previous(),
+            Shortcut::FocusNext | Shortcut::FocusPrevious => {
+                // The field being left is saved first.
+                let saved = match &mut self.tree {
+                    TreeState::Open(workspace) if self.page == Page::FamilyTree => {
+                        let outcome = workspace
+                            .view
+                            .commit_pending(&mut workspace.document, &self.localizer);
+                        self.tree_outcome(outcome)
+                    }
+                    _ => Task::none(),
+                };
+                let focus = if shortcut == Shortcut::FocusNext {
+                    widget::operation::focus_next()
+                } else {
+                    widget::operation::focus_previous()
+                };
+                Task::batch([saved, focus])
+            }
             Shortcut::Save => match &self.tree {
                 TreeState::Open(workspace) => {
                     let tree = workspace.id.clone();
@@ -697,6 +755,9 @@ impl App {
                 let TreeState::Open(workspace) = &mut self.tree else {
                     return Task::none();
                 };
+                if workspace.view.has_dialog() {
+                    return Task::none();
+                }
                 let undo = shortcut == Shortcut::Undo;
                 let result = if undo {
                     workspace.document.undo()
@@ -830,6 +891,8 @@ fn on_event(event: iced::Event, status: event::Status, _window: window::Id) -> O
         iced::Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. }) => {
             shortcut(&key, modifiers, status == event::Status::Captured).map(Message::Shortcut)
         }
+        // Whether captured or not: a press may move the focus out of a field.
+        iced::Event::Mouse(mouse::Event::ButtonPressed(_)) => Some(Message::PointerPressed),
         _ => None,
     }
 }
@@ -1033,6 +1096,44 @@ mod tests {
         let _ = app.update(Message::Shortcut(Shortcut::Redo));
         assert_eq!(app.title(), "Valbrume and Corbel — Geneiced");
         assert!(shows(&app, "Redo: tree rename"));
+    }
+
+    #[test]
+    fn ctrl_n_adds_a_parent_to_the_selected_person() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut app, library) = start(dir.path());
+        open_new_tree(&mut app, &library);
+        let _ = app.update(Message::Shortcut(Shortcut::AddParent));
+        assert!(shows(&app, "New parent of Aube Valbrume"));
+        // Undo is not available while the form is open.
+        let _ = app.update(Message::Shortcut(Shortcut::Undo));
+        assert!(!shows(&app, "Nothing to undo."));
+
+        let _ = app.update(Message::Tree(tree_page::Message::Editor(
+            tree_page::EditorMessage::Input(tree_page::Field::FirstNames, "Odon".into()),
+        )));
+        let messages = click(&app, "Add the parent");
+        assert!(matches!(
+            messages.as_slice(),
+            [Message::Tree(tree_page::Message::SaveParent)]
+        ));
+        for message in messages {
+            let _ = app.update(message);
+        }
+        assert!(shows(&app, "The parent was added."));
+        let TreeState::Open(workspace) = app.tree() else {
+            panic!("the tree should be open");
+        };
+        assert_eq!(workspace.document.tree().person_count(), 2);
+        assert_eq!(workspace.next_save, 1, "the edit is saved");
+
+        let _ = app.update(Message::Shortcut(Shortcut::Undo));
+        assert!(shows(&app, "Undo: parent addition"));
+        let _ = app.update(Message::Shortcut(Shortcut::Escape));
+        let TreeState::Open(workspace) = app.tree() else {
+            panic!("the tree should be open");
+        };
+        assert_eq!(workspace.document.tree().person_count(), 1);
     }
 
     #[test]

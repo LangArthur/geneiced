@@ -54,6 +54,9 @@ person-first-names = Prénoms
 person-first-names-placeholder = Séparés par des espaces
 person-last-name = Nom (nom de naissance)
 person-sex = Sexe
+person-married-name = Nom d’usage
+person-nicknames = Surnoms
+person-nicknames-placeholder = Séparés par des virgules
 sex-male = H
 sex-female = F
 sex-unknown = Inconnu
@@ -85,8 +88,6 @@ tree-unavailable = L’arbre ne peut pas être affiché.
 card-sosa = Sosa { $number }
 card-birth = ° { $date }
 card-death = † { $date }
-full-card-married-name = Nom d’usage : { $name }
-full-card-nicknames = Surnoms : { $names }
 full-card-profession = Profession
 full-card-parents = Parents
 full-card-partners = { $count ->
@@ -98,15 +99,84 @@ full-card-children = { $count ->
    *[other] Enfants
 }
 full-card-events = Événements
-full-card-no-events = Aucun événement enregistré.
 full-card-notes = Notes
-full-card-place = Lieu : { $place }
-full-card-source = Source : { $source }
-full-card-with = Avec
+full-card-notes-placeholder = Notes sur cette personne
+full-card-warnings = Alertes sur les données
+full-card-duplicates = Doublons possibles
+warning-death-before-birth = Le décès est daté avant la naissance.
+warning-event-before-birth = L’événement « { $event } » est daté avant la naissance.
+warning-event-after-death = L’événement « { $event } » est daté après le décès.
+warning-born-after-child = Né(e) après son enfant { $name }.
+warning-parent-born-after = Son parent { $name } est né(e) après cette personne.
 event-birth = Naissance
 event-baptism = Baptême
 event-marriage = Mariage
 event-death = Décès
+
+## Editing
+
+menu-add-parent = Ajouter un parent
+menu-delete = Supprimer
+date-mode-exact = Exacte
+date-mode-about = Vers
+date-mode-before = Avant
+date-mode-after = Après
+date-mode-between = Entre
+date-mode-and = et
+date-input-placeholder = JJ/MM/AAAA
+date-input-format = Saisissez la date sous la forme JJ/MM/AAAA, MM/AAAA ou AAAA.
+date-input-year = L’année doit être comprise entre 1 et 9999.
+date-input-month = Ce mois n’existe pas.
+date-input-day = Ce jour n’existe pas dans ce mois.
+date-input-missing-bound = Saisissez les deux dates de l’intervalle.
+date-input-inverted = La première date de l’intervalle doit précéder la seconde.
+event-field-date = Date
+event-field-place = Lieu
+event-field-description = Description
+event-field-source = Source
+event-field-partner = Avec
+event-source-placeholder = D’où vient cette information
+event-type-other = Autre…
+event-type-name-placeholder = Nom du nouveau type, puis Entrée
+event-remove = Supprimer
+event-partner-none = Personne (seul)
+event-add = Ajouter un événement…
+place-placeholder = Ville, village, paroisse…
+place-new = Nouveau lieu : { $name }
+place-free-text = « { $name } » pour cet événement seulement
+picture-choose = Choisir une photo…
+picture-remove = Retirer la photo
+picture-dialog-title = Choisir une photo de profil
+picture-dialog-filter = Images (PNG, JPEG)
+duplicate-merge = Fusionner dans cette personne
+duplicate-distinct = Ce n’est pas la même personne
+parent-form-title = Nouveau parent de { $name }
+parent-form-copy = Copier une personne existante
+parent-form-copy-help = Choisissez une personne de l’arbre : elle devient ce parent et apparaît aux deux endroits de l’arbre.
+parent-form-copy-placeholder = Rechercher une personne…
+parent-form-new = Ou saisir une nouvelle personne
+parent-form-save = Ajouter le parent
+parent-form-fix-errors = Corrigez d’abord les champs signalés.
+delete-title = Supprimer { $name } ?
+delete-summary = { $count ->
+    [one] { $name } sera supprimé(e).
+   *[other] { $count } personnes seront supprimées : { $name } et { $ancestors ->
+        [one] un de ses ancêtres
+       *[other] { $ancestors } de ses ancêtres
+    }.
+}
+delete-kept = Les ancêtres encore reliés à la personne racine par une autre lignée sont conservés. Vous pouvez annuler la suppression.
+delete-confirm = Supprimer
+edit-error-both-parents = Cette personne a déjà deux parents.
+edit-error-already-parent = Cette personne est déjà un parent de l’enfant.
+edit-error-cycle = Une personne ne peut jamais être son propre ancêtre.
+edit-error-unique-event = Cette personne a déjà un événement « { $event } ».
+edit-error-empty-type = Donnez un nom au nouveau type d’événement.
+edit-error-partner = Cet événement ne peut pas être partagé avec un conjoint.
+edit-error-parents-differ = Ces deux personnes ont des parents différents : fusionnez d’abord leurs parents.
+edit-error-shared-child = Ces deux personnes sont les parents d’un même enfant et ne peuvent pas être fusionnées.
+edit-error-same-person = Une personne ne peut pas être fusionnée avec elle-même.
+edit-error-root = La personne racine ne peut pas être supprimée.
 
 ## Settings
 
@@ -136,6 +206,16 @@ notify-list-failed = Les arbres n’ont pas pu être listés : { $error }
 notify-settings-failed = Les paramètres n’ont pas pu être enregistrés : { $error }
 notify-tree-created = L’arbre « { $name } » a été créé.
 notify-tree-settings-failed = Les options d’affichage n’ont pas pu être enregistrées : { $error }
+notify-parent-added = Le parent a été ajouté.
+notify-parent-copied = La personne a été ajoutée comme parent.
+notify-persons-deleted = { $count ->
+    [one] 1 personne a été supprimée.
+   *[other] { $count } personnes ont été supprimées.
+}
+notify-merged = Les deux personnes ont été fusionnées.
+notify-both-parents = Cette personne a déjà deux parents.
+notify-picture-failed = La photo n’a pas pu être ajoutée : { $error }
+notify-date-not-saved = Une date n’a pas été enregistrée. { $error }
 
 ## Errors, inserted into notifications
 

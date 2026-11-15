@@ -1,4 +1,4 @@
-use geneiced_core::{Language, ParentSlot, Person, Sex};
+use geneiced_core::{CommandKind, EventRef, History, Language, ParentSlot, Person, Sex};
 use geneiced_layout::Point;
 
 use super::*;
@@ -57,30 +57,75 @@ fn localizer() -> Localizer {
 }
 
 struct Fixture {
-    tree: FamilyTree,
+    document: Document,
     localizer: Localizer,
     view: TreeView,
+    /// Holds the pictures of the tree.
+    dir: tempfile::TempDir,
 }
 
 impl Fixture {
     fn new() -> Self {
         let tree = tree();
         let localizer = localizer();
-        let mut view = TreeView::new(&tree, TreeSettings::default());
+        let dir = tempfile::tempdir().unwrap();
+        let mut document = Document::new(tree, History::DEFAULT_CAPACITY);
+        let mut view = TreeView::new(
+            document.tree(),
+            TreeSettings::default(),
+            dir.path().to_owned(),
+        );
         view.update(
             Message::Viewport(Size::new(1000.0, 700.0)),
-            &tree,
+            &mut document,
             &localizer,
         );
         Self {
-            tree,
+            document,
             localizer,
             view,
+            dir,
         }
     }
 
-    fn send(&mut self, message: Message) {
-        self.view.update(message, &self.tree, &self.localizer);
+    fn tree(&self) -> &FamilyTree {
+        self.document.tree()
+    }
+
+    fn send(&mut self, message: Message) -> Outcome {
+        self.view
+            .update(message, &mut self.document, &self.localizer)
+    }
+
+    fn escape(&mut self) -> bool {
+        self.view.escape(&mut self.document, &self.localizer).0
+    }
+
+    fn move_highlight(&mut self, direction: Direction) -> bool {
+        self.view.move_highlight(direction, self.document.tree())
+    }
+
+    fn step(&mut self, direction: Direction) {
+        self.view
+            .step(direction, self.document.tree(), &self.localizer);
+    }
+
+    /// Applies operations to the tree as an edit made elsewhere.
+    fn apply(&mut self, operations: &[Operation]) {
+        self.document
+            .execute(Command::new(CommandKind::EditPerson, operations.to_vec()))
+            .unwrap();
+        self.view
+            .tree_changed(self.document.tree(), operations, &self.localizer);
+    }
+
+    /// Opens the full card of `person` by hovering their card.
+    fn open_card(&mut self, person: i64) {
+        let node = self.node_of(person);
+        self.send(Message::Hover(Some(node)));
+        let since = self.view.hovered_since.unwrap();
+        self.send(Message::HoverTick(since + HOVER_DELAY));
+        assert_eq!(self.view.card.as_ref().unwrap().person, id(person));
     }
 
     fn layout(&self) -> &TreeLayout {
@@ -188,9 +233,8 @@ fn dragging_and_arrow_keys_move_the_tree() {
         fixture.view.camera.center,
         Point::new(start.x - 40.0, start.y - 10.0)
     ));
-    let (tree, localizer) = (fixture.tree.clone(), localizer());
-    fixture.view.step(Direction::Right, &tree, &localizer);
-    fixture.view.step(Direction::Right, &tree, &localizer);
+    fixture.step(Direction::Right);
+    fixture.step(Direction::Right);
     fixture.finish_animation();
     assert!((fixture.view.camera.center.x - (start.x - 40.0 + 2.0 * ARROW_STEP)).abs() < 1e-3);
 }
@@ -252,11 +296,11 @@ fn escape_closes_the_card_until_the_pointer_leaves() {
     fixture.send(Message::Hover(Some(node)));
     let since = fixture.view.hovered_since.unwrap();
     fixture.send(Message::HoverTick(since + HOVER_DELAY));
-    assert!(fixture.view.escape());
+    assert!(fixture.escape());
     assert!(fixture.view.card.is_none());
     fixture.send(Message::HoverTick(since + HOVER_DELAY * 3));
     assert!(fixture.view.card.is_none());
-    assert!(!fixture.view.escape());
+    assert!(!fixture.escape());
 
     fixture.send(Message::Hover(None));
     fixture.send(Message::Hover(Some(node)));
@@ -283,8 +327,8 @@ fn search_lists_matches_and_selects_one() {
     assert!(fixture.view.search.open);
     // Brune before Ilda: same last name, alphabetical first names.
     assert_eq!(fixture.view.search.results, [id(4), id(3)]);
-    assert!(fixture.view.move_search_highlight(Direction::Down));
-    assert!(fixture.view.move_search_highlight(Direction::Down));
+    assert!(fixture.move_highlight(Direction::Down));
+    assert!(fixture.move_highlight(Direction::Down));
     assert_eq!(fixture.view.search.highlighted, 1);
     fixture.send(Message::SearchSubmitted);
     assert_eq!(fixture.view.selected_person(), id(3));
@@ -292,8 +336,8 @@ fn search_lists_matches_and_selects_one() {
 
     // Escape closes the results first.
     fixture.send(Message::SearchChanged("x".into()));
-    assert!(fixture.view.escape());
-    assert!(!fixture.view.move_search_highlight(Direction::Down));
+    assert!(fixture.escape());
+    assert!(!fixture.move_highlight(Direction::Down));
 }
 
 #[test]
@@ -311,7 +355,7 @@ fn the_generation_limit_rebuilds_the_view() {
 fn tree_changes_update_the_view() {
     let mut fixture = Fixture::new();
     fixture.send(Message::Select(id(3)));
-    let grandmother = fixture.tree.person(id(4)).unwrap().clone();
+    let grandmother = fixture.tree().person(id(4)).unwrap().clone();
     let renamed = Person {
         last_name: "Brumaire".into(),
         ..grandmother.clone()
@@ -320,9 +364,7 @@ fn tree_changes_update_the_view() {
         old: grandmother,
         new: renamed.clone(),
     }];
-    fixture.tree.apply_all(&rename).unwrap();
-    let (tree, localizer) = (fixture.tree.clone(), localizer());
-    fixture.view.tree_changed(&tree, &rename, &localizer);
+    fixture.apply(&rename);
     assert_eq!(
         fixture.view.labels.get(id(4)).unwrap().last_name,
         "Brumaire"
@@ -337,9 +379,7 @@ fn tree_changes_update_the_view() {
         old: Some(id(4)),
         new: None,
     }];
-    fixture.tree.apply_all(&unlink).unwrap();
-    let tree = fixture.tree.clone();
-    fixture.view.tree_changed(&tree, &unlink, &localizer);
+    fixture.apply(&unlink);
     assert_eq!(fixture.view.selected_person(), id(3));
     assert_eq!(fixture.layout().generations(), 0);
 }
@@ -348,8 +388,9 @@ fn tree_changes_update_the_view() {
 fn the_language_changes_the_card_texts() {
     let mut fixture = Fixture::new();
     let french = Localizer::new(Language::French);
-    let tree = fixture.tree.clone();
-    fixture.view.language_changed(&tree, &french);
+    fixture
+        .view
+        .language_changed(fixture.document.tree(), &french);
     assert_eq!(fixture.view.labels.get(id(1)).unwrap().birth, "° Inconnu");
 }
 
@@ -372,9 +413,7 @@ fn a_broken_line_falls_back_to_the_smallest_number() {
         old: Some(id(4)),
         new: None,
     }];
-    fixture.tree.apply_all(&unlink).unwrap();
-    let (tree, localizer) = (fixture.tree.clone(), localizer());
-    fixture.view.tree_changed(&tree, &unlink, &localizer);
+    fixture.apply(&unlink);
     assert_eq!(fixture.view.selection.sosa, Sosa::new(5));
     let selected = fixture.layout().node(fixture.layout().selected()).unwrap();
     assert_eq!(selected.sosa, Sosa::new(5));
@@ -389,4 +428,383 @@ fn the_card_delay_restarts_after_the_tree_moved() {
     let since = fixture.view.hovered_since.unwrap();
     fixture.send(Message::HoverTick(since + HOVER_DELAY));
     assert_eq!(fixture.view.card.as_ref().unwrap().node, node);
+}
+
+fn input(field: Field, text: &str) -> Message {
+    Message::Editor(EditorMessage::Input(field, text.to_owned()))
+}
+
+#[test]
+fn the_context_menu_opens_the_add_parent_form() {
+    let mut fixture = Fixture::new();
+    let node = fixture.node_of(2);
+    fixture.send(Message::ContextMenu {
+        node,
+        position: iced::Point::new(10.0, 20.0),
+    });
+    assert_eq!(fixture.view.menu.as_ref().unwrap().person, id(2));
+    fixture.send(Message::AddParent(id(2)));
+    assert!(fixture.view.menu.is_none());
+    let form = fixture.view.form.as_ref().unwrap();
+    // The existing parent is a woman: the new one is suggested male.
+    assert_eq!(form.draft.record().person.sex, Sex::Male);
+
+    fixture.send(input(Field::FirstNames, "Aldric"));
+    fixture.send(input(Field::LastName, "Valbrume"));
+    fixture.send(input(Field::Date(EventRef::Birth), "12/03/1820"));
+    fixture.send(input(Field::Place(EventRef::Birth), "Brumeval"));
+    let outcome = fixture.send(Message::SaveParent);
+    assert_eq!(outcome.applied.len(), 1, "one undoable action");
+    assert_eq!(outcome.applied[0].kind, CommandKind::AddParent);
+    assert!(fixture.view.form.is_none());
+
+    let father = fixture.tree().parents(id(2)).first.unwrap();
+    let person = fixture.tree().person(father).unwrap();
+    assert_eq!(person.first_names, ["Aldric"]);
+    let birth = fixture
+        .tree()
+        .unique_event(father, geneiced_core::EventKind::Birth)
+        .unwrap();
+    assert_eq!(birth.date, geneiced_core::Date::exact(1820, 3, 12).unwrap());
+    assert_eq!(fixture.tree().places().next().unwrap().name, "Brumeval");
+    assert!(fixture.layout().find(father).is_some());
+
+    fixture.document.undo().unwrap();
+    assert!(fixture.tree().person(father).is_none());
+    assert_eq!(fixture.tree().places().count(), 0);
+}
+
+#[test]
+fn a_person_with_two_parents_gets_no_form() {
+    let mut fixture = Fixture::new();
+    let outcome = fixture.send(Message::AddParent(id(1)));
+    assert!(fixture.view.form.is_none());
+    assert_eq!(
+        outcome.notices,
+        [Notice::Info("This person already has two parents.".into())]
+    );
+}
+
+#[test]
+fn an_existing_person_can_be_copied_as_the_parent() {
+    let mut fixture = Fixture::new();
+    fixture.send(Message::AddParent(id(3)));
+    fixture.send(Message::CopySearch("odon".into()));
+    assert_eq!(fixture.view.form.as_ref().unwrap().copy.results, [id(2)]);
+    assert!(fixture.move_highlight(Direction::Down));
+
+    // A descendant cannot become an ancestor: the form says why.
+    let outcome = fixture.send(Message::CopyPerson(id(1)));
+    assert!(outcome.applied.is_empty());
+    assert_eq!(
+        fixture.view.form.as_ref().unwrap().error.as_deref(),
+        Some("A person can never be their own ancestor.")
+    );
+
+    let outcome = fixture.send(Message::CopyPerson(id(2)));
+    assert_eq!(outcome.applied.len(), 1);
+    assert!(fixture.view.form.is_none());
+    assert_eq!(fixture.tree().parents(id(3)).first, Some(id(2)));
+    // Odon now appears twice: as the father and as the mother's father.
+    assert_eq!(fixture.layout().occurrences(id(2)).len(), 2);
+}
+
+#[test]
+fn escape_closes_the_form_without_saving() {
+    let mut fixture = Fixture::new();
+    fixture.send(Message::AddParent(id(2)));
+    fixture.send(input(Field::FirstNames, "Aldric"));
+    assert!(fixture.view.has_dialog());
+    assert!(fixture.escape());
+    assert!(fixture.view.form.is_none());
+    assert_eq!(fixture.tree().person_count(), 4);
+}
+
+#[test]
+fn deleting_asks_for_confirmation_and_keeps_shared_ancestors() {
+    let mut fixture = Fixture::new();
+    let outcome = fixture.send(Message::Delete(id(1)));
+    assert!(fixture.view.delete.is_none());
+    assert_eq!(
+        outcome.notices,
+        [Notice::Error("The root person cannot be deleted.".into())]
+    );
+
+    fixture.send(Message::Delete(id(3)));
+    // The grandmother is still the father's mother: only Ilda goes.
+    assert_eq!(fixture.view.delete.as_ref().unwrap().count, 1);
+    fixture.send(Message::CloseDialog);
+    assert!(fixture.view.delete.is_none());
+    assert!(fixture.tree().person(id(3)).is_some());
+
+    fixture.send(Message::Delete(id(3)));
+    let outcome = fixture.send(Message::ConfirmDelete);
+    assert_eq!(outcome.applied[0].kind, CommandKind::DeletePersons);
+    assert_eq!(
+        outcome.notices,
+        [Notice::Info("1 person was deleted.".into())]
+    );
+    assert!(fixture.tree().person(id(3)).is_none());
+    assert!(fixture.tree().person(id(4)).is_some());
+    assert_eq!(fixture.layout().occurrences(id(4)).len(), 0);
+}
+
+#[test]
+fn a_field_is_saved_when_it_loses_the_focus() {
+    let mut fixture = Fixture::new();
+    fixture.open_card(2);
+    let outcome = fixture.send(input(Field::LastName, "Valbrumé"));
+    assert!(
+        outcome.applied.is_empty(),
+        "saved only when the field is left"
+    );
+    assert!(fixture.view.card.as_ref().unwrap().pinned);
+
+    // Still focused: nothing happens.
+    fixture.send(Message::FocusChecked {
+        field: Field::LastName,
+        focused: true,
+    });
+    assert_eq!(fixture.tree().person(id(2)).unwrap().last_name, "Valbrume");
+    let outcome = fixture.send(Message::FocusChecked {
+        field: Field::LastName,
+        focused: false,
+    });
+    assert_eq!(outcome.applied[0].kind, CommandKind::EditPerson);
+    assert_eq!(fixture.tree().person(id(2)).unwrap().last_name, "Valbrumé");
+    assert_eq!(
+        fixture.view.labels.get(id(2)).unwrap().last_name,
+        "Valbrumé"
+    );
+
+    // Being edited, the card stays open when the pointer leaves it.
+    fixture.send(Message::Hover(None));
+    fixture.send(Message::CardPointer(false));
+    fixture.send(Message::HoverTick(Instant::now() + CLOSE_DELAY * 4));
+    assert!(fixture.view.card.is_some());
+
+    // Escape closes it, saving the field being typed.
+    fixture.send(input(Field::Profession, "Miller"));
+    let (closed, outcome) = fixture
+        .view
+        .escape(&mut fixture.document, &fixture.localizer);
+    assert!(closed);
+    assert!(fixture.view.card.is_none());
+    assert_eq!(outcome.applied.len(), 1);
+    assert_eq!(fixture.tree().person(id(2)).unwrap().profession, "Miller");
+}
+
+#[test]
+fn a_sex_change_keeps_the_card_open() {
+    let mut fixture = Fixture::new();
+    fixture.open_card(4);
+    // Brune is the second parent of both her children; as a man he moves
+    // to the free first slot of Ilda, which rebuilds the view.
+    let outcome = fixture.send(Message::Editor(EditorMessage::Sex(Sex::Male)));
+    assert_eq!(outcome.applied.len(), 1);
+    assert_eq!(fixture.tree().parents(id(3)).first, Some(id(4)));
+    let card = fixture.view.card.as_ref().unwrap();
+    assert_eq!(card.person, id(4));
+    assert_eq!(fixture.layout().node(card.node).unwrap().person, id(4));
+}
+
+#[test]
+fn an_invalid_date_is_reported_when_the_card_closes() {
+    let mut fixture = Fixture::new();
+    fixture.open_card(2);
+    fixture.send(input(Field::Date(EventRef::Birth), "31/02/1800"));
+    let outcome = fixture.send(Message::Editor(EditorMessage::Submit(Field::Date(
+        EventRef::Birth,
+    ))));
+    assert!(outcome.applied.is_empty());
+    let outcome = fixture.send(Message::Pressed);
+    assert!(fixture.view.card.is_none());
+    assert_eq!(
+        outcome.notices,
+        [Notice::Error(
+            "A date was not saved. This day does not exist in this month.".into()
+        )]
+    );
+}
+
+/// Edits a person directly, as an edit made elsewhere.
+fn edit_elsewhere(fixture: &mut Fixture, person: i64, change: Change) {
+    let (applied, _) = fixture.document.edit(id(person), change).unwrap().unwrap();
+    fixture.view.tree_changed(
+        fixture.document.tree(),
+        &applied.operations,
+        &fixture.localizer,
+    );
+}
+
+fn born(year: i32) -> Change {
+    let date = geneiced_core::PartialDate::year_only(year).unwrap();
+    Change::Date(EventRef::Birth, geneiced_core::Date::On(date))
+}
+
+#[test]
+fn warnings_and_duplicates_are_flagged() {
+    let mut fixture = Fixture::new();
+    edit_elsewhere(&mut fixture, 3, born(1880));
+    edit_elsewhere(&mut fixture, 4, born(1890));
+    assert!(fixture.view.warnings.has_warnings(id(3)));
+    assert!(fixture.view.warnings.has_warnings(id(4)));
+    assert!(!fixture.view.warnings.has_warnings(id(1)));
+
+    // A second "Ilda Corbel", mother of Odon.
+    let duplicate = Person {
+        first_names: vec!["Ilda".into()],
+        last_name: "Corbel".into(),
+        sex: Sex::Female,
+        ..Person::new(id(5))
+    };
+    fixture.apply(&[
+        Operation::InsertPerson(duplicate),
+        Operation::SetParent {
+            child: id(2),
+            slot: ParentSlot::First,
+            old: None,
+            new: Some(id(5)),
+        },
+    ]);
+    // Different birth dates: no suspicion until Ilda's birth is cleared.
+    assert!(!fixture.view.duplicates.is_suspected(fixture.tree(), id(5)));
+    edit_elsewhere(
+        &mut fixture,
+        3,
+        Change::Date(EventRef::Birth, geneiced_core::Date::Unknown),
+    );
+    assert_eq!(
+        fixture.view.duplicates.suspects(fixture.tree(), id(3)),
+        [id(5)]
+    );
+
+    let outcome = fixture.send(Message::Merge {
+        kept: id(3),
+        other: id(5),
+    });
+    assert_eq!(outcome.applied[0].kind, CommandKind::MergePersons);
+    assert!(fixture.tree().person(id(5)).is_none());
+    assert_eq!(fixture.tree().parents(id(2)).first, Some(id(3)));
+    let undone = fixture.document.undo().unwrap().unwrap();
+    fixture.view.tree_changed(
+        fixture.document.tree(),
+        &undone.operations,
+        &fixture.localizer,
+    );
+    assert!(fixture.view.duplicates.is_suspected(fixture.tree(), id(5)));
+
+    let outcome = fixture.send(Message::Distinct(id(5), id(3)));
+    assert_eq!(outcome.applied[0].kind, CommandKind::MarkDistinct);
+    assert!(!fixture.view.duplicates.is_suspected(fixture.tree(), id(5)));
+}
+
+#[test]
+fn a_chosen_picture_is_shown_on_the_card() {
+    let mut fixture = Fixture::new();
+    fixture.open_card(2);
+    fixture.send(Message::Editor(EditorMessage::ChoosePicture));
+    let source = fixture.dir.path().join("source.png");
+    image::RgbImage::from_pixel(24, 24, image::Rgb([20, 90, 160]))
+        .save(&source)
+        .unwrap();
+    let picture = pictures::import_picture(fixture.dir.path(), &source).unwrap();
+    let outcome = fixture.send(Message::PictureImported(Ok(picture.clone())));
+    assert_eq!(outcome.applied.len(), 1);
+    assert_eq!(
+        fixture.tree().person(id(2)).unwrap().picture.as_ref(),
+        Some(&picture)
+    );
+    assert!(fixture.view.labels.get(id(2)).unwrap().picture.is_some());
+
+    // A failed import is reported and changes nothing.
+    fixture.send(Message::Editor(EditorMessage::ChoosePicture));
+    let outcome = fixture.send(Message::PictureImported(Err(Arc::new(
+        StorageError::UnsupportedPicture("notes.txt".into()),
+    ))));
+    assert!(outcome.applied.is_empty());
+    assert_eq!(
+        outcome.notices,
+        [Notice::Error(
+            "The picture could not be added: notes.txt is not a PNG or JPEG picture".into()
+        )]
+    );
+}
+
+fn shows(fixture: &Fixture, label: &str) -> bool {
+    iced_test::simulator(view(&fixture.view, fixture.tree(), &fixture.localizer))
+        .find(label)
+        .is_ok()
+}
+
+#[test]
+fn the_full_card_shows_editable_fields_warnings_and_suggestions() {
+    let mut fixture = Fixture::new();
+    edit_elsewhere(&mut fixture, 3, born(1880));
+    edit_elsewhere(&mut fixture, 4, born(1890));
+    fixture.open_card(4);
+    for label in [
+        "Brune Corbel",
+        "Married name",
+        "Nicknames",
+        "Choose a picture…",
+        "Data warnings",
+        "Born after their child Ilda Corbel.",
+        "Notes",
+        "Children",
+    ] {
+        assert!(shows(&fixture, label), "{label}");
+    }
+    fixture.send(input(Field::Place(EventRef::Birth), "Brum"));
+    assert!(shows(&fixture, "New place: Brum"));
+    assert!(shows(&fixture, "“Brum” for this event only"));
+    fixture.send(input(Field::Date(EventRef::Death), "1850/"));
+    fixture.send(Message::Editor(EditorMessage::Submit(Field::Date(
+        EventRef::Death,
+    ))));
+    assert!(shows(
+        &fixture,
+        "Type the date as DD/MM/YYYY, MM/YYYY or YYYY."
+    ));
+}
+
+#[test]
+fn the_menu_dialogs_and_form_are_drawn() {
+    let mut fixture = Fixture::new();
+    fixture.send(Message::ContextMenu {
+        node: fixture.node_of(2),
+        position: iced::Point::new(40.0, 40.0),
+    });
+    assert!(shows(&fixture, "Add parent"));
+    assert!(shows(&fixture, "Delete"));
+    fixture.send(Message::CloseMenu);
+
+    fixture.send(Message::Delete(id(3)));
+    assert!(shows(&fixture, "Delete Ilda Corbel?"));
+    assert!(shows(&fixture, "Ilda Corbel will be deleted."));
+    fixture.send(Message::CloseDialog);
+
+    fixture.send(Message::AddParent(id(2)));
+    assert!(shows(&fixture, "New parent of Odon Valbrume"));
+    assert!(shows(&fixture, "Copy an existing person"));
+    assert!(shows(&fixture, "Add the parent"));
+    fixture.send(Message::CopySearch("corb".into()));
+    assert!(shows(&fixture, "Ilda Corbel"));
+}
+
+#[test]
+fn the_form_is_not_saved_while_a_field_is_wrong() {
+    let mut fixture = Fixture::new();
+    fixture.send(Message::AddParent(id(2)));
+    fixture.send(input(Field::Date(EventRef::Birth), "1820/"));
+    let outcome = fixture.send(Message::SaveParent);
+    assert!(outcome.applied.is_empty());
+    assert_eq!(
+        fixture.view.form.as_ref().unwrap().error.as_deref(),
+        Some("Correct the highlighted fields first.")
+    );
+    fixture.send(input(Field::Date(EventRef::Birth), "1820"));
+    let outcome = fixture.send(Message::SaveParent);
+    assert_eq!(outcome.applied.len(), 1);
+    assert!(fixture.view.form.is_none());
 }

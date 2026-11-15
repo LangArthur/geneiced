@@ -1,0 +1,1199 @@
+//! Editing a person, shared by the full card and the add-parent form.
+//!
+//! Fields are edited directly. The text being typed is kept as a draft and
+//! saved when the field loses focus, when Enter or Tab is pressed, or when
+//! the card closes; each saved field is one [`Change`]. Dates are typed as a
+//! qualifier and one or two numeric dates; places are picked among the
+//! places of the tree, created, or kept as free text.
+
+use std::fmt;
+
+use geneiced_core::date_input::{self, DateInputError, DateMode};
+use geneiced_core::search::fold;
+use geneiced_core::{
+    Change, CustomEventType, Date, Event, EventId, EventKind, EventPlace, EventRef, FamilyTree,
+    KindInput, Participants, PersonDraft, PersonId, PersonRecord, Place, PlaceId, PlaceInput, Sex,
+};
+use geneiced_i18n::{Localizer, msg};
+use iced::widget::{
+    Column, Id, button, column, container, pick_list, row, space, text, text_editor, text_input,
+};
+use iced::{Alignment, Element, Length, Task};
+
+use super::labels::BOLD;
+use crate::theme;
+
+/// Place suggestions listed under a place being typed.
+const MAX_PLACE_SUGGESTIONS: usize = 6;
+const NOTES_HEIGHT: f32 = 96.0;
+
+/// A field of the editor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Field {
+    FirstNames,
+    LastName,
+    MarriedName,
+    Nicknames,
+    Profession,
+    Notes,
+    Date(EventRef),
+    Place(EventRef),
+    Description(EventRef),
+    Source(EventRef),
+    /// The name of a new custom type, for an event (`Some`) or for the event
+    /// being added (`None`).
+    NewType(Option<EventId>),
+}
+
+impl Field {
+    fn key(self) -> String {
+        fn event(target: EventRef) -> String {
+            match target {
+                EventRef::Birth => "birth".to_owned(),
+                EventRef::Death => "death".to_owned(),
+                EventRef::Event(id) => format!("event-{}", id.raw()),
+            }
+        }
+        match self {
+            Field::FirstNames => "first-names".to_owned(),
+            Field::LastName => "last-name".to_owned(),
+            Field::MarriedName => "married-name".to_owned(),
+            Field::Nicknames => "nicknames".to_owned(),
+            Field::Profession => "profession".to_owned(),
+            Field::Notes => "notes".to_owned(),
+            Field::Date(target) => format!("date-{}", event(target)),
+            Field::Place(target) => format!("place-{}", event(target)),
+            Field::Description(target) => format!("description-{}", event(target)),
+            Field::Source(target) => format!("source-{}", event(target)),
+            Field::NewType(None) => "new-type".to_owned(),
+            Field::NewType(Some(id)) => format!("type-{}", id.raw()),
+        }
+    }
+
+    /// Identifier of the field's input.
+    pub fn id(self) -> Id {
+        Id::from(format!("editor-{}", self.key()))
+    }
+
+    /// Identifier of the second input of a date range.
+    pub fn end_id(self) -> Id {
+        Id::from(format!("editor-{}-end", self.key()))
+    }
+
+    /// Whether the field has a second input.
+    fn is_date(self) -> bool {
+        matches!(self, Field::Date(_))
+    }
+}
+
+/// The type chosen in an event type list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TypeChoice {
+    Kind(EventKind),
+    /// A new custom type, named in a text field.
+    Other,
+}
+
+#[derive(Debug, Clone)]
+pub enum EditorMessage {
+    Input(Field, String),
+    /// The second date of a range.
+    RangeEnd(EventRef, String),
+    Submit(Field),
+    Mode(EventRef, DateMode),
+    Sex(Sex),
+    /// A place suggestion was chosen.
+    Suggestion(EventRef, PlaceInput),
+    /// A type was chosen for an event, or for the event to add (`None`).
+    Type(Option<EventId>, TypeChoice),
+    Partner(EventId, Option<PersonId>),
+    RemoveEvent(EventRef),
+    Notes(text_editor::Action),
+    ChoosePicture,
+    RemovePicture,
+}
+
+/// Where the editor reads names of places and event types: the tree, and
+/// the records created in the add-parent form.
+#[derive(Debug, Clone, Copy)]
+pub struct Lookup<'a> {
+    pub tree: &'a FamilyTree,
+    pub draft: Option<&'a PersonDraft>,
+}
+
+impl<'a> Lookup<'a> {
+    pub fn place(&self, id: PlaceId) -> Option<&'a Place> {
+        match self.draft {
+            Some(draft) => draft.place(self.tree, id),
+            None => self.tree.place(id),
+        }
+    }
+
+    fn places(&self) -> Vec<&'a Place> {
+        let mut places: Vec<&Place> = self.tree.places().collect();
+        if let Some(draft) = self.draft {
+            places.extend(draft.new_places());
+        }
+        places
+    }
+
+    fn event_types(&self) -> Vec<&'a CustomEventType> {
+        let mut types: Vec<&CustomEventType> = self.tree.event_types().collect();
+        if let Some(draft) = self.draft {
+            types.extend(draft.new_event_types());
+        }
+        types.sort_by_cached_key(|event_type| (fold(&event_type.name), event_type.id));
+        types
+    }
+
+    pub fn place_name(&self, place: &EventPlace) -> String {
+        match place {
+            EventPlace::Record(id) => self
+                .place(*id)
+                .map(|place| place.name.clone())
+                .unwrap_or_default(),
+            EventPlace::FreeText(text) => text.clone(),
+        }
+    }
+}
+
+/// A suggestion listed under a place being typed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Suggestion {
+    Existing(PlaceId, String),
+    New(String),
+    FreeText(String),
+}
+
+impl Suggestion {
+    fn input(&self) -> PlaceInput {
+        match self {
+            Suggestion::Existing(id, _) => PlaceInput::Existing(*id),
+            Suggestion::New(name) => PlaceInput::New(name.clone()),
+            Suggestion::FreeText(text) => PlaceInput::FreeText(text.clone()),
+        }
+    }
+}
+
+/// Suggestions for a typed place: the place with exactly this name or a new
+/// place first (the choice made by Enter or by leaving the field), then the
+/// places whose name contains the text, then the text as a one-off place.
+fn suggestions(places: &[&Place], query: &str) -> Vec<Suggestion> {
+    let query = query.trim();
+    if query.is_empty() {
+        return Vec::new();
+    }
+    let folded = fold(query);
+    let mut matches: Vec<(u8, String, &Place)> = places
+        .iter()
+        .filter_map(|place| {
+            let name = fold(&place.name);
+            let rank = if name == folded {
+                0
+            } else if name.starts_with(&folded) {
+                1
+            } else if name.contains(&folded) {
+                2
+            } else {
+                return None;
+            };
+            Some((rank, name, *place))
+        })
+        .collect();
+    matches.sort_by(|a, b| (a.0, &a.1, a.2.id).cmp(&(b.0, &b.1, b.2.id)));
+    let mut list = Vec::new();
+    let exact = matches.first().filter(|(rank, ..)| *rank == 0).map(|m| m.2);
+    match exact {
+        Some(place) => list.push(Suggestion::Existing(place.id, place.name.clone())),
+        None => list.push(Suggestion::New(query.to_owned())),
+    }
+    list.extend(
+        matches
+            .iter()
+            .filter(|(rank, ..)| *rank > 0)
+            .take(MAX_PLACE_SUGGESTIONS)
+            .map(|(_, _, place)| Suggestion::Existing(place.id, place.name.clone())),
+    );
+    list.push(Suggestion::FreeText(query.to_owned()));
+    list
+}
+
+/// Text typed in a field and not saved yet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Draft {
+    field: Field,
+    text: String,
+    /// The second date of a range.
+    end: String,
+    mode: DateMode,
+}
+
+/// What the editor asks its owner to do.
+#[derive(Debug, Default)]
+pub struct EditorOutput {
+    /// Changes to apply, in order.
+    pub changes: Vec<Change>,
+    pub choose_picture: bool,
+    /// An input to focus.
+    pub focus: Option<Id>,
+}
+
+impl EditorOutput {
+    pub fn task<T: Send + 'static>(&self) -> Task<T> {
+        self.focus
+            .clone()
+            .map_or_else(Task::none, iced::widget::operation::focus)
+    }
+}
+
+/// The state of an editor: the field being typed and its error.
+#[derive(Debug)]
+pub struct Editor {
+    draft: Option<Draft>,
+    /// Why the date being typed cannot be saved.
+    error: Option<(Field, DateInputError)>,
+    /// The place suggestion chosen with the arrow keys.
+    highlighted: usize,
+    /// The type list whose "Other…" entry was chosen.
+    naming_type: Option<Option<EventId>>,
+    notes: text_editor::Content,
+}
+
+impl Editor {
+    pub fn new(record: &PersonRecord) -> Self {
+        Self {
+            draft: None,
+            error: None,
+            highlighted: 0,
+            naming_type: None,
+            notes: text_editor::Content::with_text(&record.person.notes),
+        }
+    }
+
+    /// The field being typed, if any.
+    pub fn editing(&self) -> Option<Field> {
+        self.draft.as_ref().map(|draft| draft.field)
+    }
+
+    /// Follows changes of the record made elsewhere (undo, redo...).
+    pub fn refresh(&mut self, record: &PersonRecord) {
+        if self.editing() != Some(Field::Notes)
+            && self.notes.text().trim_end() != record.person.notes
+        {
+            self.notes = text_editor::Content::with_text(&record.person.notes);
+        }
+    }
+
+    /// A task checking whether the field being typed still has the focus;
+    /// `on_result` builds the message reporting it.
+    pub fn focus_check<T: Send + 'static>(
+        &self,
+        on_result: impl Fn(Field, bool) -> T + Send + Clone + 'static,
+    ) -> Task<T> {
+        let Some(field) = self.editing() else {
+            return Task::none();
+        };
+        let check = iced::widget::operation::is_focused(field.id());
+        if field.is_date() {
+            check.then(move |focused| {
+                let on_result = on_result.clone();
+                iced::widget::operation::is_focused(field.end_id())
+                    .map(move |end_focused| on_result(field, focused || end_focused))
+            })
+        } else {
+            check.map(move |focused| on_result(field, focused))
+        }
+    }
+
+    /// Moves the highlighted place suggestion. Returns `false` when no
+    /// suggestion is listed.
+    pub fn move_highlight(&mut self, down: bool, lookup: Lookup<'_>) -> bool {
+        let Some(draft) = self
+            .draft
+            .as_ref()
+            .filter(|d| matches!(d.field, Field::Place(_)))
+        else {
+            return false;
+        };
+        let count = suggestions(&lookup.places(), &draft.text).len();
+        if count == 0 {
+            return false;
+        }
+        self.highlighted = if down {
+            (self.highlighted + 1).min(count - 1)
+        } else {
+            self.highlighted.saturating_sub(1)
+        };
+        true
+    }
+
+    pub fn update(
+        &mut self,
+        message: EditorMessage,
+        record: &PersonRecord,
+        lookup: Lookup<'_>,
+    ) -> EditorOutput {
+        let mut output = EditorOutput::default();
+        match message {
+            EditorMessage::Input(field, text) => {
+                self.switch_to(field, record, lookup, &mut output);
+                if let Some(draft) = &mut self.draft {
+                    draft.text = text;
+                }
+                self.highlighted = 0;
+                self.clear_error(field);
+            }
+            EditorMessage::RangeEnd(target, text) => {
+                let field = Field::Date(target);
+                self.switch_to(field, record, lookup, &mut output);
+                if let Some(draft) = &mut self.draft {
+                    draft.end = text;
+                }
+                self.clear_error(field);
+            }
+            EditorMessage::Submit(field) => {
+                if self.editing() == Some(field) {
+                    output.changes.extend(self.commit(record, lookup));
+                }
+            }
+            EditorMessage::Mode(target, mode) => {
+                let field = Field::Date(target);
+                self.switch_to(field, record, lookup, &mut output);
+                self.clear_error(field);
+                let waiting_for_end = if let Some(draft) = &mut self.draft {
+                    draft.mode = mode;
+                    mode.is_range() && draft.end.trim().is_empty() && !draft.text.trim().is_empty()
+                } else {
+                    false
+                };
+                if waiting_for_end {
+                    // The end of the range is typed next.
+                    output.focus = Some(field.end_id());
+                } else {
+                    output.changes.extend(self.commit(record, lookup));
+                }
+            }
+            EditorMessage::Sex(sex) => {
+                output.changes.extend(self.commit(record, lookup));
+                output.changes.push(Change::Sex(sex));
+            }
+            EditorMessage::Suggestion(target, input) => {
+                if self.editing() == Some(Field::Place(target)) {
+                    self.draft = None;
+                } else {
+                    output.changes.extend(self.commit(record, lookup));
+                }
+                output.changes.push(Change::Place(target, input));
+            }
+            EditorMessage::Type(target, TypeChoice::Kind(kind)) => {
+                output.changes.extend(self.commit(record, lookup));
+                self.naming_type = None;
+                output.changes.push(match target {
+                    Some(id) => Change::Kind(id, KindInput::Existing(kind)),
+                    None => Change::AddEvent(KindInput::Existing(kind)),
+                });
+            }
+            EditorMessage::Type(target, TypeChoice::Other) => {
+                output.changes.extend(self.commit(record, lookup));
+                self.naming_type = Some(target);
+                output.focus = Some(Field::NewType(target).id());
+            }
+            EditorMessage::Partner(id, partner) => {
+                output.changes.extend(self.commit(record, lookup));
+                output.changes.push(Change::Partner(id, partner));
+            }
+            EditorMessage::RemoveEvent(target) => {
+                let about_it = self.draft.as_ref().is_some_and(|draft| {
+                    matches!(draft.field,
+                        Field::Date(t) | Field::Place(t) | Field::Description(t) | Field::Source(t)
+                        if t == target)
+                        || draft.field == Field::NewType(event_id(target))
+                });
+                if about_it {
+                    self.draft = None;
+                    self.error = None;
+                } else {
+                    output.changes.extend(self.commit(record, lookup));
+                }
+                output.changes.push(Change::RemoveEvent(target));
+            }
+            EditorMessage::Notes(action) => {
+                let edit = action.is_edit();
+                if edit {
+                    self.switch_to(Field::Notes, record, lookup, &mut output);
+                }
+                self.notes.perform(action);
+            }
+            EditorMessage::ChoosePicture => {
+                output.changes.extend(self.commit(record, lookup));
+                output.choose_picture = true;
+            }
+            EditorMessage::RemovePicture => {
+                output.changes.extend(self.commit(record, lookup));
+                output.changes.push(Change::Picture(None));
+            }
+        }
+        output
+    }
+
+    /// Starts typing in `field`, saving the field typed before.
+    fn switch_to(
+        &mut self,
+        field: Field,
+        record: &PersonRecord,
+        lookup: Lookup<'_>,
+        output: &mut EditorOutput,
+    ) {
+        if self.editing() == Some(field) {
+            return;
+        }
+        output.changes.extend(self.commit(record, lookup));
+        let (mode, text, end) = match field {
+            Field::Date(target) => date_input::texts(&event_date(record, target)),
+            _ => (DateMode::Exact, String::new(), String::new()),
+        };
+        self.draft = Some(Draft {
+            field,
+            text,
+            end,
+            mode,
+        });
+        self.highlighted = 0;
+    }
+
+    fn clear_error(&mut self, field: Field) {
+        if self.error.is_some_and(|(failed, _)| failed == field) {
+            self.error = None;
+        }
+    }
+
+    /// Saves the field being typed: the change to apply, if any. An invalid
+    /// date stays in its field with its error.
+    pub fn commit(&mut self, record: &PersonRecord, lookup: Lookup<'_>) -> Option<Change> {
+        let draft = self.draft.take()?;
+        let text = draft.text.clone();
+        let change = match draft.field {
+            Field::FirstNames => Change::FirstNames(text),
+            Field::LastName => Change::LastName(text),
+            Field::MarriedName => Change::MarriedName(text),
+            Field::Nicknames => Change::Nicknames(text),
+            Field::Profession => Change::Profession(text),
+            Field::Notes => Change::Notes(self.notes.text()),
+            Field::Description(target) => Change::Description(target, text),
+            Field::Source(target) => Change::Source(target, text),
+            Field::Date(target) => match date_input::build(draft.mode, &draft.text, &draft.end) {
+                Ok(date) => {
+                    self.error = None;
+                    Change::Date(target, date)
+                }
+                Err(error) => {
+                    self.error = Some((draft.field, error));
+                    self.draft = Some(draft);
+                    return None;
+                }
+            },
+            Field::Place(target) => {
+                let current = record
+                    .event(target)
+                    .and_then(|event| event.place.as_ref())
+                    .map(|place| lookup.place_name(place))
+                    .unwrap_or_default();
+                if text.trim() == current.trim() {
+                    return None;
+                }
+                let list = suggestions(&lookup.places(), &text);
+                let input = list
+                    .get(self.highlighted)
+                    .or_else(|| list.first())
+                    .map_or(PlaceInput::None, Suggestion::input);
+                Change::Place(target, input)
+            }
+            Field::NewType(target) => {
+                self.naming_type = None;
+                if text.trim().is_empty() {
+                    return None;
+                }
+                match target {
+                    Some(id) => Change::Kind(id, KindInput::NewCustom(text)),
+                    None => Change::AddEvent(KindInput::NewCustom(text)),
+                }
+            }
+        };
+        Some(change)
+    }
+
+    /// Saves the field being typed before the editor closes. An invalid date
+    /// is dropped: its error is returned so that the user can be told.
+    pub fn finish(
+        &mut self,
+        record: &PersonRecord,
+        lookup: Lookup<'_>,
+    ) -> (Option<Change>, Option<DateInputError>) {
+        let change = self.commit(record, lookup);
+        let error = self
+            .draft
+            .take()
+            .and(self.error.take().map(|(_, error)| error));
+        (change, error)
+    }
+}
+
+fn event_id(target: EventRef) -> Option<EventId> {
+    match target {
+        EventRef::Event(id) => Some(id),
+        _ => None,
+    }
+}
+
+fn event_date(record: &PersonRecord, target: EventRef) -> Date {
+    record
+        .event(target)
+        .map_or(Date::Unknown, |event| event.date)
+}
+
+/// Localised text of a date input error.
+pub fn date_error(l: &Localizer, error: DateInputError) -> String {
+    l.text(match error {
+        DateInputError::Format => msg::DATE_INPUT_FORMAT,
+        DateInputError::Year => msg::DATE_INPUT_YEAR,
+        DateInputError::Month => msg::DATE_INPUT_MONTH,
+        DateInputError::Day => msg::DATE_INPUT_DAY,
+        DateInputError::MissingBound => msg::DATE_INPUT_MISSING_BOUND,
+        DateInputError::InvertedRange => msg::DATE_INPUT_INVERTED,
+    })
+}
+
+/// An entry of a list, shown with a label.
+#[derive(Debug, Clone, PartialEq)]
+struct Choice<T> {
+    value: T,
+    label: String,
+}
+
+impl<T> fmt::Display for Choice<T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.label)
+    }
+}
+
+/// Draws the fields of a record.
+#[derive(Debug, Clone)]
+pub struct Fields<'a> {
+    pub editor: &'a Editor,
+    pub record: &'a PersonRecord,
+    pub lookup: Lookup<'a>,
+    pub l: &'a Localizer,
+    /// Persons who can share an event with this person.
+    pub partners: Vec<PersonId>,
+}
+
+pub fn label<'a, M: 'a>(content: String) -> Element<'a, M> {
+    text(content).size(12).style(theme::muted).into()
+}
+
+pub fn heading<'a, M: 'a>(content: String) -> Element<'a, M> {
+    text(content).size(13).font(BOLD).into()
+}
+
+impl<'a> Fields<'a> {
+    fn draft_for(&self, field: Field) -> Option<&'a Draft> {
+        self.editor
+            .draft
+            .as_ref()
+            .filter(|draft| draft.field == field)
+    }
+
+    fn input(
+        &self,
+        field: Field,
+        value: String,
+        placeholder: String,
+    ) -> Element<'a, EditorMessage> {
+        let shown = self
+            .draft_for(field)
+            .map_or(value, |draft| draft.text.clone());
+        text_input(&placeholder, &shown)
+            .id(field.id())
+            .on_input(move |text| EditorMessage::Input(field, text))
+            .on_submit(EditorMessage::Submit(field))
+            .padding([4, 8])
+            .size(14)
+            .style(theme::field_input)
+            .into()
+    }
+
+    /// A labelled text field.
+    pub fn text_field(
+        &self,
+        title: String,
+        field: Field,
+        value: String,
+        placeholder: String,
+    ) -> Element<'a, EditorMessage> {
+        column![label(title), self.input(field, value, placeholder)]
+            .spacing(2)
+            .into()
+    }
+
+    pub fn names(&self) -> Element<'a, EditorMessage> {
+        let l = self.l;
+        let person = &self.record.person;
+        let sexes: Vec<Choice<Sex>> = Sex::ALL
+            .into_iter()
+            .map(|sex| Choice {
+                value: sex,
+                label: l.sex_long(sex),
+            })
+            .collect();
+        let current = sexes
+            .iter()
+            .find(|choice| choice.value == person.sex)
+            .cloned();
+        let sex = pick_list(sexes, current, |choice: Choice<Sex>| {
+            EditorMessage::Sex(choice.value)
+        })
+        .padding([4, 8])
+        .text_size(14)
+        .width(Length::Fill);
+        column![
+            self.text_field(
+                l.text(msg::PERSON_FIRST_NAMES),
+                Field::FirstNames,
+                person.first_names.join(" "),
+                l.text(msg::PERSON_FIRST_NAMES_PLACEHOLDER),
+            ),
+            self.text_field(
+                l.text(msg::PERSON_LAST_NAME),
+                Field::LastName,
+                person.last_name.clone(),
+                String::new(),
+            ),
+            row![
+                self.text_field(
+                    l.text(msg::PERSON_MARRIED_NAME),
+                    Field::MarriedName,
+                    person.married_name.clone().unwrap_or_default(),
+                    String::new(),
+                ),
+                column![label(l.text(msg::PERSON_SEX)), sex].spacing(2),
+            ]
+            .spacing(8),
+            self.text_field(
+                l.text(msg::PERSON_NICKNAMES),
+                Field::Nicknames,
+                person.nicknames.join(", "),
+                l.text(msg::PERSON_NICKNAMES_PLACEHOLDER),
+            ),
+            self.text_field(
+                l.text(msg::FULL_CARD_PROFESSION),
+                Field::Profession,
+                person.profession.clone(),
+                String::new(),
+            ),
+        ]
+        .spacing(8)
+        .into()
+    }
+
+    /// A date: its qualifier and one or two numeric fields.
+    pub fn date(&self, target: EventRef) -> Element<'a, EditorMessage> {
+        let l = self.l;
+        let field = Field::Date(target);
+        let (mode, first, second) = match self.draft_for(field) {
+            Some(draft) => (draft.mode, draft.text.clone(), draft.end.clone()),
+            None => date_input::texts(&event_date(self.record, target)),
+        };
+        let modes: Vec<Choice<DateMode>> = DateMode::ALL
+            .into_iter()
+            .map(|mode| Choice {
+                value: mode,
+                label: l.text(match mode {
+                    DateMode::Exact => msg::DATE_MODE_EXACT,
+                    DateMode::About => msg::DATE_MODE_ABOUT,
+                    DateMode::Before => msg::DATE_MODE_BEFORE,
+                    DateMode::After => msg::DATE_MODE_AFTER,
+                    DateMode::Between => msg::DATE_MODE_BETWEEN,
+                }),
+            })
+            .collect();
+        let current = modes.iter().find(|choice| choice.value == mode).cloned();
+        let qualifier = pick_list(modes, current, move |choice: Choice<DateMode>| {
+            EditorMessage::Mode(target, choice.value)
+        })
+        .padding([4, 8])
+        .text_size(13)
+        .width(Length::Fixed(96.0));
+        let placeholder = l.text(msg::DATE_INPUT_PLACEHOLDER);
+        let start = text_input(&placeholder, &first)
+            .id(field.id())
+            .on_input(move |text| EditorMessage::Input(field, text))
+            .on_submit(EditorMessage::Submit(field))
+            .padding([4, 8])
+            .size(14)
+            .style(theme::field_input);
+        let mut inputs = row![qualifier, start].spacing(6).align_y(Alignment::Center);
+        if mode.is_range() {
+            let end = text_input(&placeholder, &second)
+                .id(field.end_id())
+                .on_input(move |text| EditorMessage::RangeEnd(target, text))
+                .on_submit(EditorMessage::Submit(field))
+                .padding([4, 8])
+                .size(14)
+                .style(theme::field_input);
+            inputs = inputs
+                .push(text(l.text(msg::DATE_MODE_AND)).size(13))
+                .push(end);
+        }
+        let mut content = column![label(l.text(msg::EVENT_FIELD_DATE)), inputs].spacing(2);
+        if let Some((_, error)) = self.editor.error.filter(|(failed, _)| *failed == field) {
+            content = content.push(text(date_error(l, error)).size(12).style(theme::error_text));
+        }
+        content.into()
+    }
+
+    /// A place, with suggestions while it is typed.
+    pub fn place(&self, target: EventRef) -> Element<'a, EditorMessage> {
+        let l = self.l;
+        let field = Field::Place(target);
+        let current = self
+            .record
+            .event(target)
+            .and_then(|event| event.place.as_ref())
+            .map(|place| self.lookup.place_name(place))
+            .unwrap_or_default();
+        let mut content = column![
+            label(l.text(msg::EVENT_FIELD_PLACE)),
+            self.input(field, current, l.text(msg::PLACE_PLACEHOLDER)),
+        ]
+        .spacing(2);
+        if let Some(draft) = self.draft_for(field) {
+            let list = suggestions(&self.lookup.places(), &draft.text);
+            if !list.is_empty() {
+                let entries = list.iter().enumerate().fold(
+                    Column::new().spacing(1),
+                    |entries, (index, suggestion)| {
+                        let label = match suggestion {
+                            Suggestion::Existing(_, name) => name.clone(),
+                            Suggestion::New(name) => {
+                                l.format(msg::PLACE_NEW, &[("name", name.clone().into())])
+                            }
+                            Suggestion::FreeText(text) => {
+                                l.format(msg::PLACE_FREE_TEXT, &[("name", text.clone().into())])
+                            }
+                        };
+                        entries.push(
+                            button(text(label).size(13))
+                                .width(Length::Fill)
+                                .padding([3, 8])
+                                .style(theme::list_entry(index == self.editor.highlighted))
+                                .on_press(EditorMessage::Suggestion(target, suggestion.input())),
+                        )
+                    },
+                );
+                content = content.push(container(entries).padding(2).style(theme::suggestions));
+            }
+        }
+        content.into()
+    }
+
+    /// The description and source of an event.
+    pub fn details(&self, target: EventRef) -> Element<'a, EditorMessage> {
+        let l = self.l;
+        let event = self.record.event(target);
+        column![
+            self.text_field(
+                l.text(msg::EVENT_FIELD_DESCRIPTION),
+                Field::Description(target),
+                event.map(|e| e.description.clone()).unwrap_or_default(),
+                String::new(),
+            ),
+            self.text_field(
+                l.text(msg::EVENT_FIELD_SOURCE),
+                Field::Source(target),
+                event.map(|e| e.source.clone()).unwrap_or_default(),
+                l.text(msg::EVENT_SOURCE_PLACEHOLDER),
+            ),
+        ]
+        .spacing(8)
+        .into()
+    }
+
+    /// The birth or death of the person: date, place, description, source.
+    pub fn unique_event(&self, target: EventRef) -> Element<'a, EditorMessage> {
+        let kind = match target {
+            EventRef::Death => EventKind::Death,
+            _ => EventKind::Birth,
+        };
+        column![
+            heading(self.l.event_kind(kind, None)),
+            self.date(target),
+            self.place(target),
+            self.details(target),
+        ]
+        .spacing(6)
+        .into()
+    }
+
+    fn type_choices(&self, keep: Option<EventKind>) -> Vec<Choice<TypeChoice>> {
+        let l = self.l;
+        let owner = self.record.person.id;
+        let taken = |kind: EventKind| {
+            kind.is_unique_per_person()
+                && Some(kind) != keep
+                && self.record.events.iter().any(|event| {
+                    event.kind == kind && event.participants == Participants::Single(owner)
+                })
+        };
+        let mut choices: Vec<Choice<TypeChoice>> = [
+            EventKind::Birth,
+            EventKind::Baptism,
+            EventKind::Marriage,
+            EventKind::Death,
+        ]
+        .into_iter()
+        .filter(|kind| !taken(*kind))
+        .map(|kind| Choice {
+            value: TypeChoice::Kind(kind),
+            label: l.event_kind(kind, None),
+        })
+        .collect();
+        choices.extend(
+            self.lookup
+                .event_types()
+                .into_iter()
+                .map(|event_type| Choice {
+                    value: TypeChoice::Kind(EventKind::Custom(event_type.id)),
+                    label: event_type.name.clone(),
+                }),
+        );
+        choices.push(Choice {
+            value: TypeChoice::Other,
+            label: l.text(msg::EVENT_TYPE_OTHER),
+        });
+        choices
+    }
+
+    fn new_type_input(&self, target: Option<EventId>) -> Option<Element<'a, EditorMessage>> {
+        if self.editor.naming_type != Some(target) {
+            return None;
+        }
+        let field = Field::NewType(target);
+        Some(self.input(
+            field,
+            String::new(),
+            self.l.text(msg::EVENT_TYPE_NAME_PLACEHOLDER),
+        ))
+    }
+
+    /// An event of the list, with all its fields.
+    pub fn event(&self, event: &'a Event) -> Element<'a, EditorMessage> {
+        let l = self.l;
+        let target = EventRef::Event(event.id);
+        let choices = self.type_choices(Some(event.kind));
+        let current = choices
+            .iter()
+            .find(|choice| choice.value == TypeChoice::Kind(event.kind))
+            .cloned();
+        let id = event.id;
+        let kind = pick_list(choices, current, move |choice: Choice<TypeChoice>| {
+            EditorMessage::Type(Some(id), choice.value)
+        })
+        .padding([4, 8])
+        .text_size(14)
+        .width(Length::Fill);
+        let remove = button(text(l.text(msg::EVENT_REMOVE)).size(13))
+            .padding([4, 8])
+            .style(theme::link)
+            .on_press(EditorMessage::RemoveEvent(target));
+        let mut content =
+            column![row![kind, remove].spacing(6).align_y(Alignment::Center)].spacing(6);
+        if let Some(input) = self.new_type_input(Some(id)) {
+            content = content.push(input);
+        }
+        content = content.push(self.date(target)).push(self.place(target));
+        if event.kind.allows_couple() {
+            content = content.push(self.partner(event));
+        }
+        content = content.push(self.details(target));
+        container(content)
+            .padding(8)
+            .width(Length::Fill)
+            .style(theme::event_box)
+            .into()
+    }
+
+    fn partner(&self, event: &Event) -> Element<'a, EditorMessage> {
+        let l = self.l;
+        let owner = self.record.person.id;
+        let current_partner = match event.participants {
+            Participants::Couple(a, b) => Some(if a == owner { b } else { a }),
+            Participants::Single(_) => None,
+        };
+        let mut candidates: Vec<PersonId> = self.partners.clone();
+        if let Some(partner) = current_partner
+            && !candidates.contains(&partner)
+        {
+            candidates.push(partner);
+        }
+        let mut choices = vec![Choice {
+            value: None,
+            label: l.text(msg::EVENT_PARTNER_NONE),
+        }];
+        choices.extend(candidates.into_iter().map(|partner| {
+            Choice {
+                value: Some(partner),
+                label: self
+                    .lookup
+                    .tree
+                    .person(partner)
+                    .map_or_else(|| l.text(msg::UNKNOWN), |person| l.person_name(person)),
+            }
+        }));
+        let current = choices
+            .iter()
+            .find(|choice| choice.value == current_partner)
+            .cloned();
+        let id = event.id;
+        let list = pick_list(choices, current, move |choice: Choice<Option<PersonId>>| {
+            EditorMessage::Partner(id, choice.value)
+        })
+        .padding([4, 8])
+        .text_size(14)
+        .width(Length::Fill);
+        column![label(l.text(msg::EVENT_FIELD_PARTNER)), list]
+            .spacing(2)
+            .into()
+    }
+
+    /// The list of events other than the birth and death, and the control
+    /// adding one.
+    pub fn events(&self) -> Element<'a, EditorMessage> {
+        let l = self.l;
+        let owner = self.record.person.id;
+        let own_unique = |event: &Event| {
+            event.kind.is_unique_per_person() && event.participants == Participants::Single(owner)
+        };
+        let list = self
+            .record
+            .events
+            .iter()
+            .filter(|event| !own_unique(event))
+            .fold(Column::new().spacing(8), |list, event| {
+                list.push(self.event(event))
+            });
+        let add = pick_list(
+            self.type_choices(None),
+            None::<Choice<TypeChoice>>,
+            |choice: Choice<TypeChoice>| EditorMessage::Type(None, choice.value),
+        )
+        .placeholder(l.text(msg::EVENT_ADD))
+        .padding([4, 8])
+        .text_size(14)
+        .width(Length::Fill);
+        let mut content = column![heading(l.text(msg::FULL_CARD_EVENTS)), list, add].spacing(8);
+        if let Some(input) = self.new_type_input(None) {
+            content = content.push(input);
+        }
+        content.into()
+    }
+
+    pub fn notes(&self) -> Element<'a, EditorMessage> {
+        let editor = text_editor(&self.editor.notes)
+            .id(Field::Notes.id())
+            .on_action(EditorMessage::Notes)
+            .placeholder(self.l.text(msg::FULL_CARD_NOTES_PLACEHOLDER))
+            .padding(8)
+            .size(14)
+            .height(Length::Fixed(NOTES_HEIGHT));
+        column![heading(self.l.text(msg::FULL_CARD_NOTES)), editor]
+            .spacing(6)
+            .into()
+    }
+
+    /// The picture actions under a picture.
+    pub fn picture_actions(&self) -> Element<'a, EditorMessage> {
+        let l = self.l;
+        let mut actions = row![
+            button(text(l.text(msg::PICTURE_CHOOSE)).size(12))
+                .padding([2, 4])
+                .style(theme::link)
+                .on_press(EditorMessage::ChoosePicture)
+        ]
+        .spacing(2);
+        if self.record.person.picture.is_some() {
+            actions = actions.push(
+                button(text(l.text(msg::PICTURE_REMOVE)).size(12))
+                    .padding([2, 4])
+                    .style(theme::link)
+                    .on_press(EditorMessage::RemovePicture),
+            );
+        }
+        actions.push(space::horizontal()).into()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use geneiced_core::{Person, PersonId};
+
+    use super::*;
+
+    fn place(raw: i64, name: &str) -> Place {
+        Place {
+            id: PlaceId::from_raw(raw),
+            name: name.to_owned(),
+        }
+    }
+
+    #[test]
+    fn exact_places_come_first_then_a_new_place() {
+        let lyon = place(1, "Lyon");
+        let villeurbanne = place(2, "Lyon-Villeurbanne");
+        let saint = place(3, "Saint-Genis-les-Ollières près de Lyon");
+        let places = [&saint, &villeurbanne, &lyon];
+        assert_eq!(
+            suggestions(&places, " lyon "),
+            [
+                Suggestion::Existing(lyon.id, "Lyon".into()),
+                Suggestion::Existing(villeurbanne.id, "Lyon-Villeurbanne".into()),
+                Suggestion::Existing(saint.id, saint.name.clone()),
+                Suggestion::FreeText("lyon".into()),
+            ]
+        );
+        assert_eq!(
+            suggestions(&places, "Ly"),
+            [
+                Suggestion::New("Ly".into()),
+                Suggestion::Existing(lyon.id, "Lyon".into()),
+                Suggestion::Existing(villeurbanne.id, "Lyon-Villeurbanne".into()),
+                Suggestion::Existing(saint.id, saint.name.clone()),
+                Suggestion::FreeText("Ly".into()),
+            ]
+        );
+        assert!(suggestions(&places, "  ").is_empty());
+    }
+
+    fn record() -> PersonRecord {
+        PersonRecord {
+            person: Person {
+                last_name: "Valbrume".into(),
+                ..Person::new(PersonId::from_raw(1))
+            },
+            events: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn typing_in_another_field_saves_the_previous_one() {
+        let tree = FamilyTree::new("Test", Person::new(PersonId::from_raw(1)));
+        let lookup = Lookup {
+            tree: &tree,
+            draft: None,
+        };
+        let record = record();
+        let mut editor = Editor::new(&record);
+        let output = editor.update(
+            EditorMessage::Input(Field::LastName, "Corbel".into()),
+            &record,
+            lookup,
+        );
+        assert!(output.changes.is_empty());
+        assert_eq!(editor.editing(), Some(Field::LastName));
+        let output = editor.update(
+            EditorMessage::Input(Field::Profession, "Baker".into()),
+            &record,
+            lookup,
+        );
+        assert_eq!(output.changes, [Change::LastName("Corbel".into())]);
+        let output = editor.update(EditorMessage::Submit(Field::Profession), &record, lookup);
+        assert_eq!(output.changes, [Change::Profession("Baker".into())]);
+        assert_eq!(editor.editing(), None);
+    }
+
+    #[test]
+    fn invalid_dates_stay_in_their_field() {
+        let tree = FamilyTree::new("Test", Person::new(PersonId::from_raw(1)));
+        let lookup = Lookup {
+            tree: &tree,
+            draft: None,
+        };
+        let record = record();
+        let mut editor = Editor::new(&record);
+        let field = Field::Date(EventRef::Birth);
+        editor.update(
+            EditorMessage::Input(field, "31/02/1850".into()),
+            &record,
+            lookup,
+        );
+        let output = editor.update(EditorMessage::Submit(field), &record, lookup);
+        assert!(output.changes.is_empty());
+        assert_eq!(editor.editing(), Some(field));
+        assert_eq!(editor.error, Some((field, DateInputError::Day)));
+
+        // Choosing "between" waits for the end of the range.
+        editor.update(EditorMessage::Input(field, "1850".into()), &record, lookup);
+        let output = editor.update(
+            EditorMessage::Mode(EventRef::Birth, DateMode::Between),
+            &record,
+            lookup,
+        );
+        assert!(output.changes.is_empty());
+        assert_eq!(output.focus, Some(field.end_id()));
+        let output = editor.update(
+            EditorMessage::RangeEnd(EventRef::Birth, "1852".into()),
+            &record,
+            lookup,
+        );
+        assert!(output.changes.is_empty());
+        let output = editor.update(EditorMessage::Submit(field), &record, lookup);
+        assert_eq!(
+            output.changes,
+            [Change::Date(
+                EventRef::Birth,
+                "BET 1850 AND 1852".parse().unwrap()
+            )]
+        );
+
+        editor.update(EditorMessage::Input(field, "1850/".into()), &record, lookup);
+        let (change, error) = editor.finish(&record, lookup);
+        assert_eq!((change, error), (None, Some(DateInputError::Format)));
+        assert_eq!(editor.editing(), None);
+    }
+
+    #[test]
+    fn a_typed_place_becomes_a_record_unless_unchanged() {
+        let mut tree = FamilyTree::new("Test", Person::new(PersonId::from_raw(1)));
+        let lyon = place(tree.new_place_id().raw(), "Lyon");
+        tree.apply(&geneiced_core::Operation::InsertPlace(lyon.clone()))
+            .unwrap();
+        let lookup = Lookup {
+            tree: &tree,
+            draft: None,
+        };
+        let record = record();
+        let mut editor = Editor::new(&record);
+        let field = Field::Place(EventRef::Birth);
+        editor.update(EditorMessage::Input(field, "lyon".into()), &record, lookup);
+        let output = editor.update(EditorMessage::Submit(field), &record, lookup);
+        assert_eq!(
+            output.changes,
+            [Change::Place(
+                EventRef::Birth,
+                PlaceInput::Existing(lyon.id)
+            )]
+        );
+        editor.update(EditorMessage::Input(field, "Brest".into()), &record, lookup);
+        assert!(editor.move_highlight(true, lookup));
+        let output = editor.update(EditorMessage::Submit(field), &record, lookup);
+        assert_eq!(
+            output.changes,
+            [Change::Place(
+                EventRef::Birth,
+                PlaceInput::FreeText("Brest".into())
+            )]
+        );
+        // Leaving an untouched place saves nothing.
+        editor.update(EditorMessage::Input(field, String::new()), &record, lookup);
+        assert_eq!(editor.commit(&record, lookup), None);
+    }
+}

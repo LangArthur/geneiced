@@ -1,29 +1,47 @@
-//! The family tree page: the tree view with its toolbar, search and full
-//! cards.
+//! The family tree page: the tree view with its toolbar, search, full cards
+//! and editing (context menu, add-parent form, deletion, merges).
 //!
 //! The page keeps the selected person (with the Sosa number of the line used
 //! to reach them), the layout of their view, and the camera looking at it.
 //! Camera moves are animated: the camera is advanced on every frame while a
 //! transition runs.
+//!
+//! Edits are executed on the [`Document`] where they are made; the applied
+//! operations are handed back to the application, which saves them.
 
 mod canvas;
 mod card;
+mod editor;
 mod labels;
 mod view;
 
+use std::fmt;
+use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use geneiced_core::delete::{persons_to_delete, plan_delete};
+use geneiced_core::edit::{plan_add_parent, plan_link_parent, suggested_parent_sex};
+use geneiced_core::merge::{plan_mark_distinct, plan_merge};
 use geneiced_core::sosa::smallest_number;
-use geneiced_core::{FamilyTree, NameIndex, Operation, PersonId, Sosa, TreeSettings};
-use geneiced_i18n::Localizer;
+use geneiced_core::{
+    Applied, Change, Command, Document, DuplicateIndex, EditError, FamilyTree, NameIndex,
+    Operation, PersonDraft, PersonId, PersonRecord, PictureFile, Sosa, TreeSettings, WarningIndex,
+};
+use geneiced_i18n::{Localizer, msg};
 use geneiced_layout::Point;
 use geneiced_layout::{Camera, NodeId, Transition, TreeLayout, TreeViewConfig, TreeViewRequest};
-use iced::{Size, Subscription, Vector, time, window};
+use geneiced_storage::{StorageError, pictures};
+use iced::{Size, Subscription, Task, Vector, time, window};
 
+pub use editor::{EditorMessage, Field};
 pub use view::view;
 
+use editor::{Editor, EditorOutput, Lookup};
 use labels::Labels;
 
+use crate::background;
+use crate::errors;
 use crate::pictures::Pictures;
 use crate::shortcuts::Direction;
 
@@ -51,6 +69,8 @@ pub mod metrics {
     pub const PILL_HEIGHT: f32 = 18.0;
     pub const PILL_TEXT: f32 = 11.0;
     pub const MARKER_WIDTH: f32 = 44.0;
+    /// Warning and duplicate badges across the top edge, on the left.
+    pub const BADGE: f32 = 20.0;
 }
 
 /// Delay before the full card of the hovered person opens.
@@ -106,6 +126,71 @@ pub enum Message {
     SearchChanged(String),
     SearchSubmitted,
     GenerationsSelected(Option<u32>),
+    /// Right-click on a card, at this position of the tree view.
+    ContextMenu {
+        node: NodeId,
+        position: iced::Point,
+    },
+    CloseMenu,
+    /// Opens the add-parent form of a person.
+    AddParent(PersonId),
+    /// Asks to delete a person with their ancestors.
+    Delete(PersonId),
+    ConfirmDelete,
+    /// Closes the add-parent form or the deletion dialog.
+    CloseDialog,
+    /// A change in the open editor: the add-parent form if it is open, else
+    /// the full card.
+    Editor(EditorMessage),
+    SaveParent,
+    /// The search of an existing person to copy as the new parent.
+    CopySearch(String),
+    /// The existing person becomes the new parent (a repeated node).
+    CopyPerson(PersonId),
+    Merge {
+        kept: PersonId,
+        other: PersonId,
+    },
+    Distinct(PersonId, PersonId),
+    /// Whether the field being typed still has the focus.
+    FocusChecked {
+        field: Field,
+        focused: bool,
+    },
+    PictureChosen(Option<PathBuf>),
+    PictureImported(Result<PictureFile, Arc<StorageError>>),
+}
+
+/// A notification for the application to show.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Notice {
+    Info(String),
+    Error(String),
+}
+
+/// What an update did: the edits to save, the notifications to show and the
+/// task to run.
+#[derive(Default)]
+pub struct Outcome {
+    pub applied: Vec<Applied>,
+    pub notices: Vec<Notice>,
+    pub task: Task<Message>,
+}
+
+impl fmt::Debug for Outcome {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Outcome")
+            .field("applied", &self.applied)
+            .field("notices", &self.notices)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Outcome {
+    fn then(&mut self, task: Task<Message>) {
+        let previous = std::mem::take(&mut self.task);
+        self.task = Task::batch([previous, task]);
+    }
 }
 
 /// The selected person, with the Sosa number of the line used to reach them.
@@ -129,14 +214,20 @@ impl Animation {
     }
 }
 
-/// The full card shown over the tree view.
-#[derive(Debug, Clone, PartialEq)]
+/// The full card shown over the tree view, where the person is edited.
+#[derive(Debug)]
 struct FullCard {
     node: NodeId,
     person: PersonId,
+    /// The person and their events, as shown.
+    record: PersonRecord,
+    editor: Editor,
     pointer_inside: bool,
     /// When the pointer left both the full card and its summary card.
     left_at: Option<Instant>,
+    /// The user started editing: the card stays open until Escape or a
+    /// click outside it.
+    pinned: bool,
 }
 
 #[derive(Debug, Default)]
@@ -146,6 +237,37 @@ struct Search {
     truncated: bool,
     highlighted: usize,
     open: bool,
+}
+
+/// The menu opened by a right-click on a card.
+#[derive(Debug, Clone, PartialEq)]
+struct ContextMenu {
+    person: PersonId,
+    position: iced::Point,
+}
+
+/// The form adding a parent, floating over the tree.
+#[derive(Debug)]
+struct ParentForm {
+    child: PersonId,
+    draft: PersonDraft,
+    editor: Editor,
+    copy: Search,
+    error: Option<String>,
+}
+
+/// The confirmation shown before a deletion.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct DeleteDialog {
+    person: PersonId,
+    count: usize,
+}
+
+/// Who receives the picture being chosen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PictureTarget {
+    Person(PersonId),
+    Form,
 }
 
 #[derive(Debug)]
@@ -165,14 +287,21 @@ pub struct TreeView {
     dismissed: Option<NodeId>,
     card: Option<FullCard>,
     search: Search,
+    menu: Option<ContextMenu>,
+    form: Option<ParentForm>,
+    delete: Option<DeleteDialog>,
+    picture_target: Option<PictureTarget>,
     index: NameIndex,
+    warnings: WarningIndex,
+    duplicates: DuplicateIndex,
     labels: Labels,
     pictures: Pictures,
+    pictures_dir: PathBuf,
 }
 
 impl TreeView {
     /// The view of a tree that was just opened, showing its root person.
-    pub fn new(tree: &FamilyTree, settings: TreeSettings) -> Self {
+    pub fn new(tree: &FamilyTree, settings: TreeSettings, pictures_dir: PathBuf) -> Self {
         let mut view = Self {
             settings,
             selection: Selection {
@@ -189,9 +318,16 @@ impl TreeView {
             dismissed: None,
             card: None,
             search: Search::default(),
+            menu: None,
+            form: None,
+            delete: None,
+            picture_target: None,
             index: NameIndex::new(tree),
+            warnings: WarningIndex::new(tree),
+            duplicates: DuplicateIndex::new(tree),
             labels: Labels::default(),
             pictures: Pictures::new(),
+            pictures_dir,
         };
         view.rebuild(tree);
         view.camera = Camera::new(view.selected_center(), 1.0);
@@ -202,9 +338,14 @@ impl TreeView {
         self.settings
     }
 
-    #[cfg(test)]
     pub fn selected_person(&self) -> PersonId {
         self.selection.person
+    }
+
+    /// A dialog (the add-parent form or the deletion confirmation) is open
+    /// over the tree.
+    pub fn has_dialog(&self) -> bool {
+        self.form.is_some() || self.delete.is_some()
     }
 
     pub fn subscription(&self) -> Subscription<Message> {
@@ -214,31 +355,39 @@ impl TreeView {
         }
         let hover_pending = self.hovered.is_some()
             && self.card.as_ref().map(|card| card.node) != self.hovered
-            && self.dismissed != self.hovered;
+            && self.dismissed != self.hovered
+            && !self.card.as_ref().is_some_and(|card| card.pinned);
         let closing = self
             .card
             .as_ref()
             .is_some_and(|card| card.left_at.is_some());
-        if hover_pending || closing {
+        if (hover_pending || closing) && !self.has_dialog() {
             subscriptions.push(time::every(Duration::from_millis(50)).map(Message::HoverTick));
         }
         Subscription::batch(subscriptions)
     }
 
-    pub fn update(&mut self, message: Message, tree: &FamilyTree, localizer: &Localizer) {
+    pub fn update(
+        &mut self,
+        message: Message,
+        document: &mut Document,
+        localizer: &Localizer,
+    ) -> Outcome {
+        let mut outcome = Outcome::default();
         let now = Instant::now();
         match message {
             Message::Viewport(size) => self.viewport = Some(size),
             Message::Pressed => {
                 self.search.open = false;
-                self.close_card();
+                self.menu = None;
+                self.close_card(document, localizer, &mut outcome);
             }
             Message::Pan(delta) => {
                 self.settle(now);
                 self.camera = self
                     .camera
                     .panned(geneiced_layout::Vector::new(delta.x, delta.y));
-                self.close_card();
+                self.close_card(document, localizer, &mut outcome);
             }
             Message::Zoom { factor, anchor } => {
                 let target = self.target_camera().zoom() * factor;
@@ -249,7 +398,8 @@ impl TreeView {
                     geneiced_layout::Vector::new(anchor.x, anchor.y),
                 );
                 self.animate(transition, ZOOM_DURATION, now);
-                self.close_card();
+                self.menu = None;
+                self.close_unpinned_card();
             }
             Message::Hover(node) => self.hover(node, now),
             Message::SelectNode(node) => {
@@ -258,23 +408,23 @@ impl TreeView {
                         person: node.person,
                         sosa: node.sosa.clone(),
                     };
-                    self.select(selection, tree, now);
+                    self.select(selection, document, localizer, &mut outcome, now);
                 }
             }
             Message::Select(person) => {
                 let selection = Selection {
                     person,
-                    sosa: smallest_number(tree, person),
+                    sosa: smallest_number(document.tree(), person),
                 };
                 self.search.open = false;
-                self.select(selection, tree, now);
+                self.select(selection, document, localizer, &mut outcome, now);
             }
             Message::ShowRoot => {
                 let selection = Selection {
-                    person: tree.root(),
+                    person: document.tree().root(),
                     sosa: Some(Sosa::ROOT),
                 };
-                self.select(selection, tree, now);
+                self.select(selection, document, localizer, &mut outcome, now);
             }
             Message::NextOccurrence(node) => {
                 let target = self.layout.as_ref().and_then(|layout| {
@@ -282,7 +432,7 @@ impl TreeView {
                     Some(layout.node(next)?.rect.center())
                 });
                 if let Some(center) = target {
-                    self.close_card();
+                    self.close_card(document, localizer, &mut outcome);
                     self.move_to(center, MOVE_DURATION, now);
                 }
             }
@@ -291,7 +441,7 @@ impl TreeView {
                     let target = Camera::fit(layout.bounds(), layout_size(viewport), FIT_PADDING);
                     self.settle(now);
                     self.animate(Transition::new(self.camera, target), MOVE_DURATION, now);
-                    self.close_card();
+                    self.close_unpinned_card();
                 }
             }
             Message::CardPointer(inside) => {
@@ -309,7 +459,7 @@ impl TreeView {
                     }
                 }
             }
-            Message::HoverTick(now) => self.hover_tick(now),
+            Message::HoverTick(now) => self.hover_tick(document.tree(), now),
             Message::SearchChanged(query) => {
                 let results = self.index.search(&query, SEARCH_LIMIT);
                 self.search = Search {
@@ -324,31 +474,206 @@ impl TreeView {
                 if self.search.open
                     && let Some(person) = self.search.results.get(self.search.highlighted).copied()
                 {
-                    self.update(Message::Select(person), tree, localizer);
-                    return;
+                    return self.update(Message::Select(person), document, localizer);
                 }
             }
             Message::GenerationsSelected(limit) => {
+                self.close_card(document, localizer, &mut outcome);
                 self.settings.set_max_generations(limit);
-                self.rebuild(tree);
+                self.rebuild(document.tree());
+            }
+            Message::ContextMenu { node, position } => {
+                if let Some(node) = self.layout.as_ref().and_then(|layout| layout.node(node)) {
+                    self.menu = Some(ContextMenu {
+                        person: node.person,
+                        position,
+                    });
+                    self.search.open = false;
+                    self.close_unpinned_card();
+                }
+            }
+            Message::CloseMenu => self.menu = None,
+            Message::AddParent(child) => {
+                self.open_parent_form(child, document, localizer, &mut outcome)
+            }
+            Message::Delete(person) => {
+                self.menu = None;
+                self.close_card(document, localizer, &mut outcome);
+                match persons_to_delete(document.tree(), person) {
+                    Ok(persons) => {
+                        self.delete = Some(DeleteDialog {
+                            person,
+                            count: persons.len(),
+                        });
+                    }
+                    Err(error) => outcome
+                        .notices
+                        .push(Notice::Error(errors::edit(localizer, &error))),
+                }
+            }
+            Message::ConfirmDelete => {
+                if let Some(dialog) = self.delete.take() {
+                    let planned = plan_delete(document.tree(), dialog.person);
+                    if self.execute(planned, document, localizer, &mut outcome) {
+                        // Counted on what was done: the tree may have changed
+                        // since the dialog opened.
+                        let count = outcome.applied.last().map_or(0, |applied| {
+                            applied
+                                .operations
+                                .iter()
+                                .filter(|operation| matches!(operation, Operation::RemovePerson(_)))
+                                .count()
+                        });
+                        outcome.notices.push(Notice::Info(
+                            localizer
+                                .format(msg::NOTIFY_PERSONS_DELETED, &[("count", count.into())]),
+                        ));
+                    }
+                }
+            }
+            Message::CloseDialog => {
+                self.form = None;
+                self.delete = None;
+                self.picture_target = self.picture_target.filter(|t| *t != PictureTarget::Form);
+            }
+            Message::Editor(message) => {
+                self.editor_message(message, document, localizer, &mut outcome)
+            }
+            Message::SaveParent => self.save_parent(document, localizer, &mut outcome),
+            Message::CopySearch(query) => {
+                if let Some(form) = &mut self.form {
+                    let results = self.index.search(&query, SEARCH_LIMIT);
+                    form.copy = Search {
+                        open: !query.trim().is_empty(),
+                        query,
+                        results: results.persons,
+                        truncated: results.truncated,
+                        highlighted: 0,
+                    };
+                }
+            }
+            Message::CopyPerson(person) => {
+                if let Some(form) = &self.form {
+                    let child = form.child;
+                    match plan_link_parent(document.tree(), child, person) {
+                        Ok(command) => {
+                            if self.execute(Ok(command), document, localizer, &mut outcome) {
+                                self.form = None;
+                                outcome
+                                    .notices
+                                    .push(Notice::Info(localizer.text(msg::NOTIFY_PARENT_COPIED)));
+                            }
+                        }
+                        Err(error) => {
+                            if let Some(form) = &mut self.form {
+                                form.error = Some(errors::edit(localizer, &error));
+                            }
+                        }
+                    }
+                }
+            }
+            Message::Merge { kept, other } => {
+                self.commit_editor(document, localizer, &mut outcome);
+                let planned = plan_merge(document.tree(), kept, other);
+                if self.execute(planned, document, localizer, &mut outcome) {
+                    outcome
+                        .notices
+                        .push(Notice::Info(localizer.text(msg::NOTIFY_MERGED)));
+                }
+            }
+            Message::Distinct(a, b) => {
+                self.commit_editor(document, localizer, &mut outcome);
+                match plan_mark_distinct(document.tree(), a, b) {
+                    Ok(Some(command)) => {
+                        self.execute(Ok(command), document, localizer, &mut outcome);
+                    }
+                    Ok(None) => {}
+                    Err(error) => outcome
+                        .notices
+                        .push(Notice::Error(errors::edit(localizer, &error))),
+                }
+            }
+            Message::FocusChecked { field, focused } => {
+                if !focused && self.active_editor_field() == Some(field) {
+                    self.commit_editor(document, localizer, &mut outcome);
+                }
+            }
+            Message::PictureChosen(path) => {
+                let Some(path) = path else {
+                    self.picture_target = None;
+                    return outcome;
+                };
+                let dir = self.pictures_dir.clone();
+                outcome.then(Task::perform(
+                    background::run(move || pictures::import_picture(&dir, &path)),
+                    |result| Message::PictureImported(result.map_err(Arc::new)),
+                ));
+            }
+            Message::PictureImported(result) => {
+                let target = self.picture_target.take();
+                match result {
+                    Ok(picture) => {
+                        let change = Change::Picture(Some(picture));
+                        match target {
+                            Some(PictureTarget::Person(person)) => {
+                                self.edit_person(
+                                    person,
+                                    vec![change],
+                                    document,
+                                    localizer,
+                                    &mut outcome,
+                                );
+                            }
+                            Some(PictureTarget::Form) => {
+                                let output = EditorOutput {
+                                    changes: vec![change],
+                                    ..EditorOutput::default()
+                                };
+                                self.apply_form_output(output, document, localizer, &mut outcome);
+                            }
+                            None => {}
+                        }
+                    }
+                    Err(error) => {
+                        let error = errors::describe(localizer, &error);
+                        outcome.notices.push(Notice::Error(
+                            localizer
+                                .format(msg::NOTIFY_PICTURE_FAILED, &[("error", error.into())]),
+                        ));
+                    }
+                }
             }
         }
-        self.prepare_labels(tree, localizer);
+        self.prepare_labels(document.tree(), localizer);
+        outcome
     }
 
-    /// Moves the highlighted search result. Returns `false` when no result
-    /// list is open.
-    pub fn move_search_highlight(&mut self, direction: Direction) -> bool {
-        if !self.search.open || self.search.results.is_empty() {
-            return false;
-        }
-        let last = self.search.results.len() - 1;
-        self.search.highlighted = match direction {
-            Direction::Up => self.search.highlighted.saturating_sub(1),
-            Direction::Down => (self.search.highlighted + 1).min(last),
-            Direction::Left | Direction::Right => self.search.highlighted,
+    /// Moves the highlighted entry of the open list: copy search results,
+    /// place suggestions, then search results. Returns `false` when no list
+    /// is open.
+    pub fn move_highlight(&mut self, direction: Direction, tree: &FamilyTree) -> bool {
+        let down = match direction {
+            Direction::Up => false,
+            Direction::Down => true,
+            Direction::Left | Direction::Right => return false,
         };
-        true
+        if let Some(form) = &mut self.form {
+            let lookup = Lookup {
+                tree,
+                draft: Some(&form.draft),
+            };
+            if form.editor.move_highlight(down, lookup) {
+                return true;
+            }
+            return move_in(&mut form.copy, down);
+        }
+        if let Some(card) = &mut self.card {
+            let lookup = Lookup { tree, draft: None };
+            if card.editor.move_highlight(down, lookup) {
+                return true;
+            }
+        }
+        move_in(&mut self.search, down)
     }
 
     /// Moves the tree with the arrow keys.
@@ -365,22 +690,58 @@ impl TreeView {
             .panned(geneiced_layout::Vector::new(delta.x, delta.y));
         self.settle(now);
         self.animate(Transition::new(self.camera, target), STEP_DURATION, now);
-        self.close_card();
+        self.close_unpinned_card();
         self.prepare_labels(tree, localizer);
     }
 
-    /// Closes the open search results, else the open full card. Returns
-    /// whether something was closed.
-    pub fn escape(&mut self) -> bool {
+    /// Closes the innermost open element: the context menu, a dialog, the
+    /// search results, then the full card. `closed` tells whether something
+    /// was closed.
+    pub fn escape(&mut self, document: &mut Document, localizer: &Localizer) -> (bool, Outcome) {
+        let mut outcome = Outcome::default();
+        if self.menu.take().is_some() {
+            return (true, outcome);
+        }
+        if self.delete.take().is_some() {
+            return (true, outcome);
+        }
+        if self.form.take().is_some() {
+            self.picture_target = self.picture_target.filter(|t| *t != PictureTarget::Form);
+            return (true, outcome);
+        }
         if self.search.open {
             self.search.open = false;
-            return true;
+            return (true, outcome);
         }
-        if let Some(card) = self.card.take() {
-            self.dismissed = Some(card.node);
-            return true;
+        if let Some(node) = self.card.as_ref().map(|card| card.node) {
+            self.close_card(document, localizer, &mut outcome);
+            self.dismissed = Some(node);
+            return (true, outcome);
         }
-        false
+        (false, outcome)
+    }
+
+    /// Checks, after a pointer press anywhere, whether the field being typed
+    /// lost the focus; a press inside the full card keeps it open.
+    pub fn pointer_pressed(&mut self) -> Task<Message> {
+        if let Some(card) = &mut self.card
+            && card.pointer_inside
+        {
+            card.pinned = true;
+        }
+        let on_result = |field, focused| Message::FocusChecked { field, focused };
+        match (&self.form, &self.card) {
+            (Some(form), _) => form.editor.focus_check(on_result),
+            (None, Some(card)) => card.editor.focus_check(on_result),
+            (None, None) => Task::none(),
+        }
+    }
+
+    /// Saves the field being typed, for example before the focus moves.
+    pub fn commit_pending(&mut self, document: &mut Document, localizer: &Localizer) -> Outcome {
+        let mut outcome = Outcome::default();
+        self.commit_editor(document, localizer, &mut outcome);
+        outcome
     }
 
     /// Follows changes of the tree (edits, undo and redo).
@@ -392,6 +753,8 @@ impl TreeView {
     ) {
         self.index.apply(operations);
         self.labels.invalidate(operations);
+        self.warnings.apply(tree, operations);
+        self.duplicates.apply(tree, operations);
         let structure_changed = operations.iter().any(|operation| {
             matches!(
                 operation,
@@ -417,16 +780,32 @@ impl TreeView {
                 // The line used to reach the person changed.
                 self.selection.sosa = smallest_number(tree, person);
             }
+            let card_sosa = self.card.as_ref().and_then(|card| {
+                self.layout
+                    .as_ref()
+                    .and_then(|layout| layout.node(card.node))
+                    .and_then(|node| node.sosa.clone())
+            });
             self.rebuild(tree);
+            self.reattach_card(card_sosa);
             if removed {
                 self.animation = None;
                 self.camera = Camera::new(self.selected_center(), self.camera.zoom());
             }
         }
-        if let Some(card) = &self.card
-            && tree.person(card.person).is_none()
+        if let Some(card) = &mut self.card {
+            match PersonRecord::of(tree, card.person) {
+                Some(record) => {
+                    card.editor.refresh(&record);
+                    card.record = record;
+                }
+                None => self.card = None,
+            }
+        }
+        if let Some(menu) = &self.menu
+            && tree.person(menu.person).is_none()
         {
-            self.card = None;
+            self.menu = None;
         }
         self.prepare_labels(tree, localizer);
     }
@@ -437,8 +816,16 @@ impl TreeView {
         self.prepare_labels(tree, localizer);
     }
 
-    fn select(&mut self, selection: Selection, tree: &FamilyTree, now: Instant) {
-        self.close_card();
+    fn select(
+        &mut self,
+        selection: Selection,
+        document: &mut Document,
+        localizer: &Localizer,
+        outcome: &mut Outcome,
+        now: Instant,
+    ) {
+        self.close_card(document, localizer, outcome);
+        self.menu = None;
         self.settle(now);
         // Where the person is drawn now, to continue from there.
         let shown_at = self.layout.as_ref().and_then(|layout| {
@@ -452,7 +839,7 @@ impl TreeView {
             Some(node.rect.center())
         });
         self.selection = selection;
-        self.rebuild(tree);
+        self.rebuild(document.tree());
         let target = self.selected_center();
         match shown_at {
             Some(before) => {
@@ -482,7 +869,26 @@ impl TreeView {
         self.hovered = None;
         self.hovered_since = None;
         self.dismissed = None;
-        self.card = None;
+    }
+
+    /// Keeps the full card on its person after the layout was rebuilt: at
+    /// the occurrence with the same Sosa number if there is one.
+    fn reattach_card(&mut self, sosa: Option<Sosa>) {
+        let Some(card) = &mut self.card else {
+            return;
+        };
+        let node = self.layout.as_ref().and_then(|layout| {
+            let same_line = layout
+                .occurrences(card.person)
+                .iter()
+                .copied()
+                .find(|id| layout.node(*id).is_some_and(|node| node.sosa == sosa));
+            same_line.or_else(|| layout.find(card.person))
+        });
+        match node {
+            Some(node) => card.node = node,
+            None => self.card = None,
+        }
     }
 
     /// Centre of the selected person's card, in layout units.
@@ -535,7 +941,7 @@ impl TreeView {
     fn refresh_card_timer(&mut self, now: Instant) {
         let hovered = self.hovered;
         if let Some(card) = &mut self.card {
-            let kept = card.pointer_inside || hovered == Some(card.node);
+            let kept = card.pinned || card.pointer_inside || hovered == Some(card.node);
             card.left_at = match (kept, card.left_at) {
                 (true, _) => None,
                 (false, Some(since)) => Some(since),
@@ -544,8 +950,12 @@ impl TreeView {
         }
     }
 
-    fn hover_tick(&mut self, now: Instant) {
+    fn hover_tick(&mut self, tree: &FamilyTree, now: Instant) {
+        if self.has_dialog() || self.menu.is_some() {
+            return;
+        }
         if let Some(card) = &self.card
+            && !card.pinned
             && let Some(left_at) = card.left_at
             && now.saturating_duration_since(left_at) >= CLOSE_DELAY
         {
@@ -561,8 +971,13 @@ impl TreeView {
         if !waited || already_open || self.dismissed == Some(node) {
             return;
         }
-        // Another card stays open while the pointer is inside it.
-        if self.card.as_ref().is_some_and(|card| card.pointer_inside) {
+        // Another card stays open while the pointer is inside it or while it
+        // is being edited.
+        if self
+            .card
+            .as_ref()
+            .is_some_and(|card| card.pointer_inside || card.pinned)
+        {
             return;
         }
         let Some(person) = self
@@ -573,19 +988,281 @@ impl TreeView {
         else {
             return;
         };
+        let Some(record) = PersonRecord::of(tree, person) else {
+            return;
+        };
         self.card = Some(FullCard {
             node,
             person,
+            editor: Editor::new(&record),
+            record,
             pointer_inside: false,
             left_at: None,
+            pinned: false,
         });
     }
 
-    /// Closes the full card. Its delay starts again for the card under the
-    /// pointer, which the canvas does not report again while it stays there.
-    fn close_card(&mut self) {
-        self.card = None;
+    /// Closes the full card, saving the field being typed. Its delay starts
+    /// again for the card under the pointer, which the canvas does not report
+    /// again while it stays there.
+    fn close_card(
+        &mut self,
+        document: &mut Document,
+        localizer: &Localizer,
+        outcome: &mut Outcome,
+    ) {
+        if let Some(mut card) = self.card.take() {
+            let lookup = Lookup {
+                tree: document.tree(),
+                draft: None,
+            };
+            let (change, error) = card.editor.finish(&card.record, lookup);
+            if let Some(error) = error {
+                outcome.notices.push(Notice::Error(localizer.format(
+                    msg::NOTIFY_DATE_NOT_SAVED,
+                    &[("error", editor::date_error(localizer, error).into())],
+                )));
+            }
+            if let Some(change) = change {
+                self.edit_person(card.person, vec![change], document, localizer, outcome);
+            }
+        }
         self.hovered_since = self.hovered.map(|_| Instant::now());
+    }
+
+    /// Closes the full card unless it is being edited.
+    fn close_unpinned_card(&mut self) {
+        if self.card.as_ref().is_some_and(|card| !card.pinned) {
+            self.card = None;
+            self.hovered_since = self.hovered.map(|_| Instant::now());
+        }
+    }
+
+    fn open_parent_form(
+        &mut self,
+        child: PersonId,
+        document: &mut Document,
+        localizer: &Localizer,
+        outcome: &mut Outcome,
+    ) {
+        self.menu = None;
+        self.search.open = false;
+        self.close_card(document, localizer, outcome);
+        let tree = document.tree();
+        if tree.person(child).is_none() {
+            return;
+        }
+        if tree.parents(child).is_full() {
+            outcome
+                .notices
+                .push(Notice::Info(localizer.text(msg::NOTIFY_BOTH_PARENTS)));
+            return;
+        }
+        let sex = suggested_parent_sex(tree, child);
+        let draft = PersonDraft::new(document.new_person_id(), sex);
+        self.form = Some(ParentForm {
+            child,
+            editor: Editor::new(draft.record()),
+            draft,
+            copy: Search::default(),
+            error: None,
+        });
+        outcome.then(iced::widget::operation::focus(Field::FirstNames.id()));
+    }
+
+    fn save_parent(
+        &mut self,
+        document: &mut Document,
+        localizer: &Localizer,
+        outcome: &mut Outcome,
+    ) {
+        if let Some(form) = &mut self.form {
+            form.error = None;
+        }
+        self.commit_editor(document, localizer, outcome);
+        let Some(form) = &mut self.form else {
+            return;
+        };
+        if form.error.is_some() {
+            // The field typed last could not be applied: the form says why.
+            return;
+        }
+        if form.editor.editing().is_some() {
+            // An invalid date is still in its field.
+            form.error = Some(localizer.text(msg::PARENT_FORM_FIX_ERRORS));
+            return;
+        }
+        match plan_add_parent(document.tree(), form.child, &form.draft) {
+            Ok(command) => {
+                if self.execute(Ok(command), document, localizer, outcome) {
+                    self.form = None;
+                    outcome
+                        .notices
+                        .push(Notice::Info(localizer.text(msg::NOTIFY_PARENT_ADDED)));
+                }
+            }
+            Err(error) => form.error = Some(errors::edit(localizer, &error)),
+        }
+    }
+
+    /// The field being typed in the open editor.
+    fn active_editor_field(&self) -> Option<Field> {
+        match (&self.form, &self.card) {
+            (Some(form), _) => form.editor.editing(),
+            (None, Some(card)) => card.editor.editing(),
+            (None, None) => None,
+        }
+    }
+
+    fn editor_message(
+        &mut self,
+        message: EditorMessage,
+        document: &mut Document,
+        localizer: &Localizer,
+        outcome: &mut Outcome,
+    ) {
+        if let Some(form) = &mut self.form {
+            let lookup = Lookup {
+                tree: document.tree(),
+                draft: Some(&form.draft),
+            };
+            let output = form.editor.update(message, form.draft.record(), lookup);
+            self.apply_form_output(output, document, localizer, outcome);
+        } else if let Some(card) = &mut self.card {
+            card.pinned = true;
+            card.left_at = None;
+            let lookup = Lookup {
+                tree: document.tree(),
+                draft: None,
+            };
+            let output = card.editor.update(message, &card.record, lookup);
+            let person = card.person;
+            if output.choose_picture {
+                self.picture_target = Some(PictureTarget::Person(person));
+                outcome.then(choose_picture(localizer));
+            }
+            outcome.then(output.task());
+            self.edit_person(person, output.changes, document, localizer, outcome);
+        }
+    }
+
+    /// Saves the field being typed in the open editor.
+    fn commit_editor(
+        &mut self,
+        document: &mut Document,
+        localizer: &Localizer,
+        outcome: &mut Outcome,
+    ) {
+        if let Some(form) = &mut self.form {
+            let lookup = Lookup {
+                tree: document.tree(),
+                draft: Some(&form.draft),
+            };
+            let changes: Vec<Change> = form
+                .editor
+                .commit(form.draft.record(), lookup)
+                .into_iter()
+                .collect();
+            let output = EditorOutput {
+                changes,
+                ..EditorOutput::default()
+            };
+            self.apply_form_output(output, document, localizer, outcome);
+        } else if let Some(card) = &mut self.card {
+            let lookup = Lookup {
+                tree: document.tree(),
+                draft: None,
+            };
+            let changes: Vec<Change> = card
+                .editor
+                .commit(&card.record, lookup)
+                .into_iter()
+                .collect();
+            let person = card.person;
+            self.edit_person(person, changes, document, localizer, outcome);
+        }
+    }
+
+    fn apply_form_output(
+        &mut self,
+        output: EditorOutput,
+        document: &mut Document,
+        localizer: &Localizer,
+        outcome: &mut Outcome,
+    ) {
+        let Some(form) = &mut self.form else {
+            return;
+        };
+        if output.choose_picture {
+            self.picture_target = Some(PictureTarget::Form);
+            outcome.then(choose_picture(localizer));
+        }
+        outcome.then(output.task());
+        for change in output.changes {
+            let result = document.with_ids(|tree, ids| form.draft.apply(tree, ids, change));
+            match result {
+                Ok(effect) => {
+                    form.error = None;
+                    if let Some(event) = effect.added_event {
+                        outcome.then(iced::widget::operation::focus(
+                            Field::Date(geneiced_core::EventRef::Event(event)).id(),
+                        ));
+                    }
+                }
+                Err(error) => form.error = Some(errors::edit(localizer, &error)),
+            }
+        }
+    }
+
+    /// Applies changes to a person of the tree, each as one undoable action.
+    fn edit_person(
+        &mut self,
+        person: PersonId,
+        changes: Vec<Change>,
+        document: &mut Document,
+        localizer: &Localizer,
+        outcome: &mut Outcome,
+    ) {
+        for change in changes {
+            match document.edit(person, change) {
+                Ok(Some((applied, effect))) => {
+                    self.tree_changed(document.tree(), &applied.operations, localizer);
+                    outcome.applied.push(applied);
+                    if let Some(event) = effect.added_event {
+                        outcome.then(iced::widget::operation::focus(
+                            Field::Date(geneiced_core::EventRef::Event(event)).id(),
+                        ));
+                    }
+                }
+                Ok(None) => {}
+                Err(error) => outcome
+                    .notices
+                    .push(Notice::Error(errors::edit(localizer, &error))),
+            }
+        }
+    }
+
+    /// Executes a planned command. Returns whether it was applied.
+    fn execute(
+        &mut self,
+        planned: Result<Command, EditError>,
+        document: &mut Document,
+        localizer: &Localizer,
+        outcome: &mut Outcome,
+    ) -> bool {
+        match planned.and_then(|command| document.execute(command).map_err(EditError::from)) {
+            Ok(applied) => {
+                self.tree_changed(document.tree(), &applied.operations, localizer);
+                outcome.applied.push(applied);
+                true
+            }
+            Err(error) => {
+                outcome
+                    .notices
+                    .push(Notice::Error(errors::edit(localizer, &error)));
+                false
+            }
+        }
     }
 
     /// Prepares the texts of the cards in view.
@@ -605,8 +1282,39 @@ impl TreeView {
             .nodes_in(visible)
             .filter_map(|id| layout.node(id))
             .map(|node| node.person);
-        self.labels.prepare(persons, tree, localizer);
+        self.labels
+            .prepare(persons, tree, localizer, &self.pictures_dir);
     }
+}
+
+fn move_in(search: &mut Search, down: bool) -> bool {
+    if !search.open || search.results.is_empty() {
+        return false;
+    }
+    let last = search.results.len() - 1;
+    search.highlighted = if down {
+        (search.highlighted + 1).min(last)
+    } else {
+        search.highlighted.saturating_sub(1)
+    };
+    true
+}
+
+/// Opens the system's file dialog to choose a profile picture.
+fn choose_picture(localizer: &Localizer) -> Task<Message> {
+    let title = localizer.text(msg::PICTURE_DIALOG_TITLE);
+    let filter = localizer.text(msg::PICTURE_DIALOG_FILTER);
+    Task::perform(
+        async move {
+            rfd::AsyncFileDialog::new()
+                .set_title(&title)
+                .add_filter(&filter, &["png", "jpg", "jpeg"])
+                .pick_file()
+                .await
+                .map(|file| file.path().to_path_buf())
+        },
+        Message::PictureChosen,
+    )
 }
 
 pub(super) fn layout_size(size: Size) -> geneiced_layout::Size {

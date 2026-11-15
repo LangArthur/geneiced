@@ -284,13 +284,14 @@ mod tests {
     fn every_message_formats_without_errors() {
         let args: Vec<(&str, FluentValue<'_>)> = [
             "tree", "error", "name", "action", "reason", "path", "month", "year", "date", "start",
-            "end", "number", "names", "place", "source",
+            "end", "number", "names", "place", "source", "event",
         ]
         .into_iter()
         .map(|name| (name, FluentValue::from("x")))
         .chain([
             ("day", FluentValue::from(1)),
             ("count", FluentValue::from(2)),
+            ("ancestors", FluentValue::from(1)),
             ("min", FluentValue::from(1)),
             ("max", FluentValue::from(500)),
         ])

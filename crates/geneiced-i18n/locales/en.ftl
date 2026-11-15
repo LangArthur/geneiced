@@ -54,6 +54,9 @@ person-first-names = First names
 person-first-names-placeholder = Separated by spaces
 person-last-name = Last name (birth name)
 person-sex = Sex
+person-married-name = Married name
+person-nicknames = Nicknames
+person-nicknames-placeholder = Separated by commas
 sex-male = M
 sex-female = F
 sex-unknown = Unknown
@@ -86,8 +89,6 @@ tree-unavailable = The tree cannot be shown.
 card-sosa = Sosa { $number }
 card-birth = b. { $date }
 card-death = d. { $date }
-full-card-married-name = Married name: { $name }
-full-card-nicknames = Nicknames: { $names }
 full-card-profession = Profession
 full-card-parents = Parents
 full-card-partners = { $count ->
@@ -99,15 +100,84 @@ full-card-children = { $count ->
    *[other] Children
 }
 full-card-events = Events
-full-card-no-events = No events recorded.
 full-card-notes = Notes
-full-card-place = Place: { $place }
-full-card-source = Source: { $source }
-full-card-with = With
+full-card-notes-placeholder = Notes about this person
+full-card-warnings = Data warnings
+full-card-duplicates = Possible duplicates
+warning-death-before-birth = The death is dated before the birth.
+warning-event-before-birth = The event “{ $event }” is dated before the birth.
+warning-event-after-death = The event “{ $event }” is dated after the death.
+warning-born-after-child = Born after their child { $name }.
+warning-parent-born-after = Their parent { $name } was born after them.
 event-birth = Birth
 event-baptism = Baptism
 event-marriage = Marriage
 event-death = Death
+
+## Editing
+
+menu-add-parent = Add parent
+menu-delete = Delete
+date-mode-exact = Exact
+date-mode-about = About
+date-mode-before = Before
+date-mode-after = After
+date-mode-between = Between
+date-mode-and = and
+date-input-placeholder = DD/MM/YYYY
+date-input-format = Type the date as DD/MM/YYYY, MM/YYYY or YYYY.
+date-input-year = The year must be between 1 and 9999.
+date-input-month = This month does not exist.
+date-input-day = This day does not exist in this month.
+date-input-missing-bound = Type both dates of the range.
+date-input-inverted = The first date of the range must be before the second one.
+event-field-date = Date
+event-field-place = Place
+event-field-description = Description
+event-field-source = Source
+event-field-partner = With
+event-source-placeholder = Where this information comes from
+event-type-other = Other…
+event-type-name-placeholder = Name of the new type, then Enter
+event-remove = Remove
+event-partner-none = Nobody (alone)
+event-add = Add an event…
+place-placeholder = Town, village, parish…
+place-new = New place: { $name }
+place-free-text = “{ $name }” for this event only
+picture-choose = Choose a picture…
+picture-remove = Remove the picture
+picture-dialog-title = Choose a profile picture
+picture-dialog-filter = Pictures (PNG, JPEG)
+duplicate-merge = Merge into this person
+duplicate-distinct = Not the same person
+parent-form-title = New parent of { $name }
+parent-form-copy = Copy an existing person
+parent-form-copy-help = Choose a person of the tree: they become this parent and appear at both places in the tree.
+parent-form-copy-placeholder = Search a person…
+parent-form-new = Or enter a new person
+parent-form-save = Add the parent
+parent-form-fix-errors = Correct the highlighted fields first.
+delete-title = Delete { $name }?
+delete-summary = { $count ->
+    [one] { $name } will be deleted.
+   *[other] { $count } persons will be deleted: { $name } and { $ancestors ->
+        [one] one of their ancestors
+       *[other] { $ancestors } of their ancestors
+    }.
+}
+delete-kept = Ancestors still linked to the root person through another line are kept. You can undo the deletion.
+delete-confirm = Delete
+edit-error-both-parents = This person already has two parents.
+edit-error-already-parent = This person is already a parent of the child.
+edit-error-cycle = A person can never be their own ancestor.
+edit-error-unique-event = This person already has an event of type “{ $event }”.
+edit-error-empty-type = Give the new event type a name.
+edit-error-partner = This event cannot be shared with a partner.
+edit-error-parents-differ = These two persons have different parents: merge their parents first.
+edit-error-shared-child = These two persons are parents of the same child and cannot be merged.
+edit-error-same-person = A person cannot be merged with themselves.
+edit-error-root = The root person cannot be deleted.
 
 ## Settings
 
@@ -137,6 +207,16 @@ notify-list-failed = The trees could not be listed: { $error }
 notify-settings-failed = The settings could not be saved: { $error }
 notify-tree-created = The tree “{ $name }” was created.
 notify-tree-settings-failed = The view options could not be saved: { $error }
+notify-parent-added = The parent was added.
+notify-parent-copied = The person was added as a parent.
+notify-persons-deleted = { $count ->
+    [one] 1 person was deleted.
+   *[other] { $count } persons were deleted.
+}
+notify-merged = The two persons were merged.
+notify-both-parents = This person already has two parents.
+notify-picture-failed = The picture could not be added: { $error }
+notify-date-not-saved = A date was not saved. { $error }
 
 ## Errors, inserted into notifications
 

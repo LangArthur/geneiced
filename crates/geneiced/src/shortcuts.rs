@@ -15,6 +15,8 @@ pub enum Shortcut {
     Undo,
     Redo,
     Save,
+    /// Adds a parent to the selected person.
+    AddParent,
     /// Closes the open menu, dialog or card.
     Escape,
     FocusNext,
@@ -58,6 +60,7 @@ pub fn shortcut(key: &Key, modifiers: Modifiers, captured: bool) -> Option<Short
         Key::Character(character) if command && !modifiers.shift() => {
             match character.to_ascii_lowercase().as_str() {
                 "s" => Some(Shortcut::Save),
+                "n" => Some(Shortcut::AddParent),
                 "z" if !captured => Some(Shortcut::Undo),
                 "y" if !captured => Some(Shortcut::Redo),
                 _ => None,
@@ -81,6 +84,10 @@ mod tests {
         assert_eq!(shortcut(&char_key("z"), ctrl, false), Some(Shortcut::Undo));
         assert_eq!(shortcut(&char_key("y"), ctrl, false), Some(Shortcut::Redo));
         assert_eq!(shortcut(&char_key("S"), ctrl, false), Some(Shortcut::Save));
+        assert_eq!(
+            shortcut(&char_key("n"), ctrl, true),
+            Some(Shortcut::AddParent)
+        );
         assert_eq!(shortcut(&char_key("z"), Modifiers::empty(), false), None);
         assert_eq!(shortcut(&char_key("z"), ctrl | Modifiers::ALT, false), None);
         assert_eq!(shortcut(&char_key("q"), ctrl, false), None);

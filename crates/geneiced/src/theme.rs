@@ -8,7 +8,7 @@ use iced::theme::palette::{
     Background, Danger, Extended, Pair, Primary, Secondary, Success, Warning,
 };
 use iced::theme::{Palette, Theme};
-use iced::widget::{button, container};
+use iced::widget::{button, container, text_input};
 use iced::{Border, Color, Shadow, Vector};
 
 use geneiced_core::ThemePreference;
@@ -252,6 +252,96 @@ pub fn banner(theme: &Theme) -> container::Style {
     container::Style {
         background: Some(palette.warning.base.color.into()),
         text_color: Some(palette.warning.base.text),
+        ..container::Style::default()
+    }
+}
+
+/// Inputs of the full card and the add-parent form: discreet until they
+/// are hovered or focused, so that the card still reads like a card.
+pub fn field_input(theme: &Theme, status: text_input::Status) -> text_input::Style {
+    let palette = theme.extended_palette();
+    let base = text_input::default(theme, status);
+    let border = match status {
+        text_input::Status::Focused { .. } => Border {
+            color: palette.primary.base.color,
+            width: 2.0,
+            radius: 4.0.into(),
+        },
+        text_input::Status::Hovered => Border {
+            color: palette.background.strong.color,
+            width: 1.0,
+            radius: 4.0.into(),
+        },
+        text_input::Status::Active | text_input::Status::Disabled => Border {
+            color: palette.background.neutral.color,
+            width: 1.0,
+            radius: 4.0.into(),
+        },
+    };
+    text_input::Style {
+        background: palette.background.base.color.into(),
+        border,
+        placeholder: muted_text(theme),
+        ..base
+    }
+}
+
+/// Text of validation errors.
+pub fn error_text(theme: &Theme) -> iced::widget::text::Style {
+    iced::widget::text::Style {
+        color: Some(danger_text(theme)),
+    }
+}
+
+/// Error text readable on panels.
+pub fn danger_text(theme: &Theme) -> Color {
+    if theme.extended_palette().is_dark {
+        iced::color!(0xFF8A80)
+    } else {
+        iced::color!(0x8C1D18)
+    }
+}
+
+/// The list of place suggestions under a place field.
+pub fn suggestions(theme: &Theme) -> container::Style {
+    let palette = theme.extended_palette();
+    container::Style {
+        background: Some(palette.background.base.color.into()),
+        text_color: Some(palette.background.base.text),
+        border: Border {
+            color: palette.background.strong.color,
+            width: 1.0,
+            radius: 6.0.into(),
+        },
+        ..container::Style::default()
+    }
+}
+
+/// The frame of an event in the list of events.
+pub fn event_box(theme: &Theme) -> container::Style {
+    let palette = theme.extended_palette();
+    container::Style {
+        border: Border {
+            color: palette.background.neutral.color,
+            width: 1.0,
+            radius: 8.0.into(),
+        },
+        ..container::Style::default()
+    }
+}
+
+/// Sections that need attention in a full card: data warnings and
+/// suspected duplicates.
+pub fn attention_box(theme: &Theme) -> container::Style {
+    let palette = theme.extended_palette();
+    container::Style {
+        background: Some(palette.warning.weak.color.into()),
+        text_color: Some(palette.warning.weak.text),
+        border: Border {
+            color: palette.warning.base.color,
+            width: 1.0,
+            radius: 8.0.into(),
+        },
         ..container::Style::default()
     }
 }
@@ -517,6 +607,22 @@ mod tests {
             let panel = theme.extended_palette().background.weak.color;
             let ratio = contrast(panel, link);
             assert!(ratio >= 4.5, "{preference:?} link: contrast {ratio:.2}");
+            // Errors on panels, and warnings in their boxes.
+            let ratio = contrast(panel, danger_text(&theme));
+            assert!(ratio >= 4.5, "{preference:?} errors: contrast {ratio:.2}");
+            let warning = theme.extended_palette().warning.weak;
+            let ratio = contrast(warning.color, warning.text);
+            assert!(ratio >= 4.5, "{preference:?} warnings: contrast {ratio:.2}");
+            // Typed text and placeholders in the inputs of the cards.
+            let input = field_input(&theme, text_input::Status::Active);
+            let background = theme.extended_palette().background.base.color;
+            for (name, color) in [("value", input.value), ("placeholder", input.placeholder)] {
+                let ratio = contrast(background, color);
+                assert!(
+                    ratio >= 4.5,
+                    "{preference:?} input {name}: contrast {ratio:.2}"
+                );
+            }
         }
     }
 

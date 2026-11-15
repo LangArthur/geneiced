@@ -8,10 +8,13 @@ The requirements are described in [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ## Status
 
-Milestones 1 (foundations) and 2 (family tree view) are done: data model,
-SQLite storage with migrations and autosave, application shell, English and
-French localisation, and the family tree view with its cards, Sosa numbers,
-smooth panning and zooming, and search. Editing, the timeline, the fan chart,
+Milestones 1 (foundations), 2 (family tree view) and 3 (editing) are done:
+data model, SQLite storage with migrations and autosave, application shell,
+English and French localisation, the family tree view with its cards, Sosa
+numbers, smooth panning and zooming, and search, and editing: full cards
+edited in place, adding parents (right-click or Ctrl+N), deleting a person
+with their ancestors, events, places, sources, profile pictures, undo and
+redo, data warnings and suspected duplicates. The timeline, the fan chart,
 statistics and GEDCOM export come next.
 
 ## Building and running
@@ -43,8 +46,8 @@ unit-tested:
 
 | Crate | Content |
 | --- | --- |
-| `geneiced-core` | Data model, dates, validation, reversible operations, undo history, settings, Sosa numbers, name search |
-| `geneiced-storage` | SQLite library, versioned schemas and migrations, autosave worker |
+| `geneiced-core` | Data model, dates and date input, validation, reversible operations, edits (changes, parents, deletions, merges), undo history, data warnings, suspected duplicates, settings, Sosa numbers, name search |
+| `geneiced-storage` | SQLite library, versioned schemas and migrations, autosave worker, profile pictures and thumbnails |
 | `geneiced-i18n` | English and French texts (Fluent), dates and names formatting |
 | `geneiced-layout` | Layout of the tree view, camera and smooth transitions |
 | `geneiced` | The iced application |
