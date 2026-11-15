@@ -1,8 +1,10 @@
-//! The family tree page: the tree view with its toolbar, search, full cards
-//! and editing (context menu, add-parent form, deletion, merges).
+//! The family tree page: the tree view or the fan chart, with their toolbar,
+//! search, full cards and editing (context menu, add-parent form, deletion,
+//! merges).
 //!
 //! The page keeps the selected person (with the Sosa number of the line used
-//! to reach them), the layout of their view, and the camera looking at it.
+//! to reach them), the layout of their view in the active mode, and the
+//! camera looking at it.
 //! Camera moves are animated: the camera is advanced on every frame while a
 //! transition runs.
 //!
@@ -12,6 +14,7 @@
 mod canvas;
 mod card;
 mod editor;
+mod fan;
 pub(crate) mod labels;
 mod view;
 
@@ -26,12 +29,14 @@ use geneiced_core::merge::{plan_mark_distinct, plan_merge};
 use geneiced_core::sosa::smallest_number;
 use geneiced_core::{
     Applied, Change, Command, Document, DuplicateIndex, EditError, FamilyTree, NameIndex,
-    Operation, PersonDraft, PersonId, PersonRecord, PictureFile, Sosa, TreeViewSettings,
-    WarningIndex,
+    Operation, ParentSlot, PersonDraft, PersonId, PersonRecord, PictureFile, Sex, Sosa,
+    TreeViewSettings, WarningIndex,
 };
 use geneiced_i18n::{Localizer, msg};
-use geneiced_layout::Point;
-use geneiced_layout::{Camera, NodeId, Transition, TreeLayout, TreeViewConfig, TreeViewRequest};
+use geneiced_layout::{
+    Camera, FanChartConfig, FanLayout, NodeId, Point, Rect, Transition, TreeLayout, TreeViewConfig,
+    TreeViewRequest,
+};
 use geneiced_storage::{StorageError, pictures};
 use iced::{Size, Subscription, Task, Vector, time, window};
 
@@ -39,6 +44,7 @@ pub use editor::{EditorMessage, Field};
 pub use view::view;
 
 use editor::{Editor, EditorOutput, Lookup};
+use fan::FanCache;
 use labels::Labels;
 
 use crate::background;
@@ -88,6 +94,11 @@ const ARROW_STEP: f32 = 120.0;
 const FIT_PADDING: f32 = 32.0;
 /// Results listed by the search.
 const SEARCH_LIMIT: usize = 20;
+/// Generations of the fan shown when switching to it.
+const FAN_OPENING_GENERATIONS: u32 = 5;
+/// Side of the square, around a fan cell's centre, that its full card is
+/// placed beside, in layout units.
+const FAN_CARD_ANCHOR: f32 = 48.0;
 
 pub fn layout_config() -> TreeViewConfig {
     TreeViewConfig {
@@ -96,8 +107,18 @@ pub fn layout_config() -> TreeViewConfig {
     }
 }
 
+/// How the selected person and their ancestors are shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ViewMode {
+    #[default]
+    Tree,
+    Fan,
+}
+
 #[derive(Debug, Clone)]
 pub enum Message {
+    /// Shows the tree view or the fan chart.
+    ShowView(ViewMode),
     /// The size of the tree view changed.
     Viewport(Size),
     /// The pointer was pressed on the tree view.
@@ -132,9 +153,21 @@ pub enum Message {
         node: NodeId,
         position: iced::Point,
     },
+    /// Right-click on an empty cell of the fan chart: an index in
+    /// [`FanLayout::empty_slots`].
+    EmptySlotMenu {
+        slot: usize,
+        position: iced::Point,
+    },
     CloseMenu,
     /// Opens the add-parent form of a person.
     AddParent(PersonId),
+    /// Opens the add-parent form for a missing parent, its sex chosen from
+    /// the slot.
+    AddParentAt {
+        child: PersonId,
+        slot: ParentSlot,
+    },
     /// Asks to delete a person with their ancestors.
     Delete(PersonId),
     ConfirmDelete,
@@ -240,11 +273,14 @@ struct Search {
     open: bool,
 }
 
-/// The menu opened by a right-click on a card.
+/// The menu opened by a right-click on a card, or on an empty cell of the
+/// fan chart.
 #[derive(Debug, Clone, PartialEq)]
 struct ContextMenu {
     person: PersonId,
     position: iced::Point,
+    /// For an empty cell: the missing parent's slot of `person`.
+    slot: Option<ParentSlot>,
 }
 
 /// The form adding a parent, floating over the tree.
@@ -271,11 +307,124 @@ enum PictureTarget {
     Form,
 }
 
+/// The layout of the active view.
+#[derive(Debug, Clone, Copy)]
+enum Chart<'a> {
+    Tree(&'a TreeLayout),
+    Fan(&'a FanLayout),
+}
+
+impl<'a> Chart<'a> {
+    fn person(self, node: NodeId) -> Option<PersonId> {
+        match self {
+            Chart::Tree(layout) => layout.node(node).map(|node| node.person),
+            Chart::Fan(layout) => layout.node(node).map(|node| node.person),
+        }
+    }
+
+    fn sosa(self, node: NodeId) -> Option<&'a Sosa> {
+        match self {
+            Chart::Tree(layout) => layout.node(node)?.sosa.as_ref(),
+            Chart::Fan(layout) => layout.node(node)?.sosa.as_ref(),
+        }
+    }
+
+    fn center(self, node: NodeId) -> Option<Point> {
+        match self {
+            Chart::Tree(layout) => layout.node(node).map(|node| node.rect.center()),
+            Chart::Fan(layout) => layout.node(node).map(|node| node.cell.center()),
+        }
+    }
+
+    /// The rectangle a node's full card is placed beside: its summary card,
+    /// or a small square around the centre of its fan cell.
+    fn anchor(self, node: NodeId) -> Option<Rect> {
+        match self {
+            Chart::Tree(layout) => layout.node(node).map(|node| node.rect),
+            Chart::Fan(layout) => {
+                let center = layout.node(node)?.cell.center();
+                let half = FAN_CARD_ANCHOR / 2.0;
+                Some(Rect::new(
+                    center.x - half,
+                    center.y - half,
+                    FAN_CARD_ANCHOR,
+                    FAN_CARD_ANCHOR,
+                ))
+            }
+        }
+    }
+
+    fn find(self, person: PersonId) -> Option<NodeId> {
+        match self {
+            Chart::Tree(layout) => layout.find(person),
+            Chart::Fan(layout) => layout.find(person),
+        }
+    }
+
+    fn occurrences(self, person: PersonId) -> &'a [NodeId] {
+        match self {
+            Chart::Tree(layout) => layout.occurrences(person),
+            Chart::Fan(layout) => layout.occurrences(person),
+        }
+    }
+
+    fn next_occurrence(self, node: NodeId) -> Option<NodeId> {
+        match self {
+            Chart::Tree(layout) => layout.next_occurrence(node),
+            Chart::Fan(layout) => layout.next_occurrence(node),
+        }
+    }
+
+    /// The node of `person` reached through `sosa`, else their first one.
+    fn node_on_line(self, person: PersonId, sosa: Option<&Sosa>) -> Option<NodeId> {
+        sosa.and_then(|sosa| {
+            self.occurrences(person)
+                .iter()
+                .copied()
+                .find(|node| self.sosa(*node) == Some(sosa))
+        })
+        .or_else(|| self.find(person))
+    }
+
+    fn selected(self) -> NodeId {
+        match self {
+            Chart::Tree(layout) => layout.selected(),
+            Chart::Fan(layout) => layout.selected(),
+        }
+    }
+
+    fn bounds(self) -> Rect {
+        match self {
+            Chart::Tree(layout) => layout.bounds(),
+            Chart::Fan(layout) => layout.bounds(),
+        }
+    }
+
+    fn generations(self) -> u32 {
+        match self {
+            Chart::Tree(layout) => layout.generations(),
+            Chart::Fan(layout) => layout.generations(),
+        }
+    }
+
+    fn truncated(self) -> bool {
+        match self {
+            Chart::Tree(layout) => layout.truncated(),
+            Chart::Fan(layout) => layout.truncated(),
+        }
+    }
+}
+
 #[derive(Debug)]
 pub struct TreeView {
     settings: TreeViewSettings,
     selection: Selection,
+    mode: ViewMode,
+    /// Layout of the tree view, when it is the active view.
     layout: Option<TreeLayout>,
+    /// Layout of the fan chart, when it is the active view.
+    fan: Option<FanLayout>,
+    fan_cache: FanCache,
     /// Incremented whenever the layout is rebuilt.
     revision: u64,
     camera: Camera,
@@ -309,7 +458,10 @@ impl TreeView {
                 person: tree.root(),
                 sosa: Some(Sosa::ROOT),
             },
+            mode: ViewMode::Tree,
             layout: None,
+            fan: None,
+            fan_cache: FanCache::default(),
             revision: 0,
             camera: Camera::default(),
             animation: None,
@@ -341,6 +493,14 @@ impl TreeView {
 
     pub fn selected_person(&self) -> PersonId {
         self.selection.person
+    }
+
+    /// The layout of the active view.
+    fn chart(&self) -> Option<Chart<'_>> {
+        match self.mode {
+            ViewMode::Tree => self.layout.as_ref().map(Chart::Tree),
+            ViewMode::Fan => self.fan.as_ref().map(Chart::Fan),
+        }
     }
 
     /// A dialog (the add-parent form or the deletion confirmation) is open
@@ -377,6 +537,17 @@ impl TreeView {
         let mut outcome = Outcome::default();
         let now = Instant::now();
         match message {
+            Message::ShowView(mode) => {
+                if mode != self.mode {
+                    self.close_card(document, localizer, &mut outcome);
+                    self.menu = None;
+                    self.search.open = false;
+                    self.mode = mode;
+                    self.rebuild(document.tree());
+                    self.animation = None;
+                    self.camera = self.opening_camera();
+                }
+            }
             Message::Viewport(size) => self.viewport = Some(size),
             Message::Pressed => {
                 self.search.open = false;
@@ -404,11 +575,13 @@ impl TreeView {
             }
             Message::Hover(node) => self.hover(node, now),
             Message::SelectNode(node) => {
-                if let Some(node) = self.layout.as_ref().and_then(|layout| layout.node(node)) {
-                    let selection = Selection {
-                        person: node.person,
-                        sosa: node.sosa.clone(),
-                    };
+                let selection = self.chart().and_then(|chart| {
+                    Some(Selection {
+                        person: chart.person(node)?,
+                        sosa: chart.sosa(node).cloned(),
+                    })
+                });
+                if let Some(selection) = selection {
                     self.select(selection, document, localizer, &mut outcome, now);
                 }
             }
@@ -428,18 +601,17 @@ impl TreeView {
                 self.select(selection, document, localizer, &mut outcome, now);
             }
             Message::NextOccurrence(node) => {
-                let target = self.layout.as_ref().and_then(|layout| {
-                    let next = layout.next_occurrence(node)?;
-                    Some(layout.node(next)?.rect.center())
-                });
+                let target = self
+                    .chart()
+                    .and_then(|chart| chart.center(chart.next_occurrence(node)?));
                 if let Some(center) = target {
                     self.close_card(document, localizer, &mut outcome);
                     self.move_to(center, MOVE_DURATION, now);
                 }
             }
             Message::Fit => {
-                if let (Some(layout), Some(viewport)) = (&self.layout, self.viewport) {
-                    let target = Camera::fit(layout.bounds(), layout_size(viewport), FIT_PADDING);
+                if let (Some(chart), Some(viewport)) = (self.chart(), self.viewport) {
+                    let target = Camera::fit(chart.bounds(), layout_size(viewport), FIT_PADDING);
                     self.settle(now);
                     self.animate(Transition::new(self.camera, target), MOVE_DURATION, now);
                     self.close_unpinned_card();
@@ -484,10 +656,26 @@ impl TreeView {
                 self.rebuild(document.tree());
             }
             Message::ContextMenu { node, position } => {
-                if let Some(node) = self.layout.as_ref().and_then(|layout| layout.node(node)) {
+                if let Some(person) = self.chart().and_then(|chart| chart.person(node)) {
                     self.menu = Some(ContextMenu {
-                        person: node.person,
+                        person,
                         position,
+                        slot: None,
+                    });
+                    self.search.open = false;
+                    self.close_unpinned_card();
+                }
+            }
+            Message::EmptySlotMenu { slot, position } => {
+                let missing = self.fan.as_ref().and_then(|fan| {
+                    let slot = fan.empty_slots().get(slot)?;
+                    Some((fan.node(slot.child)?.person, slot.slot))
+                });
+                if let Some((child, slot)) = missing {
+                    self.menu = Some(ContextMenu {
+                        person: child,
+                        position,
+                        slot: Some(slot),
                     });
                     self.search.open = false;
                     self.close_unpinned_card();
@@ -495,7 +683,15 @@ impl TreeView {
             }
             Message::CloseMenu => self.menu = None,
             Message::AddParent(child) => {
-                self.open_parent_form(child, document, localizer, &mut outcome)
+                self.open_parent_form(child, None, document, localizer, &mut outcome)
+            }
+            Message::AddParentAt { child, slot } => {
+                // The sex that takes this slot.
+                let sex = match slot {
+                    ParentSlot::First => Sex::Male,
+                    ParentSlot::Second => Sex::Female,
+                };
+                self.open_parent_form(child, Some(sex), document, localizer, &mut outcome)
             }
             Message::Delete(person) => {
                 self.menu = None;
@@ -754,6 +950,10 @@ impl TreeView {
     ) {
         self.index.apply(operations);
         self.labels.invalidate(operations);
+        if !operations.is_empty() {
+            // Names, dates, sexes and marks are drawn in the cached cells.
+            self.fan_cache.clear();
+        }
         self.warnings.apply(tree, operations);
         self.duplicates.apply(tree, operations);
         let structure_changed = operations.iter().any(|operation| {
@@ -782,10 +982,9 @@ impl TreeView {
                 self.selection.sosa = smallest_number(tree, person);
             }
             let card_sosa = self.card.as_ref().and_then(|card| {
-                self.layout
-                    .as_ref()
-                    .and_then(|layout| layout.node(card.node))
-                    .and_then(|node| node.sosa.clone())
+                self.chart()
+                    .and_then(|chart| chart.sosa(card.node))
+                    .cloned()
             });
             self.rebuild(tree);
             self.reattach_card(card_sosa);
@@ -814,6 +1013,7 @@ impl TreeView {
     /// Texts depend on the language.
     pub fn language_changed(&mut self, tree: &FamilyTree, localizer: &Localizer) {
         self.labels.clear();
+        self.fan_cache.clear();
         self.prepare_labels(tree, localizer);
     }
 
@@ -829,15 +1029,8 @@ impl TreeView {
         self.menu = None;
         self.settle(now);
         // Where the person is drawn now, to continue from there.
-        let shown_at = self.layout.as_ref().and_then(|layout| {
-            let node = match &selection.sosa {
-                Some(sosa) => layout.nodes().iter().find(|node| {
-                    node.person == selection.person && node.sosa.as_ref() == Some(sosa)
-                }),
-                None => None,
-            }
-            .or_else(|| layout.node(layout.find(selection.person)?))?;
-            Some(node.rect.center())
+        let shown_at = self.chart().and_then(|chart| {
+            chart.center(chart.node_on_line(selection.person, selection.sosa.as_ref())?)
         });
         self.selection = selection;
         self.rebuild(document.tree());
@@ -862,8 +1055,15 @@ impl TreeView {
             max_generations: self.settings.max_generations(),
             ..TreeViewRequest::new(self.selection.person, self.selection.sosa.clone())
         };
-        self.layout = TreeLayout::build(tree, &request, layout_config());
-        if self.layout.is_none() {
+        // Only the active view is laid out.
+        self.layout = None;
+        self.fan = None;
+        self.fan_cache.clear();
+        match self.mode {
+            ViewMode::Tree => self.layout = TreeLayout::build(tree, &request, layout_config()),
+            ViewMode::Fan => self.fan = FanLayout::build(tree, &request, FanChartConfig::default()),
+        }
+        if self.chart().is_none() {
             tracing::error!(person = %self.selection.person, "the selected person cannot be laid out");
         }
         self.revision += 1;
@@ -875,29 +1075,37 @@ impl TreeView {
     /// Keeps the full card on its person after the layout was rebuilt: at
     /// the occurrence with the same Sosa number if there is one.
     fn reattach_card(&mut self, sosa: Option<Sosa>) {
-        let Some(card) = &mut self.card else {
+        let Some(person) = self.card.as_ref().map(|card| card.person) else {
             return;
         };
-        let node = self.layout.as_ref().and_then(|layout| {
-            let same_line = layout
-                .occurrences(card.person)
-                .iter()
-                .copied()
-                .find(|id| layout.node(*id).is_some_and(|node| node.sosa == sosa));
-            same_line.or_else(|| layout.find(card.person))
-        });
-        match node {
-            Some(node) => card.node = node,
-            None => self.card = None,
+        let node = self
+            .chart()
+            .and_then(|chart| chart.node_on_line(person, sosa.as_ref()));
+        match (node, &mut self.card) {
+            (Some(node), Some(card)) => card.node = node,
+            _ => self.card = None,
         }
     }
 
     /// Centre of the selected person's card, in layout units.
     fn selected_center(&self) -> Point {
-        self.layout
-            .as_ref()
-            .and_then(|layout| layout.node(layout.selected()))
-            .map_or(Point::ORIGIN, |node| node.rect.center())
+        self.chart()
+            .and_then(|chart| chart.center(chart.selected()))
+            .unwrap_or(Point::ORIGIN)
+    }
+
+    /// The camera when a view is shown: the selected person's card at full
+    /// size, or the first generations of the fan.
+    fn opening_camera(&self) -> Camera {
+        match (&self.fan, self.viewport) {
+            (Some(fan), Some(viewport)) if self.mode == ViewMode::Fan => {
+                let generations = fan.rings().min(FAN_OPENING_GENERATIONS);
+                let (_, radius) = fan.config().ring(generations);
+                let disc = Rect::new(-radius, -radius, 2.0 * radius, 2.0 * radius);
+                Camera::fit(disc, layout_size(viewport), FIT_PADDING)
+            }
+            _ => Camera::new(self.selected_center(), 1.0),
+        }
     }
 
     /// The camera at the end of the running animation, if any.
@@ -981,12 +1189,7 @@ impl TreeView {
         {
             return;
         }
-        let Some(person) = self
-            .layout
-            .as_ref()
-            .and_then(|layout| layout.node(node))
-            .map(|node| node.person)
-        else {
+        let Some(person) = self.chart().and_then(|chart| chart.person(node)) else {
             return;
         };
         let Some(record) = PersonRecord::of(tree, person) else {
@@ -1039,9 +1242,12 @@ impl TreeView {
         }
     }
 
+    /// Opens the form adding a parent to `child`, with `sex` chosen, else
+    /// the opposite of the other parent's.
     fn open_parent_form(
         &mut self,
         child: PersonId,
+        sex: Option<Sex>,
         document: &mut Document,
         localizer: &Localizer,
         outcome: &mut Outcome,
@@ -1059,7 +1265,7 @@ impl TreeView {
                 .push(Notice::Info(localizer.text(msg::NOTIFY_BOTH_PARENTS)));
             return;
         }
-        let sex = suggested_parent_sex(tree, child);
+        let sex = sex.unwrap_or_else(|| suggested_parent_sex(tree, child));
         let draft = PersonDraft::new(document.new_person_id(), sex);
         self.form = Some(ParentForm {
             child,

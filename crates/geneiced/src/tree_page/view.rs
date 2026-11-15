@@ -12,7 +12,8 @@ use iced::{Alignment, Element, Length};
 
 use super::canvas::TreeCanvas;
 use super::editor::{Fields, Lookup, heading};
-use super::{Message, ParentForm, Search, TreeView, card, layout_size};
+use super::fan::{FanCanvas, FanPainter, FanScene};
+use super::{Message, ParentForm, Search, TreeView, ViewMode, card, layout_size};
 use crate::theme;
 
 pub const SEARCH_INPUT: &str = "tree-search";
@@ -111,14 +112,30 @@ fn toolbar<'a>(page: &'a TreeView, l: &'a Localizer) -> Element<'a, Message> {
     })
     .padding([5, 10])
     .text_size(14);
-    let mut bar = row![search, space::horizontal()]
+    let mode_button = |label: String, mode: ViewMode| {
+        let style = if page.mode == mode {
+            button::primary
+        } else {
+            button::secondary
+        };
+        button(text(label).size(14))
+            .padding([6, 12])
+            .style(style)
+            .on_press(Message::ShowView(mode))
+    };
+    let modes = row![
+        mode_button(l.text(msg::TREE_VIEW_TREE), ViewMode::Tree),
+        mode_button(l.text(msg::TREE_VIEW_FAN), ViewMode::Fan),
+    ]
+    .spacing(2);
+    let mut bar = row![search, modes, space::horizontal()]
         .spacing(10)
         .align_y(Alignment::Center);
-    if let Some(layout) = page.layout.as_ref().filter(|layout| layout.truncated()) {
+    if let Some(chart) = page.chart().filter(|chart| chart.truncated()) {
         bar = bar.push(
             text(l.format(
                 msg::TREE_TRUNCATED,
-                &[("count", i64::from(layout.generations()).into())],
+                &[("count", i64::from(chart.generations()).into())],
             ))
             .size(13)
             .style(theme::muted),
@@ -149,25 +166,50 @@ fn toolbar<'a>(page: &'a TreeView, l: &'a Localizer) -> Element<'a, Message> {
 }
 
 fn body<'a>(page: &'a TreeView, tree: &'a FamilyTree, l: &'a Localizer) -> Element<'a, Message> {
-    let Some(layout) = &page.layout else {
-        return center(text(l.text(msg::TREE_UNAVAILABLE)).style(theme::muted)).into();
+    let chart: Element<'a, Message> = match (page.mode, &page.layout, &page.fan) {
+        (ViewMode::Tree, Some(layout), _) => canvas(TreeCanvas {
+            layout,
+            tree,
+            camera: page.camera,
+            labels: &page.labels,
+            localizer: l,
+            pictures: &page.pictures,
+            warnings: &page.warnings,
+            duplicates: &page.duplicates,
+            hovered: page.hovered,
+            revision: page.revision,
+        })
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .into(),
+        (ViewMode::Fan, _, Some(layout)) => {
+            let scene = FanScene {
+                layout,
+                tree,
+                camera: page.camera,
+                localizer: l,
+                warnings: &page.warnings,
+                duplicates: &page.duplicates,
+                cache: &page.fan_cache,
+            };
+            // The painter draws, the canvas over it handles the pointer.
+            stack![
+                FanPainter::new(scene),
+                canvas(FanCanvas {
+                    scene,
+                    revision: page.revision,
+                })
+                .width(Length::Fill)
+                .height(Length::Fill),
+            ]
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .into()
+        }
+        _ => return center(text(l.text(msg::TREE_UNAVAILABLE)).style(theme::muted)).into(),
     };
-    let tree_canvas = canvas(TreeCanvas {
-        layout,
-        tree,
-        camera: page.camera,
-        labels: &page.labels,
-        localizer: l,
-        pictures: &page.pictures,
-        warnings: &page.warnings,
-        duplicates: &page.duplicates,
-        hovered: page.hovered,
-        revision: page.revision,
-    })
-    .width(Length::Fill)
-    .height(Length::Fill);
 
-    let mut layers: Vec<Element<'a, Message>> = vec![tree_canvas.into()];
+    let mut layers: Vec<Element<'a, Message>> = vec![chart];
     if let Some(card) = full_card(page, tree, l) {
         layers.push(card);
     }
@@ -184,11 +226,11 @@ fn full_card<'a>(
     l: &'a Localizer,
 ) -> Option<Element<'a, Message>> {
     let open = page.card.as_ref()?;
-    let layout = page.layout.as_ref()?;
+    let chart = page.chart()?;
     let viewport = page.viewport?;
-    let node = layout.node(open.node)?;
+    let anchor = chart.anchor(open.node)?;
 
-    let summary = page.camera.rect_to_screen(node.rect, layout_size(viewport));
+    let summary = page.camera.rect_to_screen(anchor, layout_size(viewport));
     let right_side = summary.right() + CARD_MARGIN;
     let x = if right_side + card::WIDTH + CARD_MARGIN <= viewport.width {
         right_side
@@ -206,7 +248,7 @@ fn full_card<'a>(
     let max_height = (viewport.height - y - CARD_MARGIN).max(CARD_MIN_HEIGHT / 2.0);
 
     let info = card::CardInfo {
-        sosa: node.sosa.as_ref(),
+        sosa: chart.sosa(open.node),
         warnings: geneiced_core::warnings::warnings_of(tree, open.person),
         suspects: page.duplicates.suspects(tree, open.person),
     };
@@ -307,8 +349,17 @@ fn context_menu<'a>(
             .style(theme::menu_entry(false))
             .on_press_maybe(enabled.then_some(message))
     };
-    let panel = container(
-        column![
+    let entries = match menu.slot {
+        // An empty cell of the fan: its missing parent can be added.
+        Some(slot) => column![entry(
+            l.text(msg::MENU_ADD_PARENT),
+            can_add,
+            Message::AddParentAt {
+                child: person,
+                slot
+            }
+        )],
+        None => column![
             entry(
                 l.text(msg::MENU_ADD_PARENT),
                 can_add,
@@ -319,12 +370,11 @@ fn context_menu<'a>(
                 can_delete,
                 Message::Delete(person)
             ),
-        ]
-        .spacing(2)
-        .width(Length::Fixed(MENU_WIDTH)),
-    )
-    .padding(4)
-    .style(theme::panel);
+        ],
+    };
+    let panel = container(entries.spacing(2).width(Length::Fixed(MENU_WIDTH)))
+        .padding(4)
+        .style(theme::panel);
     // A click anywhere outside the menu closes it.
     let dismiss = mouse_area(container(space()).width(Length::Fill).height(Length::Fill))
         .on_press(Message::CloseMenu)

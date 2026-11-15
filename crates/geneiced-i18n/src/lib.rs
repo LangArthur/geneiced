@@ -153,6 +153,28 @@ impl Localizer {
         }
     }
 
+    /// A date reduced to its years, for example "1850", "c. 1850" or "?".
+    pub fn short_date(&self, date: &Date) -> String {
+        let year = |date: &PartialDate| date.year().to_string();
+        match date {
+            Date::Unknown => self.text(msg::DATE_SHORT_UNKNOWN),
+            Date::On(date) => year(date),
+            Date::Qualified(qualifier, date) => {
+                let id = match qualifier {
+                    Qualifier::About => msg::DATE_SHORT_ABOUT,
+                    Qualifier::Before => msg::DATE_SHORT_BEFORE,
+                    Qualifier::After => msg::DATE_SHORT_AFTER,
+                };
+                self.format(id, &[("year", year(date).into())])
+            }
+            Date::Between(start, end) if start.year() == end.year() => year(start),
+            Date::Between(start, end) => self.format(
+                msg::DATE_SHORT_BETWEEN,
+                &[("start", year(start).into()), ("end", year(end).into())],
+            ),
+        }
+    }
+
     fn partial_date(&self, date: &PartialDate) -> String {
         let year = date.year().to_string();
         match (date.month(), date.day()) {
@@ -284,7 +306,8 @@ mod tests {
     fn every_message_formats_without_errors() {
         let args: Vec<(&str, FluentValue<'_>)> = [
             "tree", "error", "name", "action", "reason", "path", "month", "year", "date", "start",
-            "end", "number", "names", "place", "source", "event", "first", "second",
+            "end", "number", "names", "place", "source", "event", "first", "second", "birth",
+            "death",
         ]
         .into_iter()
         .map(|name| (name, FluentValue::from("x")))
@@ -336,6 +359,27 @@ mod tests {
             let date: Date = canonical.parse().unwrap();
             assert_eq!(en.date(&date), english);
             assert_eq!(fr.date(&date), french);
+        }
+    }
+
+    #[test]
+    fn short_dates_keep_only_the_years() {
+        let en = Localizer::new(Language::English);
+        let fr = Localizer::new(Language::French);
+        let cases = [
+            ("1850-11-14", "1850", "1850"),
+            ("1850-08", "1850", "1850"),
+            ("ABT 1850", "c. 1850", "v. 1850"),
+            ("BEF 1850-03", "bef. 1850", "av. 1850"),
+            ("AFT 1850-03-02", "aft. 1850", "ap. 1850"),
+            ("BET 1850 AND 1860", "1850/1860", "1850/1860"),
+            ("BET 1850-02 AND 1850-05", "1850", "1850"),
+            ("", "?", "?"),
+        ];
+        for (canonical, english, french) in cases {
+            let date: Date = canonical.parse().unwrap();
+            assert_eq!(en.short_date(&date), english);
+            assert_eq!(fr.short_date(&date), french);
         }
     }
 

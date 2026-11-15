@@ -2,6 +2,7 @@ use geneiced_core::{
     CommandKind, EventRef, History, Language, ParentSlot, Person, Sex, TreeViewSettings,
 };
 use geneiced_layout::Point;
+use iced::mouse;
 
 use super::*;
 
@@ -809,4 +810,293 @@ fn the_form_is_not_saved_while_a_field_is_wrong() {
     let outcome = fixture.send(Message::SaveParent);
     assert_eq!(outcome.applied.len(), 1);
     assert!(fixture.view.form.is_none());
+}
+
+impl Fixture {
+    fn show_fan(&mut self) {
+        self.send(Message::ShowView(ViewMode::Fan));
+        assert_eq!(self.view.mode, ViewMode::Fan);
+    }
+
+    fn fan(&self) -> &FanLayout {
+        self.view.fan.as_ref().unwrap()
+    }
+
+    fn fan_node(&self, person: i64) -> NodeId {
+        self.fan().find(id(person)).unwrap()
+    }
+
+    /// Where a layout point is in the view.
+    fn on_screen(&self, point: Point) -> iced::Point {
+        let viewport = layout_size(self.view.viewport.unwrap());
+        let screen = self.view.camera.to_screen(point, viewport);
+        iced::Point::new(screen.x, screen.y)
+    }
+
+    /// Sends a pointer event at `position` to the fan chart's canvas and
+    /// returns the message it publishes.
+    fn fan_event(
+        &self,
+        state: &mut fan::FanCanvasState,
+        event: mouse::Event,
+        position: iced::Point,
+    ) -> Option<Message> {
+        use iced::widget::canvas::Program;
+        let view = &self.view;
+        let canvas = fan::FanCanvas {
+            scene: fan::FanScene {
+                layout: self.fan(),
+                tree: self.tree(),
+                camera: view.camera,
+                localizer: &self.localizer,
+                warnings: &view.warnings,
+                duplicates: &view.duplicates,
+                cache: &view.fan_cache,
+            },
+            revision: view.revision,
+        };
+        let bounds = iced::Rectangle::new(iced::Point::ORIGIN, view.viewport.unwrap());
+        canvas
+            .update(
+                state,
+                &iced::widget::canvas::Event::Mouse(event),
+                bounds,
+                mouse::Cursor::Available(position),
+            )
+            .and_then(|action| action.into_inner().0)
+    }
+}
+
+const LEFT_PRESS: mouse::Event = mouse::Event::ButtonPressed(mouse::Button::Left);
+const RIGHT_PRESS: mouse::Event = mouse::Event::ButtonPressed(mouse::Button::Right);
+
+#[test]
+fn the_fan_chart_shows_the_ancestors_around_the_selected_person() {
+    let mut fixture = Fixture::new();
+    assert!(shows(&fixture, "Fan chart"));
+    fixture.show_fan();
+    assert!(
+        fixture.view.layout.is_none(),
+        "only the active view is laid out"
+    );
+    let fan = fixture.fan();
+    assert_eq!(fan.node(fan.selected()).unwrap().person, id(1));
+    assert_eq!(fan.nodes().len(), 5);
+    // The grandmother is reached through both parents.
+    assert_eq!(fan.occurrences(id(4)).len(), 2);
+    // The fan opens centred on the selected person, its rings in view.
+    let camera = fixture.view.camera;
+    assert!(close(camera.center, Point::ORIGIN));
+    let (_, radius) = fan.config().ring(fan.rings());
+    let visible = camera.visible(layout_size(fixture.view.viewport.unwrap()));
+    assert!(visible.height >= 2.0 * radius);
+    assert!(shows(&fixture, "Tree view"));
+
+    fixture.send(Message::Fit);
+    fixture.finish_animation();
+    let visible = fixture
+        .view
+        .camera
+        .visible(layout_size(fixture.view.viewport.unwrap()));
+    let bounds = fixture.fan().bounds();
+    assert!(visible.x <= bounds.x && visible.right() >= bounds.right());
+
+    fixture.send(Message::ShowView(ViewMode::Tree));
+    assert!(fixture.view.fan.is_none());
+    assert_eq!(fixture.layout().nodes().len(), 5);
+    assert!(close(
+        fixture.view.camera.center,
+        fixture.view.selected_center()
+    ));
+    assert_eq!(fixture.view.camera.zoom(), 1.0);
+}
+
+#[test]
+fn double_clicking_a_fan_cell_selects_its_person_on_its_line() {
+    let mut fixture = Fixture::new();
+    fixture.show_fan();
+    let mut state = fan::FanCanvasState::default();
+    // The grandmother along the mother line.
+    let node = fixture.fan().occurrences(id(4))[1];
+    let cell = fixture.fan().node(node).unwrap().cell;
+    let position = fixture.on_screen(cell.center());
+    assert!(matches!(
+        fixture.fan_event(&mut state, LEFT_PRESS, position),
+        Some(Message::Pressed)
+    ));
+    let Some(message @ Message::SelectNode(_)) =
+        fixture.fan_event(&mut state, LEFT_PRESS, position)
+    else {
+        panic!("a double click selects the person of the cell");
+    };
+    fixture.send(message);
+    assert_eq!(fixture.view.selected_person(), id(4));
+    assert_eq!(fixture.view.selection.sosa, Some(Sosa::new(7).unwrap()));
+    let fan = fixture.fan();
+    assert_eq!(fan.node(fan.selected()).unwrap().person, id(4));
+    // The new fan starts where the cell was, then moves to the centre.
+    let animation = fixture.view.animation.unwrap();
+    assert!(close(animation.transition.target().center, Point::ORIGIN));
+    assert!(!close(fixture.view.camera.center, Point::ORIGIN));
+}
+
+#[test]
+fn hovering_a_fan_cell_opens_its_full_card() {
+    let mut fixture = Fixture::new();
+    fixture.show_fan();
+    let mut state = fan::FanCanvasState::default();
+    let center = fixture
+        .fan()
+        .node(fixture.fan_node(2))
+        .unwrap()
+        .cell
+        .center();
+    let position = fixture.on_screen(center);
+    let moved = mouse::Event::CursorMoved { position };
+    let Some(Message::Hover(Some(node))) = fixture.fan_event(&mut state, moved, position) else {
+        panic!("the cell under the pointer is hovered");
+    };
+    assert_eq!(node, fixture.fan_node(2));
+    fixture.send(Message::Hover(Some(node)));
+    let since = fixture.view.hovered_since.unwrap();
+    fixture.send(Message::HoverTick(since + HOVER_DELAY));
+    assert_eq!(fixture.view.card.as_ref().unwrap().person, id(2));
+    // The full card gives the number of the line of the cell.
+    assert!(shows(&fixture, "Male · Sosa 2"));
+}
+
+#[test]
+fn fan_cells_have_menus_markers_and_zoom() {
+    let mut fixture = Fixture::new();
+    fixture.show_fan();
+    let mut state = fan::FanCanvasState::default();
+    let center = fixture
+        .fan()
+        .node(fixture.fan_node(3))
+        .unwrap()
+        .cell
+        .center();
+    let position = fixture.on_screen(center);
+    let Some(message @ Message::ContextMenu { .. }) =
+        fixture.fan_event(&mut state, RIGHT_PRESS, position)
+    else {
+        panic!("a right-click on a cell opens its menu");
+    };
+    fixture.send(message);
+    assert_eq!(fixture.view.menu.as_ref().unwrap().person, id(3));
+    assert!(shows(&fixture, "Delete"));
+    fixture.send(Message::CloseMenu);
+
+    // The wheel zooms.
+    let wheel = mouse::Event::WheelScrolled {
+        delta: mouse::ScrollDelta::Lines { x: 0.0, y: 1.0 },
+    };
+    assert!(matches!(
+        fixture.fan_event(&mut state, wheel, position),
+        Some(Message::Zoom { factor, .. }) if factor > 1.0
+    ));
+
+    // The marker of a repeated ancestor moves to their other cell. It is
+    // at the end of the texts of the cell.
+    let occurrences = fixture.fan().occurrences(id(4)).to_vec();
+    let first = fixture.fan().node(occurrences[0]).unwrap();
+    let label = first.cell.label(fixture.fan().config());
+    let strip = Rect::new(
+        label.length / 2.0 - 48.0,
+        -label.thickness / 2.0,
+        48.0,
+        label.thickness,
+    );
+    let hit = (0..48)
+        .flat_map(|x| (0..24).map(move |y| (x, y)))
+        .map(|(x, y)| {
+            Point::new(
+                strip.x + strip.width * x as f32 / 48.0,
+                strip.y + strip.height * y as f32 / 24.0,
+            )
+        })
+        .find_map(|local| {
+            let position = fixture.on_screen(label.to_layout(local));
+            let mut state = fan::FanCanvasState::default();
+            match fixture.fan_event(&mut state, LEFT_PRESS, position) {
+                Some(message @ Message::NextOccurrence(_)) => Some(message),
+                _ => None,
+            }
+        })
+        .expect("the cell of a repeated ancestor has a marker");
+    fixture.send(hit);
+    let target = fixture.view.animation.unwrap().transition.target().center;
+    let other = fixture.fan().node(occurrences[1]).unwrap().cell.center();
+    assert!(close(target, other));
+}
+
+#[test]
+fn an_empty_fan_cell_offers_to_add_the_missing_parent() {
+    let mut fixture = Fixture::new();
+    fixture.show_fan();
+    let mut state = fan::FanCanvasState::default();
+    // The first parent of the father is missing.
+    let (index, empty) = fixture
+        .fan()
+        .empty_slots()
+        .iter()
+        .enumerate()
+        .find(|(_, slot)| fixture.fan().node(slot.child).unwrap().person == id(2))
+        .unwrap();
+    assert_eq!(empty.slot, ParentSlot::First);
+    let position = fixture.on_screen(empty.cell.center());
+    // Hovering it opens no card.
+    let moved = mouse::Event::CursorMoved { position };
+    assert!(fixture.fan_event(&mut state, moved, position).is_none());
+    let Some(message @ Message::EmptySlotMenu { slot, .. }) =
+        fixture.fan_event(&mut state, RIGHT_PRESS, position)
+    else {
+        panic!("a right-click on an empty cell opens its menu");
+    };
+    assert_eq!(slot, index);
+    fixture.send(message);
+    let menu = fixture.view.menu.as_ref().unwrap();
+    assert_eq!((menu.person, menu.slot), (id(2), Some(ParentSlot::First)));
+    // Only adding the parent is offered.
+    assert!(shows(&fixture, "Add parent"));
+    assert!(!shows(&fixture, "Delete"));
+
+    fixture.send(Message::AddParentAt {
+        child: id(2),
+        slot: ParentSlot::First,
+    });
+    let form = fixture.view.form.as_ref().unwrap();
+    assert_eq!(form.child, id(2));
+    assert_eq!(form.draft.record().person.sex, Sex::Male);
+}
+
+#[test]
+fn the_generation_limit_and_tree_changes_rebuild_the_fan() {
+    let mut fixture = Fixture::new();
+    fixture.show_fan();
+    assert_eq!(fixture.fan().rings(), 3);
+    fixture.send(Message::GenerationsSelected(Some(1)));
+    assert_eq!(fixture.fan().rings(), 1);
+    assert!(fixture.fan().empty_slots().is_empty());
+    fixture.send(Message::GenerationsSelected(None));
+
+    // A new parent of the mother fills her empty cell.
+    let parent = fixture.document.new_person_id();
+    fixture.apply(&[
+        Operation::InsertPerson(Person::new(parent)),
+        Operation::SetParent {
+            child: id(3),
+            slot: ParentSlot::First,
+            old: None,
+            new: Some(parent),
+        },
+    ]);
+    let fan = fixture.fan();
+    let node = fan.node(fan.find(parent).unwrap()).unwrap();
+    assert_eq!(node.sosa, Some(Sosa::new(6).unwrap()));
+    assert!(
+        fan.empty_slots()
+            .iter()
+            .all(|slot| fan.node(slot.child).unwrap().person != id(3))
+    );
 }

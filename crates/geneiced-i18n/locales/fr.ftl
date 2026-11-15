@@ -77,6 +77,10 @@ tree-generations = Générations
 tree-generations-all = Toutes
 tree-fit = Ajuster à l’écran
 tree-show-root = Personne racine
+tree-view-tree = Vue en arbre
+tree-view-fan = Éventail
+# Années de naissance et de décès dans une case de l’éventail, par exemple « 1850 – 1921 ».
+fan-years = { $birth } – { $death }
 tree-truncated = { $count ->
     [one] L’arbre est trop grand pour être affiché entièrement : 1 génération est affichée.
    *[other] L’arbre est trop grand pour être affiché entièrement : { $count } générations sont affichées.
@@ -283,6 +287,12 @@ date-about = vers { $date }
 date-before = avant { $date }
 date-after = après { $date }
 date-between = entre { $start } et { $end }
+# Formes courtes, avec les années seules, par exemple dans l’éventail.
+date-short-unknown = ?
+date-short-about = v. { $year }
+date-short-before = av. { $year }
+date-short-after = ap. { $year }
+date-short-between = { $start }/{ $end }
 month-1 = janvier
 month-2 = février
 month-3 = mars

@@ -8,16 +8,17 @@ The requirements are described in [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ## Status
 
-Milestones 1 (foundations), 2 (family tree view), 3 (editing) and 4
-(timeline) are done:
+Milestones 1 (foundations), 2 (family tree view), 3 (editing), 4
+(timeline) and 5 (fan chart) are done:
 data model, SQLite storage with migrations and autosave, application shell,
 English and French localisation, the family tree view with its cards, Sosa
 numbers, smooth panning and zooming, and search, and editing: full cards
 edited in place, adding parents (right-click or Ctrl+N), deleting a person
 with their ancestors, events, places, sources, profile pictures, undo and
 redo, data warnings and suspected duplicates, and the timeline of the events
-with an exact date, filtered by type. The fan chart, statistics and GEDCOM
-export come next.
+with an exact date, filtered by type, and the fan chart: the selected person
+at the centre of a circle, their ancestors in rings around them. Statistics,
+the relationship calculator and GEDCOM export come next.
 
 ## Building and running
 
@@ -51,7 +52,7 @@ unit-tested:
 | `geneiced-core` | Data model, dates and date input, validation, reversible operations, edits (changes, parents, deletions, merges), undo history, data warnings, suspected duplicates, settings, Sosa numbers, name search |
 | `geneiced-storage` | SQLite library, versioned schemas and migrations, autosave worker, profile pictures and thumbnails |
 | `geneiced-i18n` | English and French texts (Fluent), dates and names formatting |
-| `geneiced-layout` | Layout of the tree view, camera and smooth transitions |
+| `geneiced-layout` | Layout of the tree view, fan chart and timeline, cameras and smooth transitions |
 | `geneiced` | The iced application |
 
 Test data is always fictional. `geneiced-core` provides a generator of large

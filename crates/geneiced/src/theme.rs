@@ -423,9 +423,21 @@ pub fn tree_colors(theme: &Theme) -> TreeColors {
 /// Surface of a person's default picture: their sex colour, faded into the
 /// card.
 pub fn picture_background(colors: &TreeColors, sex: geneiced_core::Sex) -> Color {
+    faded_sex(colors, sex, 0.2)
+}
+
+/// Surface of a person's cell in the fan chart: their sex colour, faded into
+/// the card colour. Cell texts use [`TreeColors::text`].
+pub fn fan_cell(colors: &TreeColors, sex: geneiced_core::Sex) -> Color {
+    faded_sex(colors, sex, 0.25)
+}
+
+/// The sex colour mixed into the card colour, `share` being the part of the
+/// sex colour.
+fn faded_sex(colors: &TreeColors, sex: geneiced_core::Sex, share: f32) -> Color {
     let tint = colors.sex(sex);
     let card = colors.card;
-    let mix = |a: f32, b: f32| a * 0.2 + b * 0.8;
+    let mix = |a: f32, b: f32| a * share + b * (1.0 - share);
     Color::from_rgb(
         mix(tint.r, card.r),
         mix(tint.g, card.g),
@@ -509,6 +521,8 @@ pub fn menu_entry(selected: bool) -> impl Fn(&Theme, button::Status) -> button::
 
 #[cfg(test)]
 mod tests {
+    use geneiced_core::Sex;
+
     use super::*;
 
     /// WCAG relative luminance.
@@ -603,6 +617,14 @@ mod tests {
             for (name, background, text) in pairs {
                 let ratio = contrast(background, text);
                 assert!(ratio >= 4.5, "{preference:?} {name}: contrast {ratio:.2}");
+            }
+            // Texts of the fan chart cells.
+            for sex in [Sex::Male, Sex::Female, Sex::Unknown] {
+                let ratio = contrast(fan_cell(&colors, sex), colors.text);
+                assert!(
+                    ratio >= 4.5,
+                    "{preference:?} fan {sex:?}: contrast {ratio:.2}"
+                );
             }
             // Links on panels.
             let link = link(&theme, button::Status::Active).text_color;

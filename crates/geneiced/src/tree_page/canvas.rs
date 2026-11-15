@@ -99,6 +99,30 @@ impl TreeCanvas<'_> {
     }
 }
 
+/// The zoom asked by a wheel turn over `position` of the view, `None` for
+/// a turn too small to count.
+pub(super) fn zoom_message(
+    delta: &mouse::ScrollDelta,
+    position: Point,
+    bounds: Rectangle,
+) -> Option<Message> {
+    let notches = match delta {
+        mouse::ScrollDelta::Lines { y, .. } => *y,
+        mouse::ScrollDelta::Pixels { y, .. } => y / PIXELS_PER_NOTCH,
+    };
+    if notches == 0.0 {
+        return None;
+    }
+    let anchor = Vector::new(
+        position.x - bounds.width / 2.0,
+        position.y - bounds.height / 2.0,
+    );
+    Some(Message::Zoom {
+        factor: WHEEL_STEP.powf(notches),
+        anchor,
+    })
+}
+
 /// Rectangle of the repeated-node marker of a card, in layout units: a pill
 /// across the bottom edge, on the right.
 fn repeated_marker(card: Rect) -> Rect {
@@ -179,24 +203,8 @@ impl Program<Message> for TreeCanvas<'_> {
             }
             Event::Mouse(mouse::Event::WheelScrolled { delta }) => {
                 let position = cursor.position_in(bounds)?;
-                let notches = match delta {
-                    mouse::ScrollDelta::Lines { y, .. } => *y,
-                    mouse::ScrollDelta::Pixels { y, .. } => y / PIXELS_PER_NOTCH,
-                };
-                if notches == 0.0 {
-                    return None;
-                }
-                let anchor = Vector::new(
-                    position.x - bounds.width / 2.0,
-                    position.y - bounds.height / 2.0,
-                );
-                Some(
-                    Action::publish(Message::Zoom {
-                        factor: WHEEL_STEP.powf(notches),
-                        anchor,
-                    })
-                    .and_capture(),
-                )
+                zoom_message(delta, position, bounds)
+                    .map(|message| Action::publish(message).and_capture())
             }
             _ => None,
         }
@@ -529,7 +537,12 @@ fn draw_card_body(
 }
 
 /// An orange circle with an exclamation mark: the person has data warnings.
-fn draw_warning_badge(frame: &mut Frame, top_left: Point, size: f32, colors: &TreeColors) {
+pub(super) fn draw_warning_badge(
+    frame: &mut Frame,
+    top_left: Point,
+    size: f32,
+    colors: &TreeColors,
+) {
     let center = Point::new(top_left.x + size / 2.0, top_left.y + size / 2.0);
     frame.fill(&Path::circle(center, size / 2.0), colors.repeated);
     let mark = colors.on_repeated;
@@ -550,7 +563,12 @@ fn draw_warning_badge(frame: &mut Frame, top_left: Point, size: f32, colors: &Tr
 
 /// An orange circle with two overlapping cards: the person has suspected
 /// duplicates.
-fn draw_duplicate_badge(frame: &mut Frame, top_left: Point, size: f32, colors: &TreeColors) {
+pub(super) fn draw_duplicate_badge(
+    frame: &mut Frame,
+    top_left: Point,
+    size: f32,
+    colors: &TreeColors,
+) {
     let center = Point::new(top_left.x + size / 2.0, top_left.y + size / 2.0);
     frame.fill(&Path::circle(center, size / 2.0), colors.repeated);
     let stroke = Stroke::default()
@@ -614,7 +632,7 @@ fn draw_marker(frame: &mut Frame, marker: Rect, label: &str, colors: &TreeColors
     );
 }
 
-fn draw_pill(
+pub(super) fn draw_pill(
     frame: &mut Frame,
     pill: Rectangle,
     label: &str,

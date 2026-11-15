@@ -78,6 +78,10 @@ tree-generations = Generations
 tree-generations-all = All
 tree-fit = Fit to screen
 tree-show-root = Root person
+tree-view-tree = Tree view
+tree-view-fan = Fan chart
+# Birth and death years in a fan chart cell, for example "1850 – 1921".
+fan-years = { $birth } – { $death }
 tree-truncated = { $count ->
     [one] The tree is too large to show completely: 1 generation is shown.
    *[other] The tree is too large to show completely: { $count } generations are shown.
@@ -281,6 +285,12 @@ date-about = about { $date }
 date-before = before { $date }
 date-after = after { $date }
 date-between = between { $start } and { $end }
+# Short forms showing only years, for example in the fan chart.
+date-short-unknown = ?
+date-short-about = c. { $year }
+date-short-before = bef. { $year }
+date-short-after = aft. { $year }
+date-short-between = { $start }/{ $end }
 month-1 = January
 month-2 = February
 month-3 = March
