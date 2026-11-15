@@ -330,6 +330,46 @@ pub fn event_box(theme: &Theme) -> container::Style {
     }
 }
 
+/// The cards of the statistics and relationship calculator pages, on the
+/// page background.
+pub fn section_card(theme: &Theme) -> container::Style {
+    let palette = theme.extended_palette();
+    container::Style {
+        background: Some(palette.background.weak.color.into()),
+        text_color: Some(palette.background.weak.text),
+        border: Border {
+            color: palette.background.neutral.color,
+            width: 1.0,
+            radius: 8.0.into(),
+        },
+        ..container::Style::default()
+    }
+}
+
+/// The empty part of a bar of the statistics page.
+pub fn bar_track(theme: &Theme) -> container::Style {
+    container::Style {
+        background: Some(theme.extended_palette().background.neutral.color.into()),
+        border: Border {
+            radius: 3.0.into(),
+            ..Border::default()
+        },
+        ..container::Style::default()
+    }
+}
+
+/// The filled part of a bar of the statistics page.
+pub fn bar_fill(theme: &Theme) -> container::Style {
+    container::Style {
+        background: Some(theme.extended_palette().primary.base.color.into()),
+        border: Border {
+            radius: 3.0.into(),
+            ..Border::default()
+        },
+        ..container::Style::default()
+    }
+}
+
 /// Sections that need attention in a full card: data warnings and
 /// suspected duplicates.
 pub fn attention_box(theme: &Theme) -> container::Style {
@@ -443,6 +483,38 @@ fn faded_sex(colors: &TreeColors, sex: geneiced_core::Sex, share: f32) -> Color 
         mix(tint.g, card.g),
         mix(tint.b, card.b),
     )
+}
+
+/// The card of a person in the chain diagram of the relationship
+/// calculator: a border in the sex colour, or the selected colour for the
+/// two persons compared (`emphasized`).
+pub fn chain_card(
+    sex: geneiced_core::Sex,
+    emphasized: bool,
+) -> impl Fn(&Theme, button::Status) -> button::Style {
+    move |theme, status| {
+        let colors = tree_colors(theme);
+        let (color, width) = match (status, emphasized) {
+            (button::Status::Hovered | button::Status::Pressed, _) => (colors.hovered, 3.0),
+            (_, true) => (colors.selected, 3.0),
+            (_, false) => (colors.sex(sex), 2.0),
+        };
+        button::Style {
+            background: Some(colors.card.into()),
+            text_color: colors.text,
+            border: Border {
+                color,
+                width,
+                radius: 8.0.into(),
+            },
+            shadow: Shadow {
+                color: colors.shadow,
+                offset: Vector::new(0.0, 1.0),
+                blur_radius: 4.0,
+            },
+            snap: true,
+        }
+    }
 }
 
 /// Text buttons that look like links, for example the relatives listed on a

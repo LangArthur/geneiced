@@ -166,6 +166,16 @@ fn content(app: &App) -> Element<'_, Message> {
                     crate::timeline_page::view(&workspace.timeline, workspace.document.tree(), l)
                         .map(Message::Timeline)
                 }
+                Page::Statistics => crate::statistics_page::view(
+                    &workspace.statistics,
+                    workspace.document.tree(),
+                    l,
+                )
+                .map(Message::Statistics),
+                Page::Relationship => {
+                    crate::kinship_page::view(&workspace.kinship, workspace.document.tree(), l)
+                        .map(Message::Kinship)
+                }
                 page => placeholder_page(l, page),
             },
         }

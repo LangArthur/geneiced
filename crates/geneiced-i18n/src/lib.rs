@@ -426,7 +426,13 @@ impl Localizer {
     /// A whole number with the digits grouped by thousands, for example
     /// "12,345" in English and "12 345" in French.
     pub fn integer(&self, value: u128) -> String {
-        group_thousands(&value.to_string(), self.separators().0)
+        self.digits(&value.to_string())
+    }
+
+    /// The decimal digits of a whole number of any size (for example a Sosa
+    /// number), grouped like [`Self::integer`].
+    pub fn digits(&self, digits: &str) -> String {
+        group_thousands(digits, self.separators().0)
     }
 
     /// A number with `digits` decimals, for example "72.5" in English and
@@ -985,6 +991,10 @@ mod tests {
         assert_eq!(en.integer(999), "999");
         assert_eq!(en.integer(1_284), "1,284");
         assert_eq!(en.integer(12_345_678), "12,345,678");
+        assert_eq!(
+            en.digits("1606938044258990275541962092341162602522202993782792835301376"),
+            "1,606,938,044,258,990,275,541,962,092,341,162,602,522,202,993,782,792,835,301,376"
+        );
         assert_eq!(fr.integer(1_284), "1\u{202F}284");
         assert_eq!(en.decimal(72.04, 1), "72.0");
         assert_eq!(fr.decimal(1234.56, 1), "1\u{202F}234,6");

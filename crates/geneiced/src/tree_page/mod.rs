@@ -49,6 +49,7 @@ use labels::Labels;
 
 use crate::background;
 use crate::errors;
+use crate::person_search::PersonSearch;
 use crate::pictures::Pictures;
 use crate::shortcuts::Direction;
 
@@ -92,8 +93,6 @@ const STEP_DURATION: Duration = Duration::from_millis(150);
 const ARROW_STEP: f32 = 120.0;
 /// Margin around the tree when it is fitted to the screen, in pixels.
 const FIT_PADDING: f32 = 32.0;
-/// Results listed by the search.
-const SEARCH_LIMIT: usize = 20;
 /// Generations of the fan shown when switching to it.
 const FAN_OPENING_GENERATIONS: u32 = 5;
 /// Side of the square, around a fan cell's centre, that its full card is
@@ -264,15 +263,6 @@ struct FullCard {
     pinned: bool,
 }
 
-#[derive(Debug, Default)]
-struct Search {
-    query: String,
-    results: Vec<PersonId>,
-    truncated: bool,
-    highlighted: usize,
-    open: bool,
-}
-
 /// The menu opened by a right-click on a card, or on an empty cell of the
 /// fan chart.
 #[derive(Debug, Clone, PartialEq)]
@@ -289,7 +279,7 @@ struct ParentForm {
     child: PersonId,
     draft: PersonDraft,
     editor: Editor,
-    copy: Search,
+    copy: PersonSearch,
     error: Option<String>,
 }
 
@@ -436,7 +426,7 @@ pub struct TreeView {
     /// pointer leaves it.
     dismissed: Option<NodeId>,
     card: Option<FullCard>,
-    search: Search,
+    search: PersonSearch,
     menu: Option<ContextMenu>,
     form: Option<ParentForm>,
     delete: Option<DeleteDialog>,
@@ -470,7 +460,7 @@ impl TreeView {
             hovered_since: None,
             dismissed: None,
             card: None,
-            search: Search::default(),
+            search: PersonSearch::default(),
             menu: None,
             form: None,
             delete: None,
@@ -493,6 +483,12 @@ impl TreeView {
 
     pub fn selected_person(&self) -> PersonId {
         self.selection.person
+    }
+
+    /// The names of the tree, kept up to date as it changes, for the
+    /// searches of other pages.
+    pub fn name_index(&self) -> &NameIndex {
+        &self.index
     }
 
     /// The layout of the active view.
@@ -633,20 +629,9 @@ impl TreeView {
                 }
             }
             Message::HoverTick(now) => self.hover_tick(document.tree(), now),
-            Message::SearchChanged(query) => {
-                let results = self.index.search(&query, SEARCH_LIMIT);
-                self.search = Search {
-                    open: !query.trim().is_empty(),
-                    query,
-                    results: results.persons,
-                    truncated: results.truncated,
-                    highlighted: 0,
-                };
-            }
+            Message::SearchChanged(query) => self.search.search(query, &self.index),
             Message::SearchSubmitted => {
-                if self.search.open
-                    && let Some(person) = self.search.results.get(self.search.highlighted).copied()
-                {
+                if let Some(person) = self.search.highlighted() {
                     return self.update(Message::Select(person), document, localizer);
                 }
             }
@@ -739,14 +724,7 @@ impl TreeView {
             Message::SaveParent => self.save_parent(document, localizer, &mut outcome),
             Message::CopySearch(query) => {
                 if let Some(form) = &mut self.form {
-                    let results = self.index.search(&query, SEARCH_LIMIT);
-                    form.copy = Search {
-                        open: !query.trim().is_empty(),
-                        query,
-                        results: results.persons,
-                        truncated: results.truncated,
-                        highlighted: 0,
-                    };
+                    form.copy.search(query, &self.index);
                 }
             }
             Message::CopyPerson(person) => {
@@ -862,7 +840,7 @@ impl TreeView {
             if form.editor.move_highlight(down, lookup) {
                 return true;
             }
-            return move_in(&mut form.copy, down);
+            return form.copy.move_highlight(down);
         }
         if let Some(card) = &mut self.card {
             let lookup = Lookup { tree, draft: None };
@@ -870,7 +848,7 @@ impl TreeView {
                 return true;
             }
         }
-        move_in(&mut self.search, down)
+        self.search.move_highlight(down)
     }
 
     /// Moves the tree with the arrow keys.
@@ -1271,7 +1249,7 @@ impl TreeView {
             child,
             editor: Editor::new(draft.record()),
             draft,
-            copy: Search::default(),
+            copy: PersonSearch::default(),
             error: None,
         });
         outcome.then(iced::widget::operation::focus(Field::FirstNames.id()));
@@ -1492,19 +1470,6 @@ impl TreeView {
         self.labels
             .prepare(persons, tree, localizer, &self.pictures_dir);
     }
-}
-
-fn move_in(search: &mut Search, down: bool) -> bool {
-    if !search.open || search.results.is_empty() {
-        return false;
-    }
-    let last = search.results.len() - 1;
-    search.highlighted = if down {
-        (search.highlighted + 1).min(last)
-    } else {
-        search.highlighted.saturating_sub(1)
-    };
-    true
 }
 
 /// Opens the system's file dialog to choose a profile picture.

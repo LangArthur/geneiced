@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use geneiced_core::{EventKind, EventRef, FamilyTree, TreeViewSettings};
+use geneiced_core::{EventRef, FamilyTree, TreeViewSettings};
 use geneiced_i18n::{Localizer, msg};
 use iced::widget::{
     Column, button, canvas, center, column, container, mouse_area, opaque, pick_list, pin, row,
@@ -13,13 +13,13 @@ use iced::{Alignment, Element, Length};
 use super::canvas::TreeCanvas;
 use super::editor::{Fields, Lookup, heading};
 use super::fan::{FanCanvas, FanPainter, FanScene};
-use super::{Message, ParentForm, Search, TreeView, ViewMode, card, layout_size};
+use super::{Message, ParentForm, TreeView, ViewMode, card, layout_size};
+use crate::person_search;
 use crate::theme;
 
 pub const SEARCH_INPUT: &str = "tree-search";
 pub const COPY_SEARCH_INPUT: &str = "parent-copy-search";
 const TOOLBAR_HEIGHT: f32 = 52.0;
-const SEARCH_WIDTH: f32 = 320.0;
 /// Space between a summary card and its full card, and around the view.
 const CARD_MARGIN: f32 = 12.0;
 /// Height kept available for a full card near the bottom of the view.
@@ -78,10 +78,15 @@ pub fn view<'a>(
     let mut layers: Vec<Element<'a, Message>> = vec![page_content.into()];
     if page.search.open {
         layers.push(
-            pin(search_results(&page.search, tree, l, Message::Select))
-                .x(CARD_MARGIN)
-                .y(TOOLBAR_HEIGHT - 4.0)
-                .into(),
+            pin(person_search::results(
+                &page.search,
+                tree,
+                l,
+                Message::Select,
+            ))
+            .x(CARD_MARGIN)
+            .y(TOOLBAR_HEIGHT - 4.0)
+            .into(),
         );
     }
     if let Some(menu) = context_menu(page, tree, l) {
@@ -105,7 +110,7 @@ fn toolbar<'a>(page: &'a TreeView, l: &'a Localizer) -> Element<'a, Message> {
         .on_input(Message::SearchChanged)
         .on_submit(Message::SearchSubmitted)
         .padding([6, 10])
-        .width(Length::Fixed(SEARCH_WIDTH));
+        .width(Length::Fixed(person_search::RESULTS_WIDTH));
     let (choices, current) = generation_choices(l, page.settings);
     let generations = pick_list(choices, Some(current), |choice: GenerationChoice| {
         Message::GenerationsSelected(choice.limit)
@@ -268,70 +273,6 @@ fn full_card<'a>(
     Some(pin(opaque(tracked)).x(x).y(y).into())
 }
 
-/// Search results under a search field; `on_choose` is the message of a
-/// result.
-fn search_results<'a>(
-    search: &Search,
-    tree: &FamilyTree,
-    l: &Localizer,
-    on_choose: fn(geneiced_core::PersonId) -> Message,
-) -> Element<'a, Message> {
-    let body: Element<'a, Message> = if search.results.is_empty() {
-        container(
-            text(l.text(msg::TREE_SEARCH_NO_RESULTS))
-                .size(14)
-                .style(theme::muted),
-        )
-        .padding([8, 12])
-        .into()
-    } else {
-        let mut list = search
-            .results
-            .iter()
-            .enumerate()
-            .filter_map(|(index, id)| Some((index, tree.person(*id)?)))
-            .fold(Column::new().spacing(2), |list, (index, person)| {
-                let birth = tree
-                    .unique_event(person.id, EventKind::Birth)
-                    .map_or_else(|| l.text(msg::UNKNOWN), |event| l.date(&event.date));
-                let entry = column![
-                    text(l.person_name(person)).size(14),
-                    text(l.format(msg::TREE_SEARCH_RESULT_BIRTH, &[("date", birth.into())]))
-                        .size(12)
-                        .style(theme::muted),
-                ]
-                .spacing(2);
-                list.push(
-                    button(entry)
-                        .width(Length::Fill)
-                        .padding([6, 10])
-                        .style(theme::list_entry(index == search.highlighted))
-                        .on_press(on_choose(person.id)),
-                )
-            });
-        if search.truncated {
-            list = list.push(
-                container(
-                    text(l.format(
-                        msg::TREE_SEARCH_MORE_RESULTS,
-                        &[("count", search.results.len().into())],
-                    ))
-                    .size(12)
-                    .style(theme::muted),
-                )
-                .padding([6, 10]),
-            );
-        }
-        scrollable(list).height(Length::Shrink).into()
-    };
-    let panel = container(body)
-        .padding(4)
-        .width(Length::Fixed(SEARCH_WIDTH))
-        .max_height(480.0)
-        .style(theme::panel);
-    opaque(panel)
-}
-
 /// The menu of a right-clicked card, at the pointer.
 fn context_menu<'a>(
     page: &'a TreeView,
@@ -480,7 +421,12 @@ fn parent_form<'a>(
     ]
     .spacing(4);
     if form.copy.open {
-        copy = copy.push(search_results(&form.copy, tree, l, Message::CopyPerson));
+        copy = copy.push(person_search::results(
+            &form.copy,
+            tree,
+            l,
+            Message::CopyPerson,
+        ));
     }
 
     let header = row![

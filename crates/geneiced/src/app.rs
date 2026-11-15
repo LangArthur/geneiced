@@ -11,8 +11,10 @@ use iced::{Subscription, Task, Theme, event, keyboard, mouse, system, time, widg
 use crate::background;
 use crate::errors;
 use crate::handoff::Handoff;
+use crate::kinship_page::{self, KinshipView};
 use crate::new_tree;
 use crate::shortcuts::{Shortcut, shortcut};
+use crate::statistics_page::{self, StatisticsView};
 use crate::theme;
 use crate::timeline_page::{self, TimelineView};
 use crate::toast::{ToastKind, Toasts};
@@ -60,6 +62,10 @@ pub struct Workspace {
     pub view: TreeView,
     /// The timeline page of this tree.
     pub timeline: TimelineView,
+    /// The statistics page of this tree.
+    pub statistics: StatisticsView,
+    /// The relationship calculator page of this tree.
+    pub kinship: KinshipView,
     autosaver: Autosaver,
     /// Number of the next background save.
     next_save: u64,
@@ -166,6 +172,8 @@ pub enum Message {
     },
     Tree(tree_page::Message),
     Timeline(timeline_page::Message),
+    Statistics(statistics_page::Message),
+    Kinship(kinship_page::Message),
     TreeSettingsSaved {
         tree: TreeId,
         result: Result<(), Arc<StorageError>>,
@@ -384,14 +392,16 @@ impl App {
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
         let task = self.handle(message);
-        // The timeline follows the tree whatever changed it (edits, undo,
-        // redo), once it is shown.
-        if self.page == Page::Timeline
-            && let TreeState::Open(workspace) = &mut self.tree
-        {
-            workspace
-                .timeline
-                .refresh(&workspace.document, &self.localizer);
+        // The pages built from the tree follow it whatever changed it
+        // (edits, undo, redo), once they are shown.
+        if let TreeState::Open(workspace) = &mut self.tree {
+            let document = &workspace.document;
+            match self.page {
+                Page::Timeline => workspace.timeline.refresh(document, &self.localizer),
+                Page::Statistics => workspace.statistics.refresh(document),
+                Page::Relationship => workspace.kinship.refresh(document, &self.localizer),
+                Page::FamilyTree | Page::Export | Page::Settings => {}
+            }
         }
         task
     }
@@ -421,6 +431,15 @@ impl App {
             }
             Message::Navigate(page) => {
                 self.page = page;
+                // The calculator starts from the person shown in the tree.
+                if page == Page::Relationship
+                    && let TreeState::Open(workspace) = &mut self.tree
+                {
+                    let selected = workspace.view.selected_person();
+                    workspace
+                        .kinship
+                        .prefill(selected, &workspace.document, &self.localizer);
+                }
                 Task::none()
             }
             Message::ShowNewTree => {
@@ -509,9 +528,22 @@ impl App {
                 };
                 Task::batch([settings, self.tree_outcome(outcome)])
             }
-            Message::Timeline(timeline_page::Message::ShowPerson(person)) => {
+            Message::Timeline(timeline_page::Message::ShowPerson(person))
+            | Message::Statistics(statistics_page::Message::ShowPerson(person))
+            | Message::Kinship(kinship_page::Message::ShowPerson(person)) => {
                 self.page = Page::FamilyTree;
                 self.handle(Message::Tree(tree_page::Message::Select(person)))
+            }
+            Message::Kinship(message) => {
+                if let TreeState::Open(workspace) = &mut self.tree {
+                    workspace.kinship.update(
+                        message,
+                        &workspace.document,
+                        workspace.view.name_index(),
+                        &self.localizer,
+                    );
+                }
+                Task::none()
             }
             Message::Timeline(message) => {
                 let TreeState::Open(workspace) = &mut self.tree else {
@@ -551,6 +583,7 @@ impl App {
                     let tree = workspace.document.tree();
                     workspace.view.language_changed(tree, &self.localizer);
                     workspace.timeline.language_changed(tree, &self.localizer);
+                    workspace.kinship.language_changed(tree, &self.localizer);
                 }
                 self.save_settings()
             }
@@ -663,6 +696,8 @@ impl App {
                     document: Document::new(opened.tree, self.settings.undo_history_size()),
                     view,
                     timeline: TimelineView::new(timeline_settings),
+                    statistics: StatisticsView::default(),
+                    kinship: KinshipView::default(),
                     autosaver: opened.autosaver,
                     next_save: 0,
                     failed_save: None,
@@ -742,7 +777,10 @@ impl App {
                         Page::Timeline => {
                             workspace.timeline.escape();
                         }
-                        _ => {}
+                        Page::Relationship => {
+                            workspace.kinship.escape();
+                        }
+                        Page::Statistics | Page::Export | Page::Settings => {}
                     }
                 }
                 Task::none()
@@ -771,6 +809,10 @@ impl App {
                             .timeline
                             .step(direction, workspace.document.tree(), localizer);
                     }
+                    return Task::none();
+                }
+                if self.page == Page::Relationship {
+                    workspace.kinship.move_highlight(direction);
                     return Task::none();
                 }
                 if self.page != Page::FamilyTree {
@@ -1271,6 +1313,110 @@ mod tests {
         let _ = app.update(Message::Navigate(Page::Timeline));
         let _ = app.update(Message::Shortcut(Shortcut::Undo));
         assert!(shows(&app, "No event has an exact date yet."));
+    }
+
+    /// Adds a father to the root person of the open tree, as an edit made
+    /// on another page would.
+    fn add_father(app: &mut App) -> PersonId {
+        let TreeState::Open(workspace) = &mut app.tree else {
+            panic!("the tree should be open");
+        };
+        let root = workspace.document.tree().root();
+        let father = workspace.document.new_person_id();
+        let operations = vec![
+            Operation::InsertPerson(Person {
+                first_names: vec!["Odon".into()],
+                last_name: "Valbrume".into(),
+                sex: Sex::Male,
+                ..Person::new(father)
+            }),
+            Operation::SetParent {
+                child: root,
+                slot: ParentSlot::First,
+                old: None,
+                new: Some(father),
+            },
+        ];
+        workspace
+            .document
+            .execute(Command::new(CommandKind::AddParent, operations.clone()))
+            .unwrap();
+        workspace
+            .view
+            .tree_changed(workspace.document.tree(), &operations, &app.localizer);
+        father
+    }
+
+    #[test]
+    fn the_statistics_page_follows_the_tree() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut app, library) = start(dir.path());
+        open_new_tree(&mut app, &library);
+        let messages = click(&app, "Statistics");
+        assert!(matches!(
+            messages.as_slice(),
+            [Message::Navigate(Page::Statistics)]
+        ));
+        let _ = app.update(Message::Navigate(Page::Statistics));
+        assert!(shows(&app, "Ancestors by generation"));
+        assert!(shows(&app, "The root person has no known parent yet."));
+
+        add_father(&mut app);
+        let _ = app.update(Message::Tick(Instant::now()));
+        let TreeState::Open(workspace) = app.tree() else {
+            panic!("the tree should be open");
+        };
+        let statistics = workspace.statistics.statistics().unwrap();
+        assert_eq!(statistics.overview.persons, 2);
+        assert!(shows(&app, "1 distinct ancestor"));
+        assert!(shows(&app, "Valbrume"));
+    }
+
+    #[test]
+    fn the_relationship_calculator_links_to_the_family_tree() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut app, library) = start(dir.path());
+        open_new_tree(&mut app, &library);
+        let father = add_father(&mut app);
+        let messages = click(&app, "Relationship calculator");
+        assert!(matches!(
+            messages.as_slice(),
+            [Message::Navigate(Page::Relationship)]
+        ));
+        let _ = app.update(Message::Navigate(Page::Relationship));
+        // The root person, selected in the tree, is the first person.
+        assert!(shows(
+            &app,
+            "Choose two persons of the tree to see how they are related."
+        ));
+        let _ = app.update(Message::Kinship(kinship_page::Message::Search(
+            kinship_page::Side::Second,
+            "odon".into(),
+        )));
+        let _ = app.update(Message::Shortcut(Shortcut::Escape));
+        let _ = app.update(Message::Kinship(kinship_page::Message::Choose(
+            kinship_page::Side::Second,
+            father,
+        )));
+        assert!(shows(&app, "Odon Valbrume is the father of Aube Valbrume."));
+
+        // Undone while the calculator is shown: it follows.
+        let _ = app.update(Message::Shortcut(Shortcut::Undo));
+        assert!(shows(
+            &app,
+            "Choose two persons of the tree to see how they are related."
+        ));
+        let _ = app.update(Message::Shortcut(Shortcut::Redo));
+        let _ = app.update(Message::Kinship(kinship_page::Message::Choose(
+            kinship_page::Side::Second,
+            father,
+        )));
+        let _ = app.update(Message::Kinship(kinship_page::Message::ShowPerson(father)));
+        assert_eq!(app.page(), Page::FamilyTree);
+        let TreeState::Open(workspace) = app.tree() else {
+            panic!("the tree should be open");
+        };
+        assert_eq!(workspace.view.selected_person(), father);
     }
 
     #[test]
