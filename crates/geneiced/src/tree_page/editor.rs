@@ -17,12 +17,13 @@ use geneiced_core::{
 };
 use geneiced_i18n::{Localizer, msg};
 use iced::widget::{
-    Column, Id, button, column, container, row, rule, space, text, text_editor, text_input,
+    Column, Id, button, column, container, row, rule, space, text, text_editor, text_input, tooltip,
 };
 use iced::{Alignment, Element, Length, Task};
 
 use super::labels::BOLD;
 use crate::check::check;
+use crate::icons;
 use crate::select::select;
 use crate::theme;
 
@@ -937,10 +938,16 @@ impl<'a> Fields<'a> {
         .padding([4, 8])
         .text_size(14)
         .width(Length::Fill);
-        let remove = button(text(l.text(msg::EVENT_REMOVE)).size(13))
-            .padding([4, 8])
-            .style(theme::link)
-            .on_press(EditorMessage::RemoveEvent(target));
+        let remove = tooltip(
+            button(icons::bin())
+                .padding(6)
+                .style(theme::link)
+                .on_press(EditorMessage::RemoveEvent(target)),
+            container(text(l.text(msg::EVENT_REMOVE)).size(13))
+                .padding(6)
+                .style(theme::panel),
+            tooltip::Position::Top,
+        );
         let mut content =
             column![row![kind, remove].spacing(6).align_y(Alignment::Center)].spacing(6);
         if let Some(input) = self.new_type_input(Some(id)) {
@@ -950,12 +957,7 @@ impl<'a> Fields<'a> {
         if event.kind.allows_couple() {
             content = content.push(self.partner(event));
         }
-        content = content.push(self.details(target));
-        container(content)
-            .padding(8)
-            .width(Length::Fill)
-            .style(theme::event_box)
-            .into()
+        content.push(self.details(target)).into()
     }
 
     fn partner(&self, event: &Event) -> Element<'a, EditorMessage> {
@@ -1002,24 +1004,21 @@ impl<'a> Fields<'a> {
     }
 
     /// The birth, the other events and the death in the order of
-    /// [`PersonRecord::life`], then the list adding an event. Rules set the
-    /// birth and death sections apart; the other events are boxed.
+    /// [`PersonRecord::life`], each a section of its own between rules,
+    /// then the list adding an event.
     pub fn life(&self) -> Element<'a, EditorMessage> {
         let l = self.l;
         let record: &'a PersonRecord = self.record;
         let mut items: Vec<Element<'a, EditorMessage>> = Vec::new();
-        let mut after_section = false;
         for entry in record.life() {
-            let (item, section) = match entry {
-                LifeEntry::Birth => (self.unique_event(EventRef::Birth), true),
-                LifeEntry::Death => (self.unique_event(EventRef::Death), true),
-                LifeEntry::Event(event) => (self.event(event), false),
-            };
-            if !items.is_empty() && (section || after_section) {
+            if !items.is_empty() {
                 items.push(rule::horizontal(1).into());
             }
-            items.push(item);
-            after_section = section;
+            items.push(match entry {
+                LifeEntry::Birth => self.unique_event(EventRef::Birth),
+                LifeEntry::Death => self.unique_event(EventRef::Death),
+                LifeEntry::Event(event) => self.event(event),
+            });
         }
         let add = select(
             self.type_choices(None),
@@ -1036,7 +1035,7 @@ impl<'a> Fields<'a> {
         if let Some(input) = self.new_type_input(None) {
             items.push(input);
         }
-        Column::with_children(items).spacing(10).into()
+        Column::with_children(items).spacing(14).into()
     }
 
     pub fn notes(&self) -> Element<'a, EditorMessage> {

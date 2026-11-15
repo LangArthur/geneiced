@@ -317,19 +317,6 @@ pub fn suggestions(theme: &Theme) -> container::Style {
     }
 }
 
-/// The frame of an event in the list of events.
-pub fn event_box(theme: &Theme) -> container::Style {
-    let palette = theme.extended_palette();
-    container::Style {
-        border: Border {
-            color: palette.background.neutral.color,
-            width: 1.0,
-            radius: 8.0.into(),
-        },
-        ..container::Style::default()
-    }
-}
-
 /// The cards of the statistics and relationship calculator pages, on the
 /// page background.
 pub fn section_card(theme: &Theme) -> container::Style {
