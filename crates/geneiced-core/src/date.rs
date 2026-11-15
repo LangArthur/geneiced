@@ -100,6 +100,18 @@ impl PartialDate {
         self.day
     }
 
+    /// Day number of the first day covered by this date, counted from
+    /// 1970-01-01 (see [`days_from_civil`]). Exact dates cover one day.
+    pub fn day_number(&self) -> i64 {
+        self.first_day()
+    }
+
+    /// The exact date of a day number, or `None` outside the supported years.
+    pub fn from_day_number(day: i64) -> Option<Self> {
+        let (year, month, day) = civil_from_days(day);
+        Self::exact(i32::try_from(year).ok()?, month, day).ok()
+    }
+
     pub fn precision(&self) -> Precision {
         match (self.month, self.day) {
             (Some(_), Some(_)) => Precision::Day,
@@ -334,7 +346,8 @@ pub fn days_in_month(year: i32, month: u8) -> u8 {
 }
 
 /// Number of days since 1970-01-01 in the proleptic Gregorian calendar.
-fn days_from_civil(year: i32, month: u8, day: u8) -> i64 {
+/// The month and day are not checked.
+pub fn days_from_civil(year: i32, month: u8, day: u8) -> i64 {
     let month = i64::from(month);
     let day = i64::from(day);
     let year = i64::from(year) - i64::from(month <= 2);
@@ -344,6 +357,28 @@ fn days_from_civil(year: i32, month: u8, day: u8) -> i64 {
     let day_of_year = (153 * shifted_month + 2) / 5 + day - 1;
     let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
     era * 146_097 + day_of_era - 719_468
+}
+
+/// Year, month and day of a day number counted from 1970-01-01, in the
+/// proleptic Gregorian calendar: the inverse of [`days_from_civil`]. The year
+/// may be outside the range supported by [`PartialDate`].
+pub fn civil_from_days(days: i64) -> (i64, u8, u8) {
+    let shifted = days + 719_468;
+    let era = shifted.div_euclid(146_097);
+    let day_of_era = shifted.rem_euclid(146_097);
+    let year_of_era =
+        (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let shifted_month = (5 * day_of_year + 2) / 153;
+    let day = day_of_year - (153 * shifted_month + 2) / 5 + 1;
+    let month = if shifted_month < 10 {
+        shifted_month + 3
+    } else {
+        shifted_month - 9
+    };
+    let year = year_of_era + era * 400 + i64::from(month <= 2);
+    // Both are within 1..=31 and 1..=12 by construction.
+    (year, month as u8, day as u8)
 }
 
 impl fmt::Display for Date {
@@ -404,6 +439,33 @@ mod tests {
         assert_eq!(days_from_civil(1969, 12, 31), -1);
         assert_eq!(days_from_civil(2000, 3, 1), 11_017);
         assert_eq!(days_from_civil(1, 1, 1), -719_162);
+    }
+
+    #[test]
+    fn day_numbers_round_trip() {
+        for day in (-719_162..=2_932_896)
+            .step_by(997)
+            .chain([-1, 0, 1, 11_016, 11_017])
+        {
+            let (year, month, day_of_month) = civil_from_days(day);
+            let year = i32::try_from(year).unwrap();
+            assert_eq!(days_from_civil(year, month, day_of_month), day, "day {day}");
+            let date = PartialDate::from_day_number(day).unwrap();
+            assert_eq!(date.precision(), Precision::Day);
+            assert_eq!(date.day_number(), day);
+        }
+        assert_eq!(civil_from_days(0), (1970, 1, 1));
+        assert_eq!(civil_from_days(11_016), (2000, 2, 29));
+        // The day before 1 January of year 1, and the day after the last
+        // supported day.
+        assert_eq!(PartialDate::from_day_number(-719_163), None);
+        assert_eq!(
+            PartialDate::from_day_number(days_from_civil(9999, 12, 31) + 1),
+            None
+        );
+        assert_eq!(PartialDate::month_year(1850, 3).unwrap().day_number(), {
+            days_from_civil(1850, 3, 1)
+        });
     }
 
     #[test]

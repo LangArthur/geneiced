@@ -3,7 +3,9 @@
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use geneiced_core::{Applied, Document, Language, Settings, ThemePreference};
+use geneiced_core::{
+    Applied, Document, Language, Settings, ThemePreference, TimelineSettings, TreeSettings,
+};
 use geneiced_i18n::{Arg, Localizer, MessageId, msg};
 use geneiced_storage::{Autosaver, Library, OpenedTree, StorageError, TreeId, TreeSummary};
 use iced::{Subscription, Task, Theme, event, keyboard, mouse, system, time, widget, window};
@@ -57,6 +59,8 @@ pub struct Workspace {
     pub document: Document,
     /// The family tree page of this tree.
     pub view: TreeView,
+    /// Options of the timeline, kept to be saved with the other options.
+    timeline_settings: TimelineSettings,
     autosaver: Autosaver,
     /// Number of the next background save.
     next_save: u64,
@@ -84,7 +88,10 @@ impl Workspace {
     fn save_view_settings(&self) -> Task<Message> {
         let tree = self.id.clone();
         Task::perform(
-            self.autosaver.save_settings(self.view.settings()),
+            self.autosaver.save_settings(TreeSettings {
+                tree_view: self.view.settings(),
+                timeline: self.timeline_settings.clone(),
+            }),
             move |result| Message::TreeSettingsSaved {
                 tree: tree.clone(),
                 result: result.map_err(Arc::new),
@@ -608,11 +615,13 @@ impl App {
         match result {
             Ok(opened) => {
                 let name = opened.tree.name().to_owned();
-                let view = TreeView::new(&opened.tree, opened.settings, opened.pictures_dir);
+                let view =
+                    TreeView::new(&opened.tree, opened.settings.tree_view, opened.pictures_dir);
                 self.tree = TreeState::Open(Box::new(Workspace {
                     id: opened.id,
                     document: Document::new(opened.tree, self.settings.undo_history_size()),
                     view,
+                    timeline_settings: opened.settings.timeline,
                     autosaver: opened.autosaver,
                     next_save: 0,
                     failed_save: None,

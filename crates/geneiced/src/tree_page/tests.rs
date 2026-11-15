@@ -1,4 +1,6 @@
-use geneiced_core::{CommandKind, EventRef, History, Language, ParentSlot, Person, Sex};
+use geneiced_core::{
+    CommandKind, EventRef, History, Language, ParentSlot, Person, Sex, TreeViewSettings,
+};
 use geneiced_layout::Point;
 
 use super::*;
@@ -72,7 +74,7 @@ impl Fixture {
         let mut document = Document::new(tree, History::DEFAULT_CAPACITY);
         let mut view = TreeView::new(
             document.tree(),
-            TreeSettings::default(),
+            TreeViewSettings::default(),
             dir.path().to_owned(),
         );
         view.update(

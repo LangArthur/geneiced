@@ -3,7 +3,9 @@
 use crate::date::Date;
 use crate::id::{EventId, EventTypeId, PersonId, PlaceId};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+/// The type of an event. Ordered as listed: built-in types first, then
+/// custom types by identifier.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum EventKind {
     Birth,
     Baptism,
@@ -14,6 +16,14 @@ pub enum EventKind {
 }
 
 impl EventKind {
+    /// The built-in types, in display order.
+    pub const BUILT_IN: [EventKind; 4] = [
+        EventKind::Birth,
+        EventKind::Baptism,
+        EventKind::Marriage,
+        EventKind::Death,
+    ];
+
     /// Whether a person can have at most one event of this kind.
     pub fn is_unique_per_person(self) -> bool {
         matches!(self, EventKind::Birth | EventKind::Death)

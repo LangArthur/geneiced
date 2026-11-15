@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use geneiced_core::{EventKind, EventRef, FamilyTree, TreeSettings};
+use geneiced_core::{EventKind, EventRef, FamilyTree, TreeViewSettings};
 use geneiced_i18n::{Localizer, msg};
 use iced::widget::{
     Column, button, canvas, center, column, container, mouse_area, opaque, pick_list, pin, row,
@@ -42,7 +42,7 @@ impl fmt::Display for GenerationChoice {
 
 fn generation_choices(
     l: &Localizer,
-    settings: TreeSettings,
+    settings: TreeViewSettings,
 ) -> (Vec<GenerationChoice>, GenerationChoice) {
     let all = GenerationChoice {
         limit: None,
@@ -499,7 +499,7 @@ mod tests {
     #[test]
     fn the_generation_list_includes_the_current_limit() {
         let l = Localizer::new(Language::English);
-        let mut settings = TreeSettings::default();
+        let mut settings = TreeViewSettings::default();
         let (choices, current) = generation_choices(&l, settings);
         assert_eq!(current.label, "All");
         assert_eq!(choices.len(), GENERATION_CHOICES.len() + 1);

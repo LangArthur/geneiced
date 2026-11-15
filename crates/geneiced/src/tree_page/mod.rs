@@ -26,7 +26,8 @@ use geneiced_core::merge::{plan_mark_distinct, plan_merge};
 use geneiced_core::sosa::smallest_number;
 use geneiced_core::{
     Applied, Change, Command, Document, DuplicateIndex, EditError, FamilyTree, NameIndex,
-    Operation, PersonDraft, PersonId, PersonRecord, PictureFile, Sosa, TreeSettings, WarningIndex,
+    Operation, PersonDraft, PersonId, PersonRecord, PictureFile, Sosa, TreeViewSettings,
+    WarningIndex,
 };
 use geneiced_i18n::{Localizer, msg};
 use geneiced_layout::Point;
@@ -272,7 +273,7 @@ enum PictureTarget {
 
 #[derive(Debug)]
 pub struct TreeView {
-    settings: TreeSettings,
+    settings: TreeViewSettings,
     selection: Selection,
     layout: Option<TreeLayout>,
     /// Incremented whenever the layout is rebuilt.
@@ -301,7 +302,7 @@ pub struct TreeView {
 
 impl TreeView {
     /// The view of a tree that was just opened, showing its root person.
-    pub fn new(tree: &FamilyTree, settings: TreeSettings, pictures_dir: PathBuf) -> Self {
+    pub fn new(tree: &FamilyTree, settings: TreeViewSettings, pictures_dir: PathBuf) -> Self {
         let mut view = Self {
             settings,
             selection: Selection {
@@ -334,7 +335,7 @@ impl TreeView {
         view
     }
 
-    pub fn settings(&self) -> TreeSettings {
+    pub fn settings(&self) -> TreeViewSettings {
         self.settings
     }
 

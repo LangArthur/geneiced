@@ -11,9 +11,9 @@ use geneiced_core::edit::{plan_add_parent, plan_link_parent};
 use geneiced_core::generator::{GeneratorConfig, generate};
 use geneiced_core::merge::{plan_mark_distinct, plan_merge};
 use geneiced_core::{
-    Change, Date, Document, Event, EventKind, EventPlace, EventRef, FamilyTree, History, KindInput,
-    Language, Operation, ParentSlot, Participants, Person, PersonDraft, PersonId, Place,
-    PlaceInput, Settings, Sex, ThemePreference, TreeSettings,
+    Change, Date, Document, Event, EventKind, EventPlace, EventRef, EventTypeId, FamilyTree,
+    History, KindInput, Language, Operation, ParentSlot, Participants, Person, PersonDraft,
+    PersonId, Place, PlaceInput, Settings, Sex, ThemePreference, TreeSettings,
 };
 use geneiced_storage::{Library, StorageError, TreeState, UnavailableReason, pictures};
 
@@ -400,13 +400,18 @@ fn tree_view_options_are_saved_with_the_tree() {
         .unwrap();
     assert_eq!(opened.settings, TreeSettings::default());
     let mut settings = TreeSettings::default();
-    settings.set_max_generations(Some(7));
-    block_on(opened.autosaver.save_settings(settings)).unwrap();
+    settings.tree_view.set_max_generations(Some(7));
+    let custom = EventKind::Custom(EventTypeId::from_raw(12));
+    settings.timeline.set_shown(EventKind::Baptism, false);
+    settings.timeline.set_shown(custom, false);
+    block_on(opened.autosaver.save_settings(settings.clone())).unwrap();
     let id = opened.id.clone();
     drop(opened);
 
     let reopened = library.open_tree(&id).unwrap();
-    assert_eq!(reopened.settings.max_generations(), Some(7));
+    assert_eq!(reopened.settings, settings);
+    assert_eq!(reopened.settings.tree_view.max_generations(), Some(7));
+    assert!(!reopened.settings.timeline.is_shown(custom));
     block_on(reopened.autosaver.save_settings(TreeSettings::default())).unwrap();
     drop(reopened);
     assert_eq!(

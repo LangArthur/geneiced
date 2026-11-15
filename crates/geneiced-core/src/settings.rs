@@ -1,7 +1,11 @@
 //! User preferences, shared by all the trees of the library, and the view
 //! options of each tree.
 
+use std::collections::BTreeSet;
+
+use crate::event::EventKind;
 use crate::history::History;
+use crate::tree::FamilyTree;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum Language {
@@ -90,14 +94,21 @@ impl Default for Settings {
 
 /// View options of one tree, saved in the tree's file. They are not part of
 /// the tree's data: changing them is not an undoable action.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct TreeSettings {
+    pub tree_view: TreeViewSettings,
+    pub timeline: TimelineSettings,
+}
+
+/// Options of the tree view.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct TreeViewSettings {
     /// Maximum number of ancestor generations shown above the selected
     /// person in the tree view; `None` shows them all.
     max_generations: Option<u32>,
 }
 
-impl TreeSettings {
+impl TreeViewSettings {
     pub const MAX_GENERATIONS_RANGE: std::ops::RangeInclusive<u32> = 1..=999;
 
     pub fn max_generations(&self) -> Option<u32> {
@@ -112,6 +123,44 @@ impl TreeSettings {
                 *Self::MAX_GENERATIONS_RANGE.end(),
             )
         });
+    }
+}
+
+/// Options of the timeline: the event types it does not show. Types are
+/// hidden one by one, so that a new custom type is shown.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct TimelineSettings {
+    hidden: BTreeSet<EventKind>,
+}
+
+impl TimelineSettings {
+    pub fn is_shown(&self, kind: EventKind) -> bool {
+        !self.hidden.contains(&kind)
+    }
+
+    pub fn set_shown(&mut self, kind: EventKind, shown: bool) {
+        if shown {
+            self.hidden.remove(&kind);
+        } else {
+            self.hidden.insert(kind);
+        }
+    }
+
+    /// The hidden types, in [`EventKind`] order.
+    pub fn hidden(&self) -> impl Iterator<Item = EventKind> + '_ {
+        self.hidden.iter().copied()
+    }
+
+    /// Forgets the hidden custom types that are not in `tree`. Identifiers of
+    /// removed types may be given to new types once the tree is reopened, so
+    /// this is done when a tree opens. Returns whether something changed.
+    pub fn retain_existing(&mut self, tree: &FamilyTree) -> bool {
+        let before = self.hidden.len();
+        self.hidden.retain(|kind| match kind {
+            EventKind::Custom(id) => tree.event_type(*id).is_some(),
+            _ => true,
+        });
+        self.hidden.len() != before
     }
 }
 
@@ -151,7 +200,7 @@ mod tests {
 
     #[test]
     fn generation_limit_is_clamped() {
-        let mut settings = TreeSettings::default();
+        let mut settings = TreeViewSettings::default();
         assert_eq!(settings.max_generations(), None);
         settings.set_max_generations(Some(0));
         assert_eq!(settings.max_generations(), Some(1));
@@ -161,5 +210,48 @@ mod tests {
         assert_eq!(settings.max_generations(), Some(12));
         settings.set_max_generations(None);
         assert_eq!(settings.max_generations(), None);
+    }
+
+    #[test]
+    fn timeline_types_are_shown_unless_hidden() {
+        let custom = EventKind::Custom(crate::id::EventTypeId::from_raw(3));
+        let mut settings = TimelineSettings::default();
+        assert!(settings.is_shown(EventKind::Birth) && settings.is_shown(custom));
+        settings.set_shown(custom, false);
+        settings.set_shown(EventKind::Death, false);
+        settings.set_shown(EventKind::Death, false);
+        assert!(!settings.is_shown(custom));
+        assert_eq!(
+            settings.hidden().collect::<Vec<_>>(),
+            [EventKind::Death, custom]
+        );
+        settings.set_shown(EventKind::Death, true);
+        assert_eq!(settings.hidden().collect::<Vec<_>>(), [custom]);
+    }
+
+    #[test]
+    fn hidden_types_of_removed_custom_types_are_forgotten() {
+        use crate::event::CustomEventType;
+        use crate::operation::Operation;
+        use crate::person::Person;
+
+        let mut tree = FamilyTree::new("Tree", Person::new(crate::id::PersonId::from_raw(1)));
+        let kept = tree.new_event_type_id();
+        tree.apply(&Operation::InsertEventType(CustomEventType {
+            id: kept,
+            name: "Census".into(),
+        }))
+        .unwrap();
+        let removed = crate::id::EventTypeId::from_raw(kept.raw() + 1);
+        let mut settings = TimelineSettings::default();
+        settings.set_shown(EventKind::Baptism, false);
+        settings.set_shown(EventKind::Custom(kept), false);
+        settings.set_shown(EventKind::Custom(removed), false);
+        assert!(settings.retain_existing(&tree));
+        assert_eq!(
+            settings.hidden().collect::<Vec<_>>(),
+            [EventKind::Baptism, EventKind::Custom(kept)]
+        );
+        assert!(!settings.retain_existing(&tree));
     }
 }

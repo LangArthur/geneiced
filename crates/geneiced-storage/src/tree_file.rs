@@ -67,22 +67,26 @@ pub(crate) fn read_name(connection: &Connection) -> Result<String> {
 }
 
 const KEY_MAX_GENERATIONS: &str = "max_generations";
+/// Event types hidden on the timeline, as a comma-separated list of codes
+/// (see [`timeline_type_code`]).
+const KEY_TIMELINE_HIDDEN: &str = "timeline_hidden_types";
 
 /// View options of the tree. Missing or invalid values fall back to the
 /// defaults: they are preferences, not data.
 pub(crate) fn load_settings(connection: &Connection) -> Result<TreeSettings> {
     let mut settings = TreeSettings::default();
-    let max_generations: Option<String> = connection
-        .query_row(
-            "SELECT value FROM tree_setting WHERE key = ?1",
-            [KEY_MAX_GENERATIONS],
-            |row| row.get(0),
-        )
-        .optional()?;
-    if let Some(value) = max_generations {
+    if let Some(value) = read_setting(connection, KEY_MAX_GENERATIONS)? {
         match value.parse::<u32>() {
-            Ok(limit) => settings.set_max_generations(Some(limit)),
+            Ok(limit) => settings.tree_view.set_max_generations(Some(limit)),
             Err(_) => tracing::warn!(value, "ignoring invalid generation limit"),
+        }
+    }
+    if let Some(value) = read_setting(connection, KEY_TIMELINE_HIDDEN)? {
+        for code in value.split(',').filter(|code| !code.is_empty()) {
+            match parse_timeline_type(code) {
+                Some(kind) => settings.timeline.set_shown(kind, false),
+                None => tracing::warn!(code, "ignoring invalid hidden timeline type"),
+            }
         }
     }
     Ok(settings)
@@ -90,19 +94,59 @@ pub(crate) fn load_settings(connection: &Connection) -> Result<TreeSettings> {
 
 pub(crate) fn save_settings(connection: &mut Connection, settings: &TreeSettings) -> Result<()> {
     let transaction = connection.transaction()?;
-    match settings.max_generations() {
-        Some(limit) => transaction.execute(
-            "INSERT INTO tree_setting (key, value) VALUES (?1, ?2)
-             ON CONFLICT (key) DO UPDATE SET value = excluded.value",
-            params![KEY_MAX_GENERATIONS, limit.to_string()],
-        )?,
-        None => transaction.execute(
-            "DELETE FROM tree_setting WHERE key = ?1",
-            [KEY_MAX_GENERATIONS],
-        )?,
-    };
+    let max_generations = settings
+        .tree_view
+        .max_generations()
+        .map(|limit| limit.to_string());
+    write_setting(&transaction, KEY_MAX_GENERATIONS, max_generations)?;
+    let hidden: Vec<String> = settings.timeline.hidden().map(timeline_type_code).collect();
+    write_setting(
+        &transaction,
+        KEY_TIMELINE_HIDDEN,
+        (!hidden.is_empty()).then(|| hidden.join(",")),
+    )?;
     transaction.commit()?;
     Ok(())
+}
+
+fn read_setting(connection: &Connection, key: &str) -> Result<Option<String>> {
+    Ok(connection
+        .query_row(
+            "SELECT value FROM tree_setting WHERE key = ?1",
+            [key],
+            |row| row.get(0),
+        )
+        .optional()?)
+}
+
+/// Stores `value` under `key`, or removes the key for `None`.
+fn write_setting(transaction: &Transaction<'_>, key: &str, value: Option<String>) -> Result<()> {
+    match value {
+        Some(value) => transaction.execute(
+            "INSERT INTO tree_setting (key, value) VALUES (?1, ?2)
+             ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+            params![key, value],
+        )?,
+        None => transaction.execute("DELETE FROM tree_setting WHERE key = ?1", [key])?,
+    };
+    Ok(())
+}
+
+/// Code of an event type in the timeline settings: the code stored in the
+/// event table, followed by `:<id>` for custom types.
+fn timeline_type_code(kind: EventKind) -> String {
+    match event_kind_code(kind) {
+        (code, Some(id)) => format!("{code}:{id}"),
+        (code, None) => code.to_owned(),
+    }
+}
+
+fn parse_timeline_type(code: &str) -> Option<EventKind> {
+    let (code, custom_type) = match code.split_once(':') {
+        Some((code, id)) => (code, Some(id.parse::<i64>().ok()?)),
+        None => (code, None),
+    };
+    parse_event_kind(code, custom_type).ok()
 }
 
 /// Writes a whole tree into an empty, migrated database.
@@ -571,5 +615,70 @@ fn parse_event_kind(code: &str, custom_type: Option<i64>) -> Result<EventKind> {
         (other, _) => Err(StorageError::Corrupted(format!(
             "invalid event kind {other:?}"
         ))),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn connection() -> Connection {
+        let mut connection = Connection::open_in_memory().unwrap();
+        schema::migrate(&mut connection, &schema::TREE, Path::new(":memory:")).unwrap();
+        connection
+    }
+
+    #[test]
+    fn timeline_type_codes_round_trip() {
+        let kinds = [
+            EventKind::Birth,
+            EventKind::Baptism,
+            EventKind::Marriage,
+            EventKind::Death,
+            EventKind::Custom(EventTypeId::from_raw(42)),
+        ];
+        for kind in kinds {
+            assert_eq!(parse_timeline_type(&timeline_type_code(kind)), Some(kind));
+        }
+        assert_eq!(timeline_type_code(kinds[4]), "custom:42");
+        for invalid in ["", "custom", "custom:x", "birth:3", "burial"] {
+            assert_eq!(parse_timeline_type(invalid), None, "{invalid:?}");
+        }
+    }
+
+    #[test]
+    fn invalid_settings_fall_back_to_the_defaults() {
+        let connection = connection();
+        connection
+            .execute_batch(
+                "INSERT INTO tree_setting (key, value) VALUES ('max_generations', 'many');
+                 INSERT INTO tree_setting (key, value)
+                 VALUES ('timeline_hidden_types', 'death,,burial,custom:7,custom:x');",
+            )
+            .unwrap();
+        let settings = load_settings(&connection).unwrap();
+        assert_eq!(settings.tree_view.max_generations(), None);
+        assert_eq!(
+            settings.timeline.hidden().collect::<Vec<_>>(),
+            [
+                EventKind::Death,
+                EventKind::Custom(EventTypeId::from_raw(7))
+            ]
+        );
+    }
+
+    #[test]
+    fn default_settings_leave_no_rows() {
+        let mut connection = connection();
+        let mut settings = TreeSettings::default();
+        settings.tree_view.set_max_generations(Some(3));
+        settings.timeline.set_shown(EventKind::Birth, false);
+        save_settings(&mut connection, &settings).unwrap();
+        assert_eq!(load_settings(&connection).unwrap(), settings);
+        save_settings(&mut connection, &TreeSettings::default()).unwrap();
+        let rows: i64 = connection
+            .query_row("SELECT COUNT(*) FROM tree_setting", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(rows, 0);
     }
 }

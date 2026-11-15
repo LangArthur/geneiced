@@ -19,6 +19,8 @@ pub struct Applied {
 pub struct Document {
     tree: FamilyTree,
     history: History,
+    /// Incremented by every change of the tree.
+    revision: u64,
 }
 
 impl Document {
@@ -26,6 +28,7 @@ impl Document {
         Self {
             tree,
             history: History::new(history_capacity),
+            revision: 0,
         }
     }
 
@@ -35,6 +38,12 @@ impl Document {
 
     pub fn history(&self) -> &History {
         &self.history
+    }
+
+    /// Changes whenever the tree changes (edits, undo and redo), so that
+    /// views built from the tree can tell when they are out of date.
+    pub fn revision(&self) -> u64 {
+        self.revision
     }
 
     pub fn set_history_capacity(&mut self, capacity: usize) {
@@ -85,6 +94,7 @@ impl Document {
             operations: command.operations.clone(),
         };
         self.history.record(command);
+        self.revision += 1;
         Ok(applied)
     }
 
@@ -95,6 +105,7 @@ impl Document {
         };
         self.tree.apply_all(&inverse.operations)?;
         self.history.mark_undone();
+        self.revision += 1;
         Ok(Some(Applied {
             kind: inverse.kind,
             operations: inverse.operations,
@@ -108,6 +119,7 @@ impl Document {
         };
         self.tree.apply_all(&command.operations)?;
         self.history.mark_redone();
+        self.revision += 1;
         Ok(Some(Applied {
             kind: command.kind,
             operations: command.operations,
@@ -152,6 +164,21 @@ mod tests {
         document.redo().unwrap().unwrap();
         assert_eq!(document.tree().name(), "Renamed");
         assert_eq!(document.redo().unwrap(), None);
+    }
+
+    #[test]
+    fn every_change_moves_the_revision() {
+        let mut document = document();
+        assert_eq!(document.revision(), 0);
+        document.execute(rename("Original", "Renamed")).unwrap();
+        assert_eq!(document.revision(), 1);
+        document.undo().unwrap().unwrap();
+        document.redo().unwrap().unwrap();
+        assert_eq!(document.revision(), 3);
+        // Nothing changes: neither failures nor an empty redo.
+        assert!(document.execute(rename("Wrong", "Other")).is_err());
+        assert_eq!(document.redo().unwrap(), None);
+        assert_eq!(document.revision(), 3);
     }
 
     #[test]
