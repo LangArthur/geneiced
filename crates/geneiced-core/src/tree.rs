@@ -6,8 +6,8 @@ use thiserror::Error;
 
 use crate::date::compare_chronologically;
 use crate::event::{CustomEventType, Event, EventKind, EventPlace, Participants, Place};
-use crate::id::{EventId, EventTypeId, IdAllocator, PersonId, PlaceId};
-use crate::operation::Operation;
+use crate::id::{EventId, EventTypeId, IdAllocator, Ids, PersonId, PlaceId};
+use crate::operation::{DistinctPair, Operation};
 use crate::person::Person;
 use crate::relationship::{ParentSlot, Parents};
 
@@ -33,7 +33,7 @@ pub enum ModelError {
     MissingRoot,
     #[error("the root person cannot be removed")]
     RootPersonRemoval,
-    #[error("{0} still has parent links or events")]
+    #[error("{0} still has parent links, events or distinct marks")]
     PersonStillLinked(PersonId),
     #[error("{0} is still used by an event")]
     PlaceInUse(PlaceId),
@@ -62,6 +62,8 @@ pub struct TreeParts {
     pub events: Vec<Event>,
     pub places: Vec<Place>,
     pub event_types: Vec<CustomEventType>,
+    /// Pairs of persons marked as not being the same person.
+    pub distinct_pairs: Vec<DistinctPair>,
 }
 
 /// A family tree: the root person and their ancestors, with events, places
@@ -85,6 +87,7 @@ pub struct FamilyTree {
     events_by_person: HashMap<PersonId, Vec<EventId>>,
     places: HashMap<PlaceId, Place>,
     event_types: HashMap<EventTypeId, CustomEventType>,
+    distinct: HashSet<DistinctPair>,
     ids: IdAllocator,
 }
 
@@ -107,6 +110,7 @@ impl FamilyTree {
             events_by_person: HashMap::new(),
             places: HashMap::new(),
             event_types: HashMap::new(),
+            distinct: HashSet::new(),
             ids,
         }
     }
@@ -124,6 +128,7 @@ impl FamilyTree {
             events_by_person: HashMap::with_capacity(parts.persons.len()),
             places: HashMap::with_capacity(parts.places.len()),
             event_types: HashMap::with_capacity(parts.event_types.len()),
+            distinct: HashSet::with_capacity(parts.distinct_pairs.len()),
             ids: IdAllocator::new(),
         };
         for event_type in parts.event_types {
@@ -146,6 +151,9 @@ impl FamilyTree {
         tree.check_acyclic()?;
         for event in parts.events {
             tree.insert_event(event)?;
+        }
+        for pair in parts.distinct_pairs {
+            tree.mark_distinct(pair)?;
         }
         let orphans = tree.persons.len() - tree.ancestors_and_self(root).len();
         if orphans > 0 {
@@ -238,8 +246,53 @@ impl FamilyTree {
         self.event_types.values()
     }
 
+    /// Whether `a` and `b` were marked as not being the same person.
+    pub fn is_distinct(&self, a: PersonId, b: PersonId) -> bool {
+        DistinctPair::new(a, b).is_some_and(|pair| self.distinct.contains(&pair))
+    }
+
+    pub fn distinct_pairs(&self) -> impl Iterator<Item = DistinctPair> + '_ {
+        self.distinct.iter().copied()
+    }
+
+    /// The pairs marked as distinct that include `person`.
+    pub fn distinct_pairs_of(&self, person: PersonId) -> Vec<DistinctPair> {
+        let mut pairs: Vec<DistinctPair> = self
+            .distinct
+            .iter()
+            .copied()
+            .filter(|pair| pair.contains(person))
+            .collect();
+        pairs.sort();
+        pairs
+    }
+
+    /// Whether some event takes place at `place`.
+    pub fn place_in_use(&self, place: PlaceId) -> bool {
+        self.events
+            .values()
+            .any(|event| event.place == Some(EventPlace::Record(place)))
+    }
+
+    /// Whether some event has the custom type `event_type`.
+    pub fn event_type_in_use(&self, event_type: EventTypeId) -> bool {
+        self.events
+            .values()
+            .any(|event| event.kind == EventKind::Custom(event_type))
+    }
+
     pub fn new_person_id(&mut self) -> PersonId {
         self.ids.person()
+    }
+
+    /// Runs `plan` with read access to the tree and an allocator of new
+    /// identifiers, so that a change can be planned (and its new records
+    /// numbered) before it is applied.
+    pub fn with_ids<R>(&mut self, plan: impl FnOnce(&FamilyTree, &mut Ids<'_>) -> R) -> R {
+        let mut allocator = std::mem::take(&mut self.ids);
+        let result = plan(self, &mut Ids(&mut allocator));
+        self.ids = allocator;
+        result
     }
 
     pub fn new_event_id(&mut self) -> EventId {
@@ -352,6 +405,27 @@ impl FamilyTree {
                 *current = new.clone();
                 Ok(())
             }
+            Operation::MarkDistinct(pair) => self.mark_distinct(*pair),
+            Operation::UnmarkDistinct(pair) => {
+                if self.distinct.remove(pair) {
+                    Ok(())
+                } else {
+                    Err(ModelError::Stale("distinct pair"))
+                }
+            }
+        }
+    }
+
+    fn mark_distinct(&mut self, pair: DistinctPair) -> Result<(), ModelError> {
+        for person in [pair.first(), pair.second()] {
+            if !self.persons.contains_key(&person) {
+                return Err(ModelError::PersonNotFound(person));
+            }
+        }
+        if self.distinct.insert(pair) {
+            Ok(())
+        } else {
+            Err(ModelError::Stale("distinct pair"))
         }
     }
 
@@ -380,7 +454,8 @@ impl FamilyTree {
             || self
                 .events_by_person
                 .get(&id)
-                .is_some_and(|e| !e.is_empty());
+                .is_some_and(|e| !e.is_empty())
+            || self.distinct.iter().any(|pair| pair.contains(id));
         if linked {
             return Err(ModelError::PersonStillLinked(id));
         }
@@ -638,11 +713,7 @@ impl FamilyTree {
             Some(current) if current != place => return Err(ModelError::Stale("place")),
             Some(_) => {}
         }
-        let in_use = self
-            .events
-            .values()
-            .any(|event| event.place == Some(EventPlace::Record(place.id)));
-        if in_use {
+        if self.place_in_use(place.id) {
             return Err(ModelError::PlaceInUse(place.id));
         }
         self.places.remove(&place.id);
@@ -666,11 +737,7 @@ impl FamilyTree {
             }
             Some(_) => {}
         }
-        let in_use = self
-            .events
-            .values()
-            .any(|event| event.kind == EventKind::Custom(event_type.id));
-        if in_use {
+        if self.event_type_in_use(event_type.id) {
             return Err(ModelError::EventTypeInUse(event_type.id));
         }
         self.event_types.remove(&event_type.id);
@@ -689,6 +756,8 @@ impl FamilyTree {
         places.sort_by_key(|place| place.id);
         let mut event_types: Vec<CustomEventType> = self.event_types.values().cloned().collect();
         event_types.sort_by_key(|event_type| event_type.id);
+        let mut distinct_pairs: Vec<DistinctPair> = self.distinct.iter().copied().collect();
+        distinct_pairs.sort();
         TreeParts {
             name: self.name.clone(),
             root: Some(self.root),
@@ -697,6 +766,7 @@ impl FamilyTree {
             events,
             places,
             event_types,
+            distinct_pairs,
         }
     }
 }
@@ -1001,6 +1071,47 @@ mod tests {
     }
 
     #[test]
+    fn distinct_marks_link_existing_persons() {
+        let mut tree = small_tree();
+        let pair = DistinctPair::new(id(2), id(3)).unwrap();
+        tree.apply(&Operation::MarkDistinct(pair)).unwrap();
+        assert!(tree.is_distinct(id(3), id(2)));
+        assert_eq!(tree.distinct_pairs_of(id(2)), [pair]);
+        assert_eq!(
+            tree.apply(&Operation::MarkDistinct(pair)),
+            Err(ModelError::Stale("distinct pair"))
+        );
+        let missing = DistinctPair::new(id(2), id(99)).unwrap();
+        assert_eq!(
+            tree.apply(&Operation::MarkDistinct(missing)),
+            Err(ModelError::PersonNotFound(id(99)))
+        );
+        // A marked person cannot be removed until the mark is.
+        tree.apply_all(&[Operation::SetParent {
+            child: id(1),
+            slot: ParentSlot::Second,
+            old: Some(id(3)),
+            new: None,
+        }])
+        .unwrap();
+        let mother = tree.person(id(3)).unwrap().clone();
+        assert_eq!(
+            tree.apply(&Operation::RemovePerson(mother.clone())),
+            Err(ModelError::PersonStillLinked(id(3)))
+        );
+        tree.apply_all(&[
+            Operation::UnmarkDistinct(pair),
+            Operation::RemovePerson(mother),
+        ])
+        .unwrap();
+        assert!(!tree.is_distinct(id(2), id(3)));
+        assert_eq!(
+            tree.apply(&Operation::UnmarkDistinct(pair)),
+            Err(ModelError::Stale("distinct pair"))
+        );
+    }
+
+    #[test]
     fn parts_round_trip() {
         let tree = small_tree();
         let rebuilt = FamilyTree::from_parts(tree.to_parts()).unwrap();
@@ -1010,6 +1121,11 @@ mod tests {
             tree.to_parts().parent_links
         );
         assert_eq!(rebuilt.name(), "Test");
+        let mut marked = small_tree();
+        let pair = DistinctPair::new(id(2), id(3)).unwrap();
+        marked.apply(&Operation::MarkDistinct(pair)).unwrap();
+        let rebuilt_marked = FamilyTree::from_parts(marked.to_parts()).unwrap();
+        assert_eq!(rebuilt_marked.to_parts().distinct_pairs, [pair]);
         // New identifiers never collide with loaded ones.
         let mut rebuilt = rebuilt;
         assert_eq!(rebuilt.new_person_id(), id(4));

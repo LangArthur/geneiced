@@ -21,6 +21,8 @@ pub fn describe(l: &Localizer, error: &StorageError) -> String {
         }
         StorageError::SaveFailed(_) => l.text(msg::ERROR_SAVE_FAILED),
         StorageError::WorkerStopped | StorageError::Interrupted => l.text(msg::ERROR_INTERRUPTED),
+        StorageError::UnsupportedPicture(p) => l.format(msg::ERROR_UNSUPPORTED_PICTURE, &path(p)),
+        StorageError::PictureTooLarge(p) => l.format(msg::ERROR_PICTURE_TOO_LARGE, &path(p)),
     }
 }
 

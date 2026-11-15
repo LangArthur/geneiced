@@ -13,6 +13,7 @@ geneiced-core.workspace = true
 geneiced-i18n.workspace = true
 geneiced-layout.workspace = true
 geneiced-storage.workspace = true
+image.workspace = true
 iced = { workspace = true, features = [
     # GPU renderer only: no CPU rendering fallback in v1.
     "wgpu",
@@ -22,12 +23,16 @@ iced = { workspace = true, features = [
     # on dedicated threads, see `background.rs`.
     "smol",
     "svg",
+    # Image widget; the PNG and JPEG codecs come from our own `image`
+    # dependency, so that unused formats are not built.
+    "image-without-codecs",
     "canvas",
     "advanced",
     "linux-theme-detection",
     "x11",
     "wayland",
 ] }
+rfd.workspace = true
 sys-locale.workspace = true
 tracing.workspace = true
 tracing-appender.workspace = true

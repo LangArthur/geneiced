@@ -20,7 +20,7 @@ use uuid::Uuid;
 
 use crate::autosave::Autosaver;
 use crate::error::{Result, StorageError};
-use crate::{schema, tree_file};
+use crate::{pictures, schema, tree_file};
 
 #[cfg(windows)]
 const APPLICATION_DIR: &str = "Geneiced";
@@ -245,6 +245,7 @@ impl Library {
         let pictures_dir = dir.join(PICTURES_DIR);
         std::fs::create_dir_all(&pictures_dir)
             .map_err(|source| StorageError::io(&pictures_dir, source))?;
+        pictures::tidy(&pictures_dir, &tree);
         let autosaver = Autosaver::spawn(connection, path)?;
         if let Err(error) = self.set_last_tree(Some(id)) {
             tracing::warn!(%error, "cannot remember the last opened tree");

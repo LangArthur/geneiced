@@ -1,0 +1,789 @@
+//! Changes made to a person and their events from the full card or the
+//! add-parent form, and the commands that apply them.
+//!
+//! Both work on a [`PersonRecord`]: a person with every event they take part
+//! in. A [`Change`] edits a record; for a person of the tree, the difference
+//! between the record before and after the change becomes one undoable
+//! [`Command`] ([`plan_edit`]). The add-parent form keeps its changes in a
+//! [`PersonDraft`] until it is saved as a single command
+//! ([`plan_add_parent`]).
+//!
+//! Place records and custom event types are reusable within the tree. A
+//! change that leaves one of them unused by every event removes it in the
+//! same command, so that the lists offered to the user do not fill up with
+//! abandoned entries; undoing the change restores it.
+
+use std::collections::{HashMap, HashSet};
+
+use thiserror::Error;
+
+use crate::date::Date;
+use crate::event::{CustomEventType, Event, EventKind, EventPlace, Participants, Place};
+use crate::history::{Command, CommandKind};
+use crate::id::{EventId, EventTypeId, Ids, PersonId, PlaceId};
+use crate::operation::Operation;
+use crate::person::{Person, PictureFile, Sex};
+use crate::search::fold;
+use crate::tree::{FamilyTree, ModelError};
+
+/// Why an edit is refused.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum EditError {
+    #[error(transparent)]
+    Model(#[from] ModelError),
+    #[error("the person already has two parents")]
+    BothParentsKnown,
+    #[error("this person is already a parent of the child")]
+    AlreadyParent,
+    #[error("a person can never be their own ancestor")]
+    Cycle,
+    #[error("the person already has a {0:?} event")]
+    UniqueEvent(EventKind),
+    #[error("an event type needs a name")]
+    EmptyTypeName,
+    #[error("the event cannot be shared with a partner")]
+    PartnerNotAllowed,
+    #[error("the two persons have different parents")]
+    ParentsDiffer,
+    #[error("the two persons are parents of the same child")]
+    SharedChild,
+    #[error("a person cannot be merged with themselves")]
+    SamePerson,
+    #[error("the root person cannot be deleted")]
+    RootPerson,
+}
+
+/// Which event of a person a change is about. The birth and the death are
+/// created when they are first given a value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum EventRef {
+    Birth,
+    Death,
+    Event(EventId),
+}
+
+/// The place chosen for an event.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PlaceInput {
+    None,
+    /// A place record of the tree (or of the draft).
+    Existing(PlaceId),
+    /// A new place record; an existing record with the same name (ignoring
+    /// case and accents) is reused instead.
+    New(String),
+    /// A one-off place that is not worth a record.
+    FreeText(String),
+}
+
+/// The type chosen for an event.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum KindInput {
+    Existing(EventKind),
+    /// A new custom type; an existing type with the same name (ignoring case
+    /// and accents) is reused instead.
+    NewCustom(String),
+}
+
+/// One change made by the user. Text fields hold the text as typed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Change {
+    /// First names, separated by spaces.
+    FirstNames(String),
+    LastName(String),
+    MarriedName(String),
+    /// Nicknames, separated by commas.
+    Nicknames(String),
+    Sex(Sex),
+    Profession(String),
+    Notes(String),
+    Picture(Option<PictureFile>),
+    Date(EventRef, Date),
+    Place(EventRef, PlaceInput),
+    Description(EventRef, String),
+    Source(EventRef, String),
+    Kind(EventId, KindInput),
+    /// The partner sharing the event, or `None` for the person alone.
+    Partner(EventId, Option<PersonId>),
+    AddEvent(KindInput),
+    RemoveEvent(EventRef),
+    /// Renames a place record, for every event that takes place there.
+    RenamePlace(PlaceId, String),
+}
+
+/// A person with every event they take part in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PersonRecord {
+    pub person: Person,
+    /// Events in chronological order, birth and death included.
+    pub events: Vec<Event>,
+}
+
+impl PersonRecord {
+    pub fn of(tree: &FamilyTree, person: PersonId) -> Option<Self> {
+        Some(Self {
+            person: tree.person(person)?.clone(),
+            events: tree.events_of(person).into_iter().cloned().collect(),
+        })
+    }
+
+    /// The person's own birth or death event.
+    pub fn unique_event(&self, kind: EventKind) -> Option<&Event> {
+        self.events.iter().find(|event| {
+            event.kind == kind && event.participants == Participants::Single(self.person.id)
+        })
+    }
+
+    pub fn event(&self, event: EventRef) -> Option<&Event> {
+        self.index(event).map(|index| &self.events[index])
+    }
+
+    fn index(&self, event: EventRef) -> Option<usize> {
+        let person = self.person.id;
+        self.events.iter().position(|candidate| match event {
+            EventRef::Birth => {
+                candidate.kind == EventKind::Birth
+                    && candidate.participants == Participants::Single(person)
+            }
+            EventRef::Death => {
+                candidate.kind == EventKind::Death
+                    && candidate.participants == Participants::Single(person)
+            }
+            EventRef::Event(id) => candidate.id == id,
+        })
+    }
+}
+
+/// Place records and event types created by changes and not yet in the tree.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct Created {
+    places: Vec<Place>,
+    event_types: Vec<CustomEventType>,
+}
+
+/// What a change did, for the interface.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ChangeEffect {
+    /// The event added by [`Change::AddEvent`].
+    pub added_event: Option<EventId>,
+}
+
+/// Plans `change` on a person of the tree: the command to execute, or `None`
+/// when the change does not modify anything.
+pub fn plan_edit(
+    tree: &FamilyTree,
+    ids: &mut Ids<'_>,
+    person: PersonId,
+    change: Change,
+) -> Result<Option<(Command, ChangeEffect)>, EditError> {
+    if let Change::RenamePlace(place, name) = &change {
+        return plan_rename_place(tree, *place, name);
+    }
+    let old = PersonRecord::of(tree, person).ok_or(ModelError::PersonNotFound(person))?;
+    let mut new = old.clone();
+    let mut created = Created::default();
+    let kind = command_kind(&change);
+    let effect = apply_change(tree, ids, &mut new, &mut created, change)?;
+
+    let mut operations: Vec<Operation> = Vec::new();
+    operations.extend(
+        created
+            .event_types
+            .into_iter()
+            .map(Operation::InsertEventType),
+    );
+    operations.extend(created.places.into_iter().map(Operation::InsertPlace));
+    if old.person != new.person {
+        operations.push(Operation::UpdatePerson {
+            old: old.person.clone(),
+            new: new.person.clone(),
+        });
+        if old.person.sex != new.person.sex {
+            operations.extend(slot_moves(tree, person, new.person.sex));
+        }
+    }
+    let old_events: HashMap<EventId, &Event> =
+        old.events.iter().map(|event| (event.id, event)).collect();
+    let new_ids: HashSet<EventId> = new.events.iter().map(|event| event.id).collect();
+    let mut inserted = false;
+    let mut removed = false;
+    // Removals first, so that a unique kind they free can be taken.
+    for event in &old.events {
+        if !new_ids.contains(&event.id) {
+            operations.push(Operation::RemoveEvent(event.clone()));
+            removed = true;
+        }
+    }
+    for event in &new.events {
+        match old_events.get(&event.id) {
+            None => {
+                operations.push(Operation::InsertEvent(event.clone()));
+                inserted = true;
+            }
+            Some(previous) if *previous != event => operations.push(Operation::UpdateEvent {
+                old: (*previous).clone(),
+                new: event.clone(),
+            }),
+            Some(_) => {}
+        }
+    }
+    operations.extend(orphan_removals(tree, &old.events, &new.events));
+    if operations.is_empty() {
+        return Ok(None);
+    }
+    let kind = match kind {
+        CommandKind::EditEvent if inserted && !removed => CommandKind::AddEvent,
+        CommandKind::EditEvent if removed && !inserted => CommandKind::DeleteEvent,
+        kind => kind,
+    };
+    Ok(Some((Command::new(kind, operations), effect)))
+}
+
+fn command_kind(change: &Change) -> CommandKind {
+    match change {
+        Change::FirstNames(_)
+        | Change::LastName(_)
+        | Change::MarriedName(_)
+        | Change::Nicknames(_)
+        | Change::Sex(_)
+        | Change::Profession(_)
+        | Change::Notes(_)
+        | Change::Picture(_) => CommandKind::EditPerson,
+        Change::AddEvent(_) => CommandKind::AddEvent,
+        Change::RemoveEvent(_) => CommandKind::DeleteEvent,
+        Change::RenamePlace(..) => CommandKind::EditPlace,
+        Change::Date(..)
+        | Change::Place(..)
+        | Change::Description(..)
+        | Change::Source(..)
+        | Change::Kind(..)
+        | Change::Partner(..) => CommandKind::EditEvent,
+    }
+}
+
+fn plan_rename_place(
+    tree: &FamilyTree,
+    place: PlaceId,
+    name: &str,
+) -> Result<Option<(Command, ChangeEffect)>, EditError> {
+    let old = tree.place(place).ok_or(ModelError::PlaceNotFound(place))?;
+    let name = name.trim();
+    if name.is_empty() || name == old.name {
+        return Ok(None);
+    }
+    let new = Place {
+        id: place,
+        name: name.to_owned(),
+    };
+    let command = Command::new(
+        CommandKind::EditPlace,
+        vec![Operation::UpdatePlace {
+            old: old.clone(),
+            new,
+        }],
+    );
+    Ok(Some((command, ChangeEffect::default())))
+}
+
+/// Moves `parent` to the slot matching their new sex in each of their
+/// children, when that slot is free.
+fn slot_moves(tree: &FamilyTree, parent: PersonId, sex: Sex) -> Vec<Operation> {
+    let mut children = tree.children(parent).to_vec();
+    children.sort();
+    let mut operations = Vec::new();
+    for child in children {
+        let parents = tree.parents(child);
+        let (Some(current), Some(target)) = (
+            parents.slot_of(parent),
+            parents.slot_after_sex_change(parent, sex),
+        ) else {
+            continue;
+        };
+        operations.push(Operation::SetParent {
+            child,
+            slot: current,
+            old: Some(parent),
+            new: None,
+        });
+        operations.push(Operation::SetParent {
+            child,
+            slot: target,
+            old: None,
+            new: Some(parent),
+        });
+    }
+    operations
+}
+
+/// Removes the place records and event types that `old_events` used and
+/// that no event uses once they are replaced by `new_events`.
+pub(crate) fn orphan_removals(
+    tree: &FamilyTree,
+    old_events: &[Event],
+    new_events: &[Event],
+) -> Vec<Operation> {
+    let replaced: HashSet<EventId> = old_events.iter().map(|event| event.id).collect();
+    let mut places: Vec<PlaceId> = Vec::new();
+    let mut types: Vec<EventTypeId> = Vec::new();
+    for event in old_events {
+        if let Some(EventPlace::Record(place)) = event.place
+            && !places.contains(&place)
+        {
+            places.push(place);
+        }
+        if let EventKind::Custom(event_type) = event.kind
+            && !types.contains(&event_type)
+        {
+            types.push(event_type);
+        }
+    }
+    places.sort();
+    types.sort();
+    let still_used = |predicate: &dyn Fn(&Event) -> bool| {
+        new_events.iter().any(predicate)
+            || tree
+                .events()
+                .any(|event| !replaced.contains(&event.id) && predicate(event))
+    };
+    let mut operations = Vec::new();
+    for place in places {
+        if !still_used(&|event| event.place == Some(EventPlace::Record(place)))
+            && let Some(record) = tree.place(place)
+        {
+            operations.push(Operation::RemovePlace(record.clone()));
+        }
+    }
+    for event_type in types {
+        if !still_used(&|event| event.kind == EventKind::Custom(event_type))
+            && let Some(record) = tree.event_type(event_type)
+        {
+            operations.push(Operation::RemoveEventType(record.clone()));
+        }
+    }
+    operations
+}
+
+/// The new person of the add-parent form, with their events, until the form
+/// is saved.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PersonDraft {
+    record: PersonRecord,
+    created: Created,
+}
+
+impl PersonDraft {
+    /// An empty draft for the person `id`, of the given sex.
+    pub fn new(id: PersonId, sex: Sex) -> Self {
+        Self {
+            record: PersonRecord {
+                person: Person {
+                    sex,
+                    ..Person::new(id)
+                },
+                events: Vec::new(),
+            },
+            created: Created::default(),
+        }
+    }
+
+    pub fn record(&self) -> &PersonRecord {
+        &self.record
+    }
+
+    /// A place record of the tree or created in the draft.
+    pub fn place<'a>(&'a self, tree: &'a FamilyTree, id: PlaceId) -> Option<&'a Place> {
+        tree.place(id)
+            .or_else(|| self.created.places.iter().find(|place| place.id == id))
+    }
+
+    /// Place records created in the draft and still used by its events.
+    pub fn new_places(&self) -> impl Iterator<Item = &Place> {
+        self.created
+            .places
+            .iter()
+            .filter(|place| self.uses_place(place.id))
+    }
+
+    /// An event type of the tree or created in the draft.
+    pub fn event_type<'a>(
+        &'a self,
+        tree: &'a FamilyTree,
+        id: EventTypeId,
+    ) -> Option<&'a CustomEventType> {
+        tree.event_type(id).or_else(|| {
+            self.created
+                .event_types
+                .iter()
+                .find(|event_type| event_type.id == id)
+        })
+    }
+
+    /// Event types created in the draft and still used by its events.
+    pub fn new_event_types(&self) -> impl Iterator<Item = &CustomEventType> {
+        self.created
+            .event_types
+            .iter()
+            .filter(|event_type| self.uses_type(event_type.id))
+    }
+
+    fn uses_place(&self, place: PlaceId) -> bool {
+        self.record
+            .events
+            .iter()
+            .any(|event| event.place == Some(EventPlace::Record(place)))
+    }
+
+    fn uses_type(&self, event_type: EventTypeId) -> bool {
+        self.record
+            .events
+            .iter()
+            .any(|event| event.kind == EventKind::Custom(event_type))
+    }
+
+    /// Applies a change to the draft: all of it, or nothing when it fails.
+    pub fn apply(
+        &mut self,
+        tree: &FamilyTree,
+        ids: &mut Ids<'_>,
+        change: Change,
+    ) -> Result<ChangeEffect, EditError> {
+        if matches!(change, Change::RenamePlace(..)) {
+            // Renaming a record of the tree is not part of adding a person.
+            return Ok(ChangeEffect::default());
+        }
+        let mut record = self.record.clone();
+        let mut created = self.created.clone();
+        let effect = apply_change(tree, ids, &mut record, &mut created, change)?;
+        self.record = record;
+        self.created = created;
+        Ok(effect)
+    }
+}
+
+/// Plans adding the person of `draft` as a parent of `child`. The slot
+/// follows the draft person's sex.
+pub fn plan_add_parent(
+    tree: &FamilyTree,
+    child: PersonId,
+    draft: &PersonDraft,
+) -> Result<Command, EditError> {
+    let person = &draft.record.person;
+    if tree.person(person.id).is_some() {
+        return Err(ModelError::PersonExists(person.id).into());
+    }
+    if tree.person(child).is_none() {
+        return Err(ModelError::PersonNotFound(child).into());
+    }
+    let slot = tree
+        .parents(child)
+        .slot_for_new_parent(person.sex)
+        .ok_or(EditError::BothParentsKnown)?;
+    let mut operations: Vec<Operation> = draft
+        .new_event_types()
+        .cloned()
+        .map(Operation::InsertEventType)
+        .collect();
+    operations.extend(draft.new_places().cloned().map(Operation::InsertPlace));
+    operations.push(Operation::InsertPerson(person.clone().normalized()));
+    operations.push(Operation::SetParent {
+        child,
+        slot,
+        old: None,
+        new: Some(person.id),
+    });
+    operations.extend(
+        draft
+            .record
+            .events
+            .iter()
+            .cloned()
+            .map(Operation::InsertEvent),
+    );
+    Ok(Command::new(CommandKind::AddParent, operations))
+}
+
+/// Plans making the existing person `parent` a parent of `child` (a copy of
+/// that person merged with the original): they then appear in the tree as a
+/// repeated node.
+pub fn plan_link_parent(
+    tree: &FamilyTree,
+    child: PersonId,
+    parent: PersonId,
+) -> Result<Command, EditError> {
+    if tree.person(child).is_none() {
+        return Err(ModelError::PersonNotFound(child).into());
+    }
+    let sex = tree
+        .person(parent)
+        .ok_or(ModelError::PersonNotFound(parent))?
+        .sex;
+    let parents = tree.parents(child);
+    if parents.slot_of(parent).is_some() {
+        return Err(EditError::AlreadyParent);
+    }
+    let slot = parents
+        .slot_for_new_parent(sex)
+        .ok_or(EditError::BothParentsKnown)?;
+    if parent == child || tree.is_ancestor(child, parent) {
+        return Err(EditError::Cycle);
+    }
+    Ok(Command::new(
+        CommandKind::AddParent,
+        vec![Operation::SetParent {
+            child,
+            slot,
+            old: None,
+            new: Some(parent),
+        }],
+    ))
+}
+
+/// The sex suggested for a new parent of `child`: the opposite of the
+/// existing parent's, if any.
+pub fn suggested_parent_sex(tree: &FamilyTree, child: PersonId) -> Sex {
+    let parents = tree.parents(child);
+    match (parents.first, parents.second) {
+        (Some(only), None) | (None, Some(only)) => tree
+            .person(only)
+            .map_or(Sex::Unknown, |parent| parent.sex.opposite()),
+        _ => Sex::Unknown,
+    }
+}
+
+fn apply_change(
+    tree: &FamilyTree,
+    ids: &mut Ids<'_>,
+    record: &mut PersonRecord,
+    created: &mut Created,
+    change: Change,
+) -> Result<ChangeEffect, EditError> {
+    let person = &mut record.person;
+    let mut effect = ChangeEffect::default();
+    match change {
+        Change::FirstNames(text) => {
+            person.first_names = text.split_whitespace().map(str::to_owned).collect();
+        }
+        Change::LastName(text) => person.last_name = text,
+        Change::MarriedName(text) => person.married_name = Some(text),
+        Change::Nicknames(text) => {
+            person.nicknames = text.split(',').map(str::to_owned).collect();
+        }
+        Change::Sex(sex) => person.sex = sex,
+        Change::Profession(text) => person.profession = text,
+        Change::Notes(text) => person.notes = text,
+        Change::Picture(picture) => person.picture = picture,
+        Change::Date(target, date) => {
+            if let Some(event) = event_mut(ids, record, target, !date.is_unknown())? {
+                event.date = date;
+            }
+            drop_empty_unique(record, target);
+        }
+        Change::Place(target, input) => {
+            let place = resolve_place(tree, ids, created, input);
+            if let Some(event) = event_mut(ids, record, target, place.is_some())? {
+                event.place = place;
+            }
+            drop_empty_unique(record, target);
+        }
+        Change::Description(target, text) => {
+            let text = text.trim().to_owned();
+            if let Some(event) = event_mut(ids, record, target, !text.is_empty())? {
+                event.description = text;
+            }
+            drop_empty_unique(record, target);
+        }
+        Change::Source(target, text) => {
+            let text = text.trim().to_owned();
+            if let Some(event) = event_mut(ids, record, target, !text.is_empty())? {
+                event.source = text;
+            }
+            drop_empty_unique(record, target);
+        }
+        Change::Kind(id, input) => {
+            let kind = resolve_kind(tree, ids, created, input)?;
+            let owner = record.person.id;
+            if kind.is_unique_per_person()
+                && record.events.iter().any(|event| {
+                    event.id != id && event.kind == kind && event.participants.contains(owner)
+                })
+            {
+                return Err(EditError::UniqueEvent(kind));
+            }
+            let index = record
+                .index(EventRef::Event(id))
+                .ok_or(ModelError::EventNotFound(id))?;
+            let event = &mut record.events[index];
+            event.kind = kind;
+            if !kind.allows_couple() {
+                event.participants = Participants::Single(owner);
+            }
+        }
+        Change::Partner(id, partner) => {
+            let owner = record.person.id;
+            let index = record
+                .index(EventRef::Event(id))
+                .ok_or(ModelError::EventNotFound(id))?;
+            let event = &mut record.events[index];
+            event.participants = match partner {
+                None => Participants::Single(owner),
+                Some(partner) => {
+                    if !event.kind.allows_couple() || partner == owner {
+                        return Err(EditError::PartnerNotAllowed);
+                    }
+                    if tree.person(partner).is_none() {
+                        return Err(ModelError::PersonNotFound(partner).into());
+                    }
+                    Participants::Couple(owner, partner)
+                }
+            };
+        }
+        Change::AddEvent(input) => {
+            let kind = resolve_kind(tree, ids, created, input)?;
+            let owner = record.person.id;
+            if kind.is_unique_per_person() && record.unique_event(kind).is_some() {
+                return Err(EditError::UniqueEvent(kind));
+            }
+            let event = Event::new(ids.event(), kind, Participants::Single(owner));
+            effect.added_event = Some(event.id);
+            record.events.push(event);
+        }
+        Change::RemoveEvent(target) => {
+            if let Some(index) = record.index(target) {
+                record.events.remove(index);
+            }
+        }
+        Change::RenamePlace(..) => {}
+    }
+    record.person = record.person.clone().normalized();
+    Ok(effect)
+}
+
+/// The event a change applies to. The birth or death is created when it does
+/// not exist yet and `create` is set (the change gives it a value).
+fn event_mut<'a>(
+    ids: &mut Ids<'_>,
+    record: &'a mut PersonRecord,
+    target: EventRef,
+    create: bool,
+) -> Result<Option<&'a mut Event>, EditError> {
+    if let Some(index) = record.index(target) {
+        return Ok(Some(&mut record.events[index]));
+    }
+    let kind = match target {
+        EventRef::Birth => EventKind::Birth,
+        EventRef::Death => EventKind::Death,
+        EventRef::Event(id) => return Err(ModelError::EventNotFound(id).into()),
+    };
+    if !create {
+        return Ok(None);
+    }
+    let owner = record.person.id;
+    record
+        .events
+        .push(Event::new(ids.event(), kind, Participants::Single(owner)));
+    Ok(record.events.last_mut())
+}
+
+/// A birth or death left without any information is removed.
+fn drop_empty_unique(record: &mut PersonRecord, target: EventRef) {
+    if !matches!(target, EventRef::Birth | EventRef::Death) {
+        return;
+    }
+    if let Some(index) = record.index(target) {
+        let event = &record.events[index];
+        let empty = event.date.is_unknown()
+            && event.place.is_none()
+            && event.description.is_empty()
+            && event.source.is_empty();
+        if empty {
+            record.events.remove(index);
+        }
+    }
+}
+
+fn resolve_place(
+    tree: &FamilyTree,
+    ids: &mut Ids<'_>,
+    created: &mut Created,
+    input: PlaceInput,
+) -> Option<EventPlace> {
+    match input {
+        PlaceInput::None => None,
+        PlaceInput::Existing(id) => {
+            let known = tree.place(id).is_some() || created.places.iter().any(|p| p.id == id);
+            known.then_some(EventPlace::Record(id))
+        }
+        PlaceInput::FreeText(text) => {
+            let text = text.trim();
+            (!text.is_empty()).then(|| EventPlace::FreeText(text.to_owned()))
+        }
+        PlaceInput::New(name) => {
+            let name = name.trim();
+            if name.is_empty() {
+                return None;
+            }
+            let folded = fold(name);
+            let existing = tree
+                .places()
+                .chain(created.places.iter())
+                .filter(|place| fold(&place.name) == folded)
+                .map(|place| place.id)
+                .min();
+            let id = existing.unwrap_or_else(|| {
+                let place = Place {
+                    id: ids.place(),
+                    name: name.to_owned(),
+                };
+                let id = place.id;
+                created.places.push(place);
+                id
+            });
+            Some(EventPlace::Record(id))
+        }
+    }
+}
+
+fn resolve_kind(
+    tree: &FamilyTree,
+    ids: &mut Ids<'_>,
+    created: &mut Created,
+    input: KindInput,
+) -> Result<EventKind, EditError> {
+    match input {
+        KindInput::Existing(EventKind::Custom(id)) => {
+            let known =
+                tree.event_type(id).is_some() || created.event_types.iter().any(|t| t.id == id);
+            if known {
+                Ok(EventKind::Custom(id))
+            } else {
+                Err(ModelError::EventTypeNotFound(id).into())
+            }
+        }
+        KindInput::Existing(kind) => Ok(kind),
+        KindInput::NewCustom(name) => {
+            let name = name.trim();
+            if name.is_empty() {
+                return Err(EditError::EmptyTypeName);
+            }
+            let folded = fold(name);
+            let existing = tree
+                .event_types()
+                .chain(created.event_types.iter())
+                .filter(|event_type| fold(&event_type.name) == folded)
+                .map(|event_type| event_type.id)
+                .min();
+            let id = existing.unwrap_or_else(|| {
+                let event_type = CustomEventType {
+                    id: ids.event_type(),
+                    name: name.to_owned(),
+                };
+                let id = event_type.id;
+                created.event_types.push(event_type);
+                id
+            });
+            Ok(EventKind::Custom(id))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

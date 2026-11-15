@@ -9,6 +9,55 @@ use crate::id::PersonId;
 use crate::person::Person;
 use crate::relationship::ParentSlot;
 
+/// Two different persons, in a canonical order so that a pair has a single
+/// representation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct DistinctPair {
+    first: PersonId,
+    second: PersonId,
+}
+
+impl DistinctPair {
+    /// The pair of `a` and `b`, or `None` when they are the same person.
+    pub fn new(a: PersonId, b: PersonId) -> Option<Self> {
+        match a.cmp(&b) {
+            std::cmp::Ordering::Less => Some(Self {
+                first: a,
+                second: b,
+            }),
+            std::cmp::Ordering::Greater => Some(Self {
+                first: b,
+                second: a,
+            }),
+            std::cmp::Ordering::Equal => None,
+        }
+    }
+
+    /// The person with the smaller identifier.
+    pub fn first(self) -> PersonId {
+        self.first
+    }
+
+    pub fn second(self) -> PersonId {
+        self.second
+    }
+
+    pub fn contains(self, person: PersonId) -> bool {
+        self.first == person || self.second == person
+    }
+
+    /// The other person of the pair, when `person` belongs to it.
+    pub fn other(self, person: PersonId) -> Option<PersonId> {
+        if self.first == person {
+            Some(self.second)
+        } else if self.second == person {
+            Some(self.first)
+        } else {
+            None
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Operation {
     RenameTree {
@@ -48,6 +97,11 @@ pub enum Operation {
         old: CustomEventType,
         new: CustomEventType,
     },
+    /// Records that two persons are not the same person, so that they are no
+    /// longer suspected duplicates.
+    MarkDistinct(DistinctPair),
+    /// Forgets that two persons were marked as distinct.
+    UnmarkDistinct(DistinctPair),
 }
 
 impl Operation {
@@ -97,6 +151,8 @@ impl Operation {
                 old: new.clone(),
                 new: old.clone(),
             },
+            Operation::MarkDistinct(pair) => Operation::UnmarkDistinct(*pair),
+            Operation::UnmarkDistinct(pair) => Operation::MarkDistinct(*pair),
         }
     }
 }
@@ -139,6 +195,20 @@ mod tests {
             assert_ne!(&operation.inverse(), operation);
             assert_eq!(&operation.inverse().inverse(), operation);
         }
+    }
+
+    #[test]
+    fn distinct_pairs_are_canonical() {
+        let (a, b) = (PersonId::from_raw(4), PersonId::from_raw(2));
+        let pair = DistinctPair::new(a, b).unwrap();
+        assert_eq!(Some(pair), DistinctPair::new(b, a));
+        assert_eq!((pair.first(), pair.second()), (b, a));
+        assert_eq!(pair.other(a), Some(b));
+        assert_eq!(pair.other(PersonId::from_raw(9)), None);
+        assert!(DistinctPair::new(a, a).is_none());
+        let operation = Operation::MarkDistinct(pair);
+        assert_eq!(operation.inverse(), Operation::UnmarkDistinct(pair));
+        assert_eq!(operation.inverse().inverse(), operation);
     }
 
     #[test]

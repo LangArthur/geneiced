@@ -217,6 +217,8 @@ impl Localizer {
             CommandKind::DeleteEvent => msg::COMMAND_DELETE_EVENT,
             CommandKind::EditPlace => msg::COMMAND_EDIT_PLACE,
             CommandKind::EditEventType => msg::COMMAND_EDIT_EVENT_TYPE,
+            CommandKind::MergePersons => msg::COMMAND_MERGE_PERSONS,
+            CommandKind::MarkDistinct => msg::COMMAND_MARK_DISTINCT,
         })
     }
 

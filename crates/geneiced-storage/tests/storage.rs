@@ -6,12 +6,16 @@
 use std::path::Path;
 
 use futures_executor::block_on;
+use geneiced_core::delete::plan_delete;
+use geneiced_core::edit::{plan_add_parent, plan_link_parent};
 use geneiced_core::generator::{GeneratorConfig, generate};
+use geneiced_core::merge::{plan_mark_distinct, plan_merge};
 use geneiced_core::{
-    Date, Event, EventKind, EventPlace, FamilyTree, Language, Operation, ParentSlot, Participants,
-    Person, PersonId, Place, Settings, Sex, ThemePreference, TreeSettings,
+    Change, Date, Document, Event, EventKind, EventPlace, EventRef, FamilyTree, History, KindInput,
+    Language, Operation, ParentSlot, Participants, Person, PersonDraft, PersonId, Place,
+    PlaceInput, Settings, Sex, ThemePreference, TreeSettings,
 };
-use geneiced_storage::{Library, StorageError, TreeState, UnavailableReason};
+use geneiced_storage::{Library, StorageError, TreeState, UnavailableReason, pictures};
 
 fn person(id: PersonId, first: &str, last: &str, sex: Sex) -> Person {
     Person {
@@ -36,6 +40,7 @@ fn assert_same_tree(a: &FamilyTree, b: &FamilyTree) {
     assert_eq!(a.events, b.events);
     assert_eq!(a.places, b.places);
     assert_eq!(a.event_types, b.event_types);
+    assert_eq!(a.distinct_pairs, b.distinct_pairs);
 }
 
 /// Every record of `tree`, except its root person, as insert operations.
@@ -165,6 +170,102 @@ fn autosaved_changes_survive_reopening() {
 
     let reopened = library.open_tree(&id).unwrap();
     assert_same_tree(&reopened.tree, &expected);
+}
+
+#[test]
+fn edits_merges_and_deletions_are_saved() {
+    let dir = tempfile::tempdir().unwrap();
+    let library = library(dir.path());
+    let opened = library
+        .create_tree(
+            "Test",
+            person(PersonId::from_raw(0), "Ilda", "Corbel", Sex::Female),
+        )
+        .unwrap();
+    let id = opened.id.clone();
+    let autosaver = opened.autosaver;
+    let mut document = Document::new(opened.tree, History::DEFAULT_CAPACITY);
+    let root = document.tree().root();
+    let save = |applied: geneiced_core::Applied| {
+        block_on(autosaver.persist(applied.operations)).unwrap();
+    };
+
+    // Two records of the same grandfather, one of them with a picture.
+    let source = dir.path().join("portrait.png");
+    image::RgbImage::from_pixel(30, 30, image::Rgb([10, 120, 60]))
+        .save(&source)
+        .unwrap();
+    let picture = pictures::import_picture(&opened.pictures_dir, &source).unwrap();
+    let father = document.new_person_id();
+    let mut draft = PersonDraft::new(father, Sex::Male);
+    for change in [
+        Change::FirstNames("Odon".into()),
+        Change::LastName("Corbel".into()),
+        Change::Picture(Some(picture.clone())),
+        Change::Date(EventRef::Birth, "ABT 1860".parse().unwrap()),
+        Change::Place(EventRef::Birth, PlaceInput::New("Brumeval".into())),
+        Change::AddEvent(KindInput::NewCustom("Military service".into())),
+    ] {
+        document
+            .with_ids(|tree, ids| draft.apply(tree, ids, change))
+            .unwrap();
+    }
+    let command = plan_add_parent(document.tree(), root, &draft).unwrap();
+    save(document.execute(command).unwrap());
+    let grandfather = |document: &mut Document, child: PersonId| {
+        let id = document.new_person_id();
+        let mut draft = PersonDraft::new(id, Sex::Male);
+        document
+            .with_ids(|tree, ids| draft.apply(tree, ids, Change::LastName("Ardal".into())))
+            .unwrap();
+        let command = plan_add_parent(document.tree(), child, &draft).unwrap();
+        (id, document.execute(command).unwrap())
+    };
+    let mother_id = document.new_person_id();
+    let mother = PersonDraft::new(mother_id, Sex::Female);
+    let command = plan_add_parent(document.tree(), root, &mother).unwrap();
+    save(document.execute(command).unwrap());
+    let (first, applied) = grandfather(&mut document, father);
+    save(applied);
+    let (second, applied) = grandfather(&mut document, mother_id);
+    save(applied);
+    let (applied, _) = document
+        .edit(second, Change::Notes("Seen in the 1901 census.".into()))
+        .unwrap()
+        .unwrap();
+    save(applied);
+    let command = plan_mark_distinct(document.tree(), first, mother_id)
+        .unwrap()
+        .unwrap();
+    save(document.execute(command).unwrap());
+    let command = plan_merge(document.tree(), first, second).unwrap();
+    save(document.execute(command).unwrap());
+    // The merged grandfather is an ancestor through both parents now.
+    assert_eq!(document.tree().children(first).len(), 2);
+    assert!(plan_link_parent(document.tree(), first, root).is_err());
+
+    let place = document.tree().places().next().unwrap().id;
+    let (applied, _) = document
+        .edit(
+            father,
+            Change::RenamePlace(place, "Brumeval-sur-Mer".into()),
+        )
+        .unwrap()
+        .unwrap();
+    save(applied);
+    let command = plan_delete(document.tree(), mother_id).unwrap();
+    save(document.execute(command).unwrap());
+    block_on(autosaver.flush()).unwrap();
+    let expected = document.tree().clone();
+    assert_eq!(expected.person_count(), 3);
+    drop(autosaver);
+
+    let reopened = library.open_tree(&id).unwrap();
+    assert_same_tree(&reopened.tree, &expected);
+    let father = reopened.tree.person(father).unwrap();
+    assert_eq!(father.picture.as_ref(), Some(&picture));
+    assert!(pictures::thumbnail_path(&reopened.pictures_dir, &picture).is_file());
+    assert_eq!(reopened.tree.event_types().count(), 1);
 }
 
 #[test]

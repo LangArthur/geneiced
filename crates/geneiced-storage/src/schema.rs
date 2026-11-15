@@ -28,7 +28,7 @@ impl Schema {
 /// "GENT": a Geneiced tree.
 pub(crate) const TREE: Schema = Schema {
     application_id: 0x4745_4E54,
-    migrations: &[TREE_V1, TREE_V2],
+    migrations: &[TREE_V1, TREE_V2, TREE_V3],
 };
 
 /// "GENL": the library of a user (settings and last opened tree).
@@ -113,6 +113,20 @@ CREATE TABLE tree_setting (
     key TEXT PRIMARY KEY NOT NULL,
     value TEXT NOT NULL
 ) STRICT, WITHOUT ROWID;
+"#;
+
+/// Pairs of persons the user marked as not being the same person, so that
+/// they are no longer suspected duplicates. `person_a` is the smaller
+/// identifier.
+const TREE_V3: &str = r#"
+CREATE TABLE distinct_pair (
+    person_a INTEGER NOT NULL REFERENCES person (id),
+    person_b INTEGER NOT NULL REFERENCES person (id),
+    PRIMARY KEY (person_a, person_b),
+    CHECK (person_a < person_b)
+) STRICT, WITHOUT ROWID;
+
+CREATE INDEX distinct_pair_by_b ON distinct_pair (person_b);
 "#;
 
 const LIBRARY_V1: &str = r#"
@@ -305,7 +319,7 @@ mod tests {
             .unwrap();
 
         migrate(&mut connection, &TREE, &path).unwrap();
-        assert_eq!(version(&connection), 2);
+        assert_eq!(version(&connection), TREE.version());
         let name: String = connection
             .query_row("SELECT name FROM tree", [], |row| row.get(0))
             .unwrap();
@@ -314,6 +328,13 @@ mod tests {
             .execute(
                 "INSERT INTO tree_setting (key, value) VALUES ('max_generations', '5')",
                 [],
+            )
+            .unwrap();
+        connection
+            .execute_batch(
+                "INSERT INTO person (id, last_name, sex, profession, notes)
+                 VALUES (2, 'Corbel', 'F', '', '');
+                 INSERT INTO distinct_pair (person_a, person_b) VALUES (1, 2);",
             )
             .unwrap();
         let backup = Connection::open(dir.path().join("tree.sqlite.v1.bak")).unwrap();

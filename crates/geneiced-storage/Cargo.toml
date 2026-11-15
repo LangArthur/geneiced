@@ -11,6 +11,7 @@ publish.workspace = true
 [dependencies]
 futures-channel.workspace = true
 geneiced-core.workspace = true
+image.workspace = true
 rusqlite.workspace = true
 thiserror.workspace = true
 tracing.workspace = true

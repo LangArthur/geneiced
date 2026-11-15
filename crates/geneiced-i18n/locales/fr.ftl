@@ -149,6 +149,8 @@ error-no-data-directory = le dossier des données utilisateur est introuvable
 error-tree-not-found = cet arbre n’existe plus
 error-save-failed = des modifications précédentes n’ont pas pu être écrites sur le disque
 error-interrupted = l’opération a été interrompue
+error-unsupported-picture = { $path } n’est pas une image PNG ou JPEG
+error-picture-too-large = { $path } est trop volumineux pour une photo de profil
 tree-unavailable-newer-format = créé par une version plus récente de Geneiced
 tree-unavailable-wrong-file-type = ce n’est pas un fichier Geneiced
 tree-unavailable-unreadable = le fichier ne peut pas être lu
@@ -164,6 +166,8 @@ command-edit-event = modification d’un événement
 command-delete-event = suppression d’un événement
 command-edit-place = modification d’un lieu
 command-edit-event-type = modification d’un type d’événement
+command-merge-persons = fusion
+command-mark-distinct = marquage comme personnes différentes
 
 ## Dates
 

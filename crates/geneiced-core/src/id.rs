@@ -120,6 +120,29 @@ impl IdAllocator {
     }
 }
 
+/// Hands out new identifiers while a change is planned against a tree. See
+/// [`FamilyTree::with_ids`](crate::tree::FamilyTree::with_ids).
+#[derive(Debug)]
+pub struct Ids<'a>(pub(crate) &'a mut IdAllocator);
+
+impl Ids<'_> {
+    pub fn person(&mut self) -> PersonId {
+        self.0.person()
+    }
+
+    pub fn event(&mut self) -> EventId {
+        self.0.event()
+    }
+
+    pub fn place(&mut self) -> PlaceId {
+        self.0.place()
+    }
+
+    pub fn event_type(&mut self) -> EventTypeId {
+        self.0.event_type()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

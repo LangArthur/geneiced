@@ -150,6 +150,8 @@ error-no-data-directory = the user data folder cannot be found
 error-tree-not-found = this tree no longer exists
 error-save-failed = earlier changes could not be written to disk
 error-interrupted = the operation was interrupted
+error-unsupported-picture = { $path } is not a PNG or JPEG picture
+error-picture-too-large = { $path } is too large for a profile picture
 tree-unavailable-newer-format = created by a newer version of Geneiced
 tree-unavailable-wrong-file-type = not a Geneiced file
 tree-unavailable-unreadable = the file cannot be read
@@ -165,6 +167,8 @@ command-edit-event = event update
 command-delete-event = event deletion
 command-edit-place = place update
 command-edit-event-type = event type update
+command-merge-persons = merge
+command-mark-distinct = marking as different persons
 
 ## Dates
 

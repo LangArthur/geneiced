@@ -1,5 +1,6 @@
 //! SQLite storage of Geneiced: the library of trees, versioned schemas with
-//! automatic migrations, and the autosave worker.
+//! automatic migrations, the autosave worker, and the profile pictures copied
+//! into each tree.
 //!
 //! Each tree is one SQLite database file, written in write-ahead-log mode
 //! with full synchronisation: every change is committed in its own
@@ -8,6 +9,7 @@
 mod autosave;
 mod error;
 mod library;
+pub mod pictures;
 mod schema;
 mod tree_file;
 

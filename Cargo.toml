@@ -11,7 +11,7 @@ members = [
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.90"
+rust-version = "1.92"
 license = "MIT"
 repository = "https://github.com/LangArthur/geneiced"
 publish = false
@@ -27,6 +27,8 @@ futures-channel = "0.3"
 futures-executor = "0.3"
 iced = { version = "0.14", default-features = false }
 iced_test = "0.14"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+rfd = "0.18"
 rusqlite = { version = "0.42", features = ["bundled"] }
 sys-locale = "0.3"
 tempfile = "3.27"

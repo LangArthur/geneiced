@@ -39,6 +39,10 @@ pub enum StorageError {
     WorkerStopped,
     #[error("the operation was interrupted before it completed")]
     Interrupted,
+    #[error("{0} is not a PNG or JPEG picture")]
+    UnsupportedPicture(PathBuf),
+    #[error("{0} is too large for a profile picture")]
+    PictureTooLarge(PathBuf),
 }
 
 impl StorageError {

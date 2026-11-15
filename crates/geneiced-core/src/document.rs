@@ -1,7 +1,8 @@
 //! An open tree with its undo history: the single entry point for edits.
 
+use crate::edit::{Change, ChangeEffect, EditError, plan_edit};
 use crate::history::{Command, CommandKind, History};
-use crate::id::{EventId, EventTypeId, PersonId, PlaceId};
+use crate::id::{EventId, EventTypeId, Ids, PersonId, PlaceId};
 use crate::operation::Operation;
 use crate::tree::{FamilyTree, ModelError};
 
@@ -54,6 +55,26 @@ impl Document {
 
     pub fn new_event_type_id(&mut self) -> EventTypeId {
         self.tree.new_event_type_id()
+    }
+
+    /// Runs `plan` with read access to the tree and an allocator of new
+    /// identifiers. See [`FamilyTree::with_ids`].
+    pub fn with_ids<R>(&mut self, plan: impl FnOnce(&FamilyTree, &mut Ids<'_>) -> R) -> R {
+        self.tree.with_ids(plan)
+    }
+
+    /// Applies a change to a person of the tree, as one undoable command.
+    /// Returns `None` when the change does not modify anything.
+    pub fn edit(
+        &mut self,
+        person: PersonId,
+        change: Change,
+    ) -> Result<Option<(Applied, ChangeEffect)>, EditError> {
+        let planned = self.with_ids(|tree, ids| plan_edit(tree, ids, person, change))?;
+        let Some((command, effect)) = planned else {
+            return Ok(None);
+        };
+        Ok(Some((self.execute(command)?, effect)))
     }
 
     /// Applies a command and records it in the history.

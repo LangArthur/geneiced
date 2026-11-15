@@ -3,9 +3,9 @@
 use std::path::Path;
 
 use geneiced_core::{
-    CustomEventType, Date, Event, EventId, EventKind, EventPlace, EventTypeId, FamilyTree,
-    Operation, ParentSlot, Participants, Person, PersonId, PictureFile, Place, PlaceId, Sex,
-    TreeParts, TreeSettings,
+    CustomEventType, Date, DistinctPair, Event, EventId, EventKind, EventPlace, EventTypeId,
+    FamilyTree, Operation, ParentSlot, Participants, Person, PersonId, PictureFile, Place, PlaceId,
+    Sex, TreeParts, TreeSettings,
 };
 use rusqlite::{Connection, OpenFlags, OptionalExtension, Transaction, params};
 
@@ -124,6 +124,9 @@ pub(crate) fn write_new(connection: &mut Connection, tree: &FamilyTree) -> Resul
     for event in &parts.events {
         insert_event(&transaction, event)?;
     }
+    for pair in &parts.distinct_pairs {
+        insert_distinct_pair(&transaction, *pair)?;
+    }
     transaction.execute(
         "INSERT INTO tree (id, name, root_person_id) VALUES (1, ?1, ?2)",
         params![parts.name, tree.root().raw()],
@@ -196,7 +199,23 @@ fn apply_one(tx: &Transaction<'_>, operation: &Operation) -> Result<()> {
             )?,
             "update event type",
         ),
+        Operation::MarkDistinct(pair) => insert_distinct_pair(tx, *pair),
+        Operation::UnmarkDistinct(pair) => expect_one(
+            tx.execute(
+                "DELETE FROM distinct_pair WHERE person_a = ?1 AND person_b = ?2",
+                params![pair.first().raw(), pair.second().raw()],
+            )?,
+            "unmark distinct persons",
+        ),
     }
+}
+
+fn insert_distinct_pair(tx: &Transaction<'_>, pair: DistinctPair) -> Result<()> {
+    tx.execute(
+        "INSERT INTO distinct_pair (person_a, person_b) VALUES (?1, ?2)",
+        params![pair.first().raw(), pair.second().raw()],
+    )?;
+    Ok(())
 }
 
 /// The database must mirror the in-memory tree exactly: a write that does not
@@ -388,6 +407,19 @@ pub(crate) fn load(connection: &Connection) -> Result<FamilyTree> {
     }
 
     parts.events = load_events(connection)?;
+
+    let mut statement = connection.prepare("SELECT person_a, person_b FROM distinct_pair")?;
+    let mut rows = statement.query([])?;
+    while let Some(row) = rows.next()? {
+        let (a, b) = (
+            PersonId::from_raw(row.get(0)?),
+            PersonId::from_raw(row.get(1)?),
+        );
+        let pair = DistinctPair::new(a, b).ok_or_else(|| {
+            StorageError::Corrupted(format!("{a} is marked distinct from itself"))
+        })?;
+        parts.distinct_pairs.push(pair);
+    }
     Ok(FamilyTree::from_parts(parts)?)
 }
 

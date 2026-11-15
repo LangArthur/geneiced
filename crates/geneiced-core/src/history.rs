@@ -16,6 +16,8 @@ pub enum CommandKind {
     DeleteEvent,
     EditPlace,
     EditEventType,
+    MergePersons,
+    MarkDistinct,
 }
 
 /// One user action: a group of operations that is done and undone as a whole.
