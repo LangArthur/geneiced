@@ -45,7 +45,7 @@ This file is the source of truth for requirements. Decisions taken during implem
 - Adding children or partners: only parents can be added in v1.
 - When deleting a person, re-attaching the persons linked to them to someone else instead of deleting their ancestors (V2).
 - GEDCOM 7 import.
-- Heredis `.hmwsav` import.
+- Heredis import: `.heredis` databases of schema 713 (Heredis PC 20.2) and `.hmwsav` archives (the `.heredis` file, its backup and the media). See `docs/heredis-format.md`.
 
 # Glossary
 

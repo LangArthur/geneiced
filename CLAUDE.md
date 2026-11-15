@@ -58,6 +58,18 @@ Answers from the user (2026-11-15, milestone 7):
 - **Sources**: one GEDCOM source record (`SOUR` with its text as `TITL`) per distinct source text, cited by every event using it.
 - **Export page**: a simple form: title, a line saying the whole tree is exported with no filtering (living persons included), what the export holds (persons, families, events, sources, pictures), the format choice and an Export… button opening the save dialog; a notification gives the outcome.
 
+Answers from the user (2026-11-15, Heredis import research; the import is not scheduled):
+
+- **Scope**: `.heredis` databases of schema 713 (Heredis PC 20.2, the user's tree) and `.hmwsav` archives (the `.heredis` file, its `.bak` and the media). Other schema versions are refused; handling several is left to a later geneiced version. The format is described in `docs/heredis-format.md`.
+- **Waits for other work**: persons who are not ancestors of the root (siblings and descendants support); marriages, the other union events and a person's other unions (a marriage rework that keeps civil and religious marriages apart); persons linked to events and shared events (an event rework adding persons to events); noble titles (a noble status). The event description fields will also be reworked to hold as much as possible; until then, a field with no geneiced equivalent goes into the description.
+- **Event types**: Heredis types other than birth, baptism, death and the marriages become custom types with their French Heredis names.
+- **Dates**: `CAL` and `EST` become About, `FROM … TO` Between. Julian and French republican dates with a day are converted to Gregorian; year-only Julian dates keep their year. A date that cannot be read must be shown to the user, so that every partly failed import can be fixed by hand (how: open).
+- **Places**: one place record per Heredis place, named "Ville, Département, Pays"; region, INSEE code and coordinates are dropped.
+- **Sources**: an event's source text is built from the Heredis source's title, document, archive reference (cote, archivage), URL and date, with its note and transcription.
+- **Names**: first names split on spaces as Heredis shows them (regnal numbers such as "1er" included), nicknames split on commas, alternate names kept as nicknames until their types are known, name prefixes in the person's notes.
+- **Profile picture**: the media marked as main picture, else the first linked picture; its file is read from its stored path, else from the `Media` folder beside the `.heredis` file, else from the thumbnail stored in the database; else no picture.
+- **Information not imported**: idea of a "leftover" file keeping everything the import does not use, so that nothing is lost (open).
+
 Technical decisions:
 
 - **Workspace**: an extra library crate `geneiced-i18n` holds localisation (Fluent files embedded with `include_str!`, typed message ids in `msg`, generated from `en.ftl`). Tests check that both languages define exactly the same messages and that every message formats. `geneiced-layout` (milestone 2) holds the tree view layout and the camera; `geneiced-gedcom` (milestone 7) writes GEDCOM 7 files and GEDZIP archives.
@@ -117,3 +129,4 @@ Technical decisions:
 - [x] Milestone 5, fan chart (2026-11-15): a 360° fan around the selected person in the family tree page (Tree view / Fan chart toolbar buttons), sharing the generation limit, search, Fit and Root person; rotated texts by ring, cached geometry drawn through a camera transformation, hover cards, double-click selection, context menus, repeated-node markers, badges, empty cells offering Add parent.
 - [x] Milestone 6, statistics and relationship calculator (2026-11-15): statistics page (overview, data quality, ancestors by generation with completeness and pedigree collapse, ages by sex and century, longest lives, most frequent names, places and professions); relationship calculator (blood ties through every common ancestor with disjoint lines, full or half, in-laws, chain diagram, English and French names).
 - [x] Milestone 7, GEDCOM 7 export (2026-11-15): crate `geneiced-gedcom` (whole tree, families from parent slots and shared events, source records, header, escaping), GEDZIP with the profile pictures, atomic file writes; export page (contents, format choice, save dialog, background export, notifications) in English and French. The placeholder page and its message are gone: every page of v1 exists.
+- [ ] Heredis import (not scheduled): format of schema 713 studied (`docs/heredis-format.md`) and decisions taken (see above); waits for the siblings and descendants support and for the marriage, event and noble-status reworks.
