@@ -7,6 +7,7 @@
 //! | married name | a second `NAME` of `TYPE MARRIED` |
 //! | sex | `SEX M`, `F` or `U` |
 //! | profession | `OCCU` |
+//! | title of nobility | `TITL` (a noble person with an unknown title has none) |
 //! | notes | `NOTE` |
 //! | profile picture | `OBJE` record (GEDZIP only) |
 //! | a person's parents | `FAM` record: first slot `HUSB`, second slot `WIFE`, whatever their sex |
@@ -124,6 +125,9 @@ impl<'t> Writer<'_, 't> {
         );
         if !person.profession.trim().is_empty() {
             self.lines.line(1, "OCCU", person.profession.trim());
+        }
+        if let Some(title) = person.title().map(str::trim).filter(|t| !t.is_empty()) {
+            self.lines.line(1, "TITL", title);
         }
         for event in self.plan.individual_events(person.id) {
             self.event(event);

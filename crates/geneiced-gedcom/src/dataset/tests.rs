@@ -67,6 +67,7 @@ fn a_tree_is_written_whole() {
 2 GIVN Marie
 2 SURN Martin
 1 SEX F
+1 TITL Dame de Brumeval
 1 DEAT Y
 2 SOUR @S2@
 1 FAMS @F1@

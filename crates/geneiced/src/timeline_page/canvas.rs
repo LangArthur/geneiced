@@ -16,6 +16,7 @@ use iced::widget::canvas::{Action, Event, Frame, Geometry, Path, Program, Stroke
 use iced::{Color, Pixels, Point, Rectangle, Renderer, Size, Theme, alignment, mouse, window};
 
 use super::{Detail, Message, Placement, metrics};
+use crate::click::PendingClick;
 use crate::theme::{self, TreeColors};
 
 /// Zoom factor of one wheel notch.
@@ -52,6 +53,8 @@ pub struct CanvasState {
     hovered: Option<usize>,
     /// Last pointer position while the timeline is dragged.
     drag: Option<Point>,
+    /// A press on an event that opens its card if it is a click.
+    click: Option<PendingClick<usize>>,
 }
 
 impl TimelineCanvas<'_> {
@@ -130,6 +133,7 @@ impl Program<Message> for TimelineCanvas<'_> {
         if state.revision != self.revision {
             state.revision = self.revision;
             state.hovered = None;
+            state.click = None;
         }
         // Checked on window events only, so that no pointer event is lost.
         if matches!(event, Event::Window(_)) && state.size != Some(bounds.size()) {
@@ -141,6 +145,7 @@ impl Program<Message> for TimelineCanvas<'_> {
                 if let Some(last) = state.drag {
                     let position = cursor.position()?;
                     state.drag = Some(position);
+                    state.click = state.click.and_then(|click| click.moved(position));
                     let delta = position - last;
                     return Some(Action::publish(Message::Pan(delta)).and_capture());
                 }
@@ -158,13 +163,20 @@ impl Program<Message> for TimelineCanvas<'_> {
                 Some(Action::publish(Message::Hover(None)))
             }
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
-                cursor.position_in(bounds)?;
+                let position = cursor.position_in(bounds)?;
                 state.drag = cursor.position();
+                state.click = state
+                    .drag
+                    .zip(self.entry_at(position, bounds))
+                    .map(|(origin, index)| PendingClick::new(origin, index));
                 Some(Action::publish(Message::Pressed).and_capture())
             }
             Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
                 state.drag.take()?;
-                Some(Action::capture())
+                Some(match state.click.take() {
+                    Some(click) => Action::publish(Message::OpenCard(click.target())).and_capture(),
+                    None => Action::capture(),
+                })
             }
             Event::Mouse(mouse::Event::WheelScrolled { delta }) => {
                 let position = cursor.position_in(bounds)?;

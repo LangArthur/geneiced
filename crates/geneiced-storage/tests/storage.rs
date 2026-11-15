@@ -76,12 +76,14 @@ fn a_created_tree_reopens_identically() {
         last_name: "Valbrume".into(),
         nicknames: vec!["Zéphy".into()],
         sex: Sex::Female,
+        noble_title: Some("Comtesse de Brumeval".into()),
         ..Person::new(PersonId::from_raw(0))
     };
     let opened = library.create_tree(" Valbrume family ", root).unwrap();
     assert_eq!(opened.tree.name(), "Valbrume family");
     let root = opened.tree.person(opened.tree.root()).unwrap().clone();
     assert_eq!(root.first_names, ["Zéphyrine", "Aube"]);
+    assert_eq!(root.title(), Some("Comtesse de Brumeval"));
     assert!(opened.pictures_dir.is_dir());
     let id = opened.id.clone();
     let tree = opened.tree.clone();
@@ -141,7 +143,11 @@ fn autosaved_changes_survive_reopening() {
     };
     let batches = vec![
         vec![
-            Operation::InsertPerson(person(father, "Odon", "Corbel", Sex::Male)),
+            Operation::InsertPerson(Person {
+                // Noble with an unknown title.
+                noble_title: Some(String::new()),
+                ..person(father, "Odon", "Corbel", Sex::Male)
+            }),
             Operation::SetParent {
                 child: root,
                 slot: ParentSlot::First,

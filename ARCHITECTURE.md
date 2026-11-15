@@ -65,6 +65,7 @@ This file is the source of truth for requirements. Decisions taken during implem
 - Nicknames: zero or more.
 - Sex: male, female or unknown. Displayed as H / F / Inconnu in French and M / F / Unknown in English.
 - Profession: a single free-text field.
+- Nobility: whether the person is noble, and then their title of nobility (free text, possibly unknown).
 - Profile picture: optional. See [Pictures](#pictures).
 - Notes: plain text.
 - Birth, baptism, death and other facts are stored as [events](#events).
@@ -78,6 +79,7 @@ This file is the source of truth for requirements. Decisions taken during implem
   - the second slot is drawn on the mother's side and gets Sosa number 2n + 1.
 - Slot assignment: a male parent takes the first slot and a female parent the second, when that slot is free. Otherwise (same sex as the other parent, or unknown sex), the parent takes the slot still available, the first one if both are free.
 - If a parent's sex changes later and the slot matching the new sex is free, the parent moves to it.
+- In a couple of parents made of a man and a woman, the man is always in the first slot (drawn on the left). Any edit that would leave the woman in the first slot (a sex change, a new parent, a merge) swaps the two parents in the same action.
 - Couples: the two parents of a person are linked as a couple.
 - Divorces, remarriages and partners who are not in the tree are recorded only as events on the person, with the other spouse described in the event's text.
 - A person can never be their own ancestor. Any edit that would create such a cycle (for example copying a person's own descendant as their parent, or merging a person with one of their ancestors) is refused, not just warned about, because the tree could not be drawn.
@@ -196,18 +198,16 @@ Each person in the tree is shown as a summary card with:
 
 ## Full card
 
-- Hovering a summary card opens the person's full card after a short delay. The full card stays open while the pointer is over it, so its links can be clicked. Escape closes it.
+- Hovering a summary card opens the person's full card after a short delay; clicking it opens the full card at once. The full card stays open while the pointer is over it, so its links can be clicked. Escape closes it.
 - The full card is also where a person is edited: its fields can be modified directly, with no separate edit mode. Once the user starts editing, the card stays open until Escape or a click outside it, even if the pointer leaves it.
 - A change is saved when the field loses focus or Enter is pressed. Each saved change is one undoable action.
 - Contents:
-  - all names (first names, last name, married name, nicknames);
-  - profile picture (the person's own or the default);
-  - date and place of birth, date and place of death;
-  - profession;
-  - relationships: parents, children and partner. Clicking one makes that person the selected person and centres the tree on them;
-  - list of events, each with its type, date, place, description and source;
+  - the name, the title of nobility and the sex in the header, with the profile picture (the person's own or the default);
+  - data warnings, if any;
+  - all names, in this order: last name, married name and sex, first names, nicknames; then the profession, and a "Noble" tick that shows the title field;
+  - the birth, the other events and the death in chronological order: the birth first, then the events by date (undated ones last), then the death, then events dated after the death (such as a burial). Each event has its type, date, place, description and source; the list adding an event comes after them;
   - notes;
-  - data warnings, if any.
+  - relationships: parents, children and partner. Clicking one makes that person the selected person and centres the tree on them.
 
 ## Navigation
 
@@ -256,7 +256,7 @@ Each person in the tree is shown as a summary card with:
 - Only events with an exact date (day, month and year) are placed. Events with a vague or unknown date are not shown.
 - Events are filtered by type: the user chooses which event types (built-in and custom) are shown.
 - The timeline moves like the tree: click and hold to pan. A fit-to-screen option shows the whole range.
-- Hovering an event shows a card. The card links to the family tree page, centred on the person concerned.
+- Hovering an event shows a card, after a short delay; clicking it shows the card at once. The card links to the family tree page, centred on the person concerned.
 
 # Statistics page
 
@@ -294,6 +294,9 @@ Each person in the tree is shown as a summary card with:
 | Escape | Close the open card (for example a person's full card) |
 | Tab | Move the focus to the next field of a form or card (for example from "first name" to "last name") |
 | Shift+Tab | Move the focus to the previous field |
+| Ctrl+C | Copy the selected text |
+
+Texts showing data (names, titles, dates, places, descriptions, sources, relationship sentences, ranked names...) can be selected with the pointer: drag to select, double-click for a word, triple-click for the whole text.
 
 # Localisation
 

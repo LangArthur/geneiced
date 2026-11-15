@@ -426,3 +426,173 @@ fn an_existing_person_can_become_a_parent_again() {
         Some(EditError::Cycle)
     );
 }
+
+#[test]
+fn the_noble_status_carries_a_title() {
+    let mut document = document();
+    edit(&mut document, 1, Change::Noble(true)).unwrap();
+    let person = document.tree().person(id(1)).unwrap();
+    assert!(person.is_noble());
+    assert_eq!(person.title(), None);
+
+    let applied = edit(&mut document, 1, Change::Title(" Comtesse ".into())).unwrap();
+    assert_eq!(applied.kind, CommandKind::EditPerson);
+    assert_eq!(
+        document.tree().person(id(1)).unwrap().title(),
+        Some("Comtesse")
+    );
+    // Ticking again keeps the title.
+    assert!(edit(&mut document, 1, Change::Noble(true)).is_none());
+
+    // Leaving the nobility clears the title; undo restores it.
+    edit(&mut document, 1, Change::Noble(false)).unwrap();
+    assert_eq!(document.tree().person(id(1)).unwrap().noble_title, None);
+    document.undo().unwrap();
+    assert_eq!(
+        document.tree().person(id(1)).unwrap().title(),
+        Some("Comtesse")
+    );
+}
+
+/// Adds a woman (the returned person) as the second parent of the root.
+fn add_mother(document: &mut Document) -> PersonId {
+    let mother = document.new_person_id();
+    let draft = PersonDraft::new(mother, Sex::Female);
+    let command = plan_add_parent(document.tree(), id(1), &draft).unwrap();
+    document.execute(command).unwrap();
+    mother
+}
+
+#[test]
+fn swapping_the_sexes_of_a_couple_keeps_the_man_on_the_left() {
+    let mut document = document();
+    let mother = add_mother(&mut document);
+    let slots = |document: &Document| {
+        let parents = document.tree().parents(id(1));
+        (parents.first, parents.second)
+    };
+    assert_eq!(slots(&document), (Some(id(2)), Some(mother)));
+
+    // Two women: their order is kept.
+    edit(&mut document, 2, Change::Sex(Sex::Female)).unwrap();
+    assert_eq!(slots(&document), (Some(id(2)), Some(mother)));
+    // The second becomes a man: he moves to the left, in the same action.
+    edit(&mut document, mother.raw(), Change::Sex(Sex::Male)).unwrap();
+    assert_eq!(slots(&document), (Some(mother), Some(id(2))));
+    document.undo().unwrap();
+    assert_eq!(slots(&document), (Some(id(2)), Some(mother)));
+    assert_eq!(
+        document.tree().person(mother).unwrap().sex,
+        Sex::Female,
+        "the sex change and the swap are one action"
+    );
+}
+
+#[test]
+fn a_man_added_beside_a_woman_on_the_left_takes_her_slot() {
+    let mut document = document();
+    let mother = add_mother(&mut document);
+    // The father leaves and the mother is alone on the left, as an older
+    // version could leave her.
+    document
+        .execute(Command::new(
+            CommandKind::EditPerson,
+            vec![
+                Operation::SetParent {
+                    child: id(1),
+                    slot: ParentSlot::First,
+                    old: Some(id(2)),
+                    new: None,
+                },
+                Operation::SetParent {
+                    child: id(1),
+                    slot: ParentSlot::Second,
+                    old: Some(mother),
+                    new: None,
+                },
+                Operation::SetParent {
+                    child: id(1),
+                    slot: ParentSlot::First,
+                    old: None,
+                    new: Some(mother),
+                },
+            ],
+        ))
+        .unwrap();
+
+    let father = document.new_person_id();
+    let draft = PersonDraft::new(father, Sex::Male);
+    document
+        .execute(plan_add_parent(document.tree(), id(1), &draft).unwrap())
+        .unwrap();
+    let parents = document.tree().parents(id(1));
+    assert_eq!(
+        (parents.first, parents.second),
+        (Some(father), Some(mother))
+    );
+
+    // The same when an existing man becomes the parent.
+    document.undo().unwrap();
+    let command = plan_link_parent(document.tree(), id(1), id(2)).unwrap();
+    document.execute(command).unwrap();
+    let parents = document.tree().parents(id(1));
+    assert_eq!((parents.first, parents.second), (Some(id(2)), Some(mother)));
+}
+
+#[test]
+fn the_life_lists_events_between_the_birth_and_the_death() {
+    let owner = id(1);
+    let dated = |raw: i64, kind: EventKind, text: &str| Event {
+        date: if text.is_empty() {
+            Date::Unknown
+        } else {
+            date(text)
+        },
+        ..Event::new(EventId::from_raw(raw), kind, Participants::Single(owner))
+    };
+    let custom = EventKind::Custom(EventTypeId::from_raw(1));
+    let burial = dated(1, custom, "1901-03-16");
+    let undated = dated(2, EventKind::Marriage, "");
+    let marriage = dated(3, EventKind::Marriage, "1872");
+    let death = dated(4, EventKind::Death, "1901-03-14");
+    let baptism = dated(5, EventKind::Baptism, "1850");
+    let birth = dated(6, EventKind::Birth, "1850");
+    let record = PersonRecord {
+        person: Person::new(owner),
+        // In the order they were added, as in the add-parent form.
+        events: vec![
+            burial.clone(),
+            undated.clone(),
+            marriage.clone(),
+            death,
+            baptism.clone(),
+            birth,
+        ],
+    };
+    assert_eq!(
+        record.life(),
+        [
+            LifeEntry::Birth,
+            LifeEntry::Event(&baptism),
+            LifeEntry::Event(&marriage),
+            LifeEntry::Event(&undated),
+            LifeEntry::Death,
+            LifeEntry::Event(&burial),
+        ]
+    );
+
+    // Without a death date, every event comes before the death.
+    let record = PersonRecord {
+        person: Person::new(owner),
+        events: vec![burial.clone(), undated.clone()],
+    };
+    assert_eq!(
+        record.life(),
+        [
+            LifeEntry::Birth,
+            LifeEntry::Event(&burial),
+            LifeEntry::Event(&undated),
+            LifeEntry::Death,
+        ]
+    );
+}

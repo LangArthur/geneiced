@@ -38,6 +38,7 @@ use iced::{
 use super::canvas::{draw_duplicate_badge, draw_pill, draw_warning_badge, zoom_message};
 use super::labels::{BOLD, fit};
 use super::{Message, layout_size};
+use crate::click::PendingClick;
 use crate::theme::{self, TreeColors};
 
 /// Sizes of the fan chart texts and marks, in layout units.
@@ -733,6 +734,8 @@ pub struct FanCanvasState {
     /// Last pointer position while the fan is dragged.
     drag: Option<Point>,
     last_click: Option<Click>,
+    /// A press on a cell that opens its full card if it is a click.
+    click: Option<PendingClick<NodeId>>,
 }
 
 impl FanCanvas<'_> {
@@ -805,6 +808,7 @@ impl Program<Message> for FanCanvas<'_> {
             state.revision = self.revision;
             state.hovered = None;
             state.last_click = None;
+            state.click = None;
         }
         // Checked on window events only, so that no pointer event is lost.
         if matches!(event, Event::Window(_)) && state.size != Some(bounds.size()) {
@@ -816,6 +820,7 @@ impl Program<Message> for FanCanvas<'_> {
                 if let Some(last) = state.drag {
                     let position = cursor.position()?;
                     state.drag = Some(position);
+                    state.click = state.click.and_then(|click| click.moved(position));
                     return Some(Action::publish(Message::Pan(position - last)).and_capture());
                 }
                 self.publish_hover(state, cursor, bounds)
@@ -847,13 +852,22 @@ impl Program<Message> for FanCanvas<'_> {
                 }
                 let click = Click::new(position, mouse::Button::Left, state.last_click);
                 state.last_click = Some(click);
+                let node = match self.hit_at(position, bounds) {
+                    Some(FanHit::Node(node)) => Some(node),
+                    _ => None,
+                };
                 if click.kind() == Kind::Double
-                    && let Some(FanHit::Node(node)) = self.hit_at(position, bounds)
+                    && let Some(node) = node
                 {
                     state.drag = None;
+                    state.click = None;
                     return Some(Action::publish(Message::SelectNode(node)).and_capture());
                 }
                 state.drag = cursor.position();
+                state.click = state
+                    .drag
+                    .zip(node)
+                    .map(|(origin, node)| PendingClick::new(origin, node));
                 Some(Action::publish(Message::Pressed).and_capture())
             }
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right)) => {
@@ -863,11 +877,15 @@ impl Program<Message> for FanCanvas<'_> {
                     FanHit::Empty(slot) => Message::EmptySlotMenu { slot, position },
                 };
                 state.drag = None;
+                state.click = None;
                 Some(Action::publish(message).and_capture())
             }
             Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
                 state.drag.take()?;
-                Some(Action::capture())
+                Some(match state.click.take() {
+                    Some(click) => Action::publish(Message::OpenCard(click.target())).and_capture(),
+                    None => Action::capture(),
+                })
             }
             Event::Mouse(mouse::Event::WheelScrolled { delta }) => {
                 let position = cursor.position_in(bounds)?;

@@ -18,6 +18,7 @@ use iced::{
 use super::labels::{BOLD, Labels};
 use super::metrics;
 use super::{Message, layout_size};
+use crate::click::PendingClick;
 use crate::pictures::Pictures;
 use crate::theme::{self, TreeColors};
 
@@ -58,6 +59,8 @@ pub struct CanvasState {
     /// Last pointer position while the tree is dragged.
     drag: Option<Point>,
     last_click: Option<Click>,
+    /// A press on a card that opens its full card if it is a click.
+    click: Option<PendingClick<NodeId>>,
 }
 
 impl TreeCanvas<'_> {
@@ -148,6 +151,7 @@ impl Program<Message> for TreeCanvas<'_> {
             state.revision = self.revision;
             state.hovered = None;
             state.last_click = None;
+            state.click = None;
         }
         // Checked on window events only, so that no pointer event is lost.
         if matches!(event, Event::Window(_)) && state.size != Some(bounds.size()) {
@@ -159,6 +163,7 @@ impl Program<Message> for TreeCanvas<'_> {
                 if let Some(last) = state.drag {
                     let position = cursor.position()?;
                     state.drag = Some(position);
+                    state.click = state.click.and_then(|click| click.moved(position));
                     let delta = position - last;
                     return Some(Action::publish(Message::Pan(delta)).and_capture());
                 }
@@ -182,24 +187,34 @@ impl Program<Message> for TreeCanvas<'_> {
                 }
                 let click = Click::new(position, mouse::Button::Left, state.last_click);
                 state.last_click = Some(click);
+                let node = self.node_at(position, bounds);
                 if click.kind() == Kind::Double
-                    && let Some(node) = self.node_at(position, bounds)
+                    && let Some(node) = node
                 {
                     state.drag = None;
+                    state.click = None;
                     return Some(Action::publish(Message::SelectNode(node)).and_capture());
                 }
                 state.drag = cursor.position();
+                state.click = state
+                    .drag
+                    .zip(node)
+                    .map(|(origin, node)| PendingClick::new(origin, node));
                 Some(Action::publish(Message::Pressed).and_capture())
             }
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right)) => {
                 let position = cursor.position_in(bounds)?;
                 let node = self.node_at(position, bounds)?;
                 state.drag = None;
+                state.click = None;
                 Some(Action::publish(Message::ContextMenu { node, position }).and_capture())
             }
             Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
                 state.drag.take()?;
-                Some(Action::capture())
+                Some(match state.click.take() {
+                    Some(click) => Action::publish(Message::OpenCard(click.target())).and_capture(),
+                    None => Action::capture(),
+                })
             }
             Event::Mouse(mouse::Event::WheelScrolled { delta }) => {
                 let position = cursor.position_in(bounds)?;

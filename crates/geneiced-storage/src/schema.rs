@@ -28,7 +28,7 @@ impl Schema {
 /// "GENT": a Geneiced tree.
 pub(crate) const TREE: Schema = Schema {
     application_id: 0x4745_4E54,
-    migrations: &[TREE_V1, TREE_V2, TREE_V3],
+    migrations: &[TREE_V1, TREE_V2, TREE_V3, TREE_V4],
 };
 
 /// "GENL": the library of a user (settings and last opened tree).
@@ -127,6 +127,31 @@ CREATE TABLE distinct_pair (
 ) STRICT, WITHOUT ROWID;
 
 CREATE INDEX distinct_pair_by_b ON distinct_pair (person_b);
+"#;
+
+/// The title of nobility of a person: `NULL` when they are not noble, else
+/// the title (empty when unknown).
+///
+/// Couples of parents made of a man and a woman have the man in the first
+/// slot from now on: the couples saved the other way round are swapped.
+const TREE_V4: &str = r#"
+ALTER TABLE person ADD COLUMN noble_title TEXT;
+
+CREATE TEMP TABLE reversed_couple AS
+SELECT first.child_id AS child_id, first.parent_id AS woman_id, second.parent_id AS man_id
+FROM parent_link AS first
+JOIN parent_link AS second ON second.child_id = first.child_id AND second.slot = 2
+JOIN person AS woman ON woman.id = first.parent_id
+JOIN person AS man ON man.id = second.parent_id
+WHERE first.slot = 1 AND woman.sex = 'F' AND man.sex = 'M';
+
+DELETE FROM parent_link WHERE child_id IN (SELECT child_id FROM reversed_couple);
+INSERT INTO parent_link (child_id, slot, parent_id)
+    SELECT child_id, 1, man_id FROM reversed_couple;
+INSERT INTO parent_link (child_id, slot, parent_id)
+    SELECT child_id, 2, woman_id FROM reversed_couple;
+
+DROP TABLE reversed_couple;
 "#;
 
 const LIBRARY_V1: &str = r#"
@@ -339,6 +364,63 @@ mod tests {
             .unwrap();
         let backup = Connection::open(dir.path().join("tree.sqlite.v1.bak")).unwrap();
         assert_eq!(version(&backup), 1);
+    }
+
+    #[test]
+    fn version_3_trees_get_titles_and_the_man_on_the_left() {
+        const TREE_AS_V3: Schema = Schema {
+            application_id: TREE.application_id,
+            migrations: &[TREE_V1, TREE_V2, TREE_V3],
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("tree.sqlite");
+        let mut connection = Connection::open(&path).unwrap();
+        migrate(&mut connection, &TREE_AS_V3, &path).unwrap();
+        // Child 1: a woman on the left of a man (swapped). Child 2: a woman
+        // and a person of unknown sex (kept). Child 3: a man on the left of
+        // a woman (kept).
+        connection
+            .execute_batch(
+                "INSERT INTO person (id, last_name, sex, profession, notes) VALUES
+                     (1, 'Child', 'U', '', ''), (2, 'Child', 'U', '', ''),
+                     (3, 'Child', 'U', '', ''), (4, 'Woman', 'F', '', ''),
+                     (5, 'Man', 'M', '', ''), (6, 'Unknown', 'U', '', '');
+                 INSERT INTO tree (id, name, root_person_id) VALUES (1, 'Kept', 1);
+                 INSERT INTO parent_link (child_id, slot, parent_id) VALUES
+                     (1, 1, 4), (1, 2, 5), (2, 1, 4), (2, 2, 6), (3, 1, 5), (3, 2, 4);",
+            )
+            .unwrap();
+
+        migrate(&mut connection, &TREE, &path).unwrap();
+        assert_eq!(version(&connection), TREE.version());
+        let links: Vec<(i64, i64, i64)> = connection
+            .prepare("SELECT child_id, slot, parent_id FROM parent_link ORDER BY child_id, slot")
+            .unwrap()
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(
+            links,
+            [
+                (1, 1, 5),
+                (1, 2, 4),
+                (2, 1, 4),
+                (2, 2, 6),
+                (3, 1, 5),
+                (3, 2, 4)
+            ]
+        );
+        let titles: i64 = connection
+            .query_row(
+                "SELECT count(*) FROM person WHERE noble_title IS NOT NULL",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(titles, 0);
+        let backup = Connection::open(dir.path().join("tree.sqlite.v3.bak")).unwrap();
+        assert_eq!(version(&backup), 3);
     }
 
     #[test]

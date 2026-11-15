@@ -73,6 +73,9 @@ pub struct Person {
     pub nicknames: Vec<String>,
     pub sex: Sex,
     pub profession: String,
+    /// `Some` for a noble person, with their title of nobility as free text
+    /// (empty when unknown).
+    pub noble_title: Option<String>,
     pub picture: Option<PictureFile>,
     pub notes: String,
 }
@@ -88,9 +91,22 @@ impl Person {
             nicknames: Vec::new(),
             sex: Sex::Unknown,
             profession: String::new(),
+            noble_title: None,
             picture: None,
             notes: String::new(),
         }
+    }
+
+    pub fn is_noble(&self) -> bool {
+        self.noble_title.is_some()
+    }
+
+    /// The title of nobility, or `None` when the person is not noble or
+    /// their title is unknown.
+    pub fn title(&self) -> Option<&str> {
+        self.noble_title
+            .as_deref()
+            .filter(|title| !title.is_empty())
     }
 
     /// Trims every text field and drops empty names, so that equivalent input
@@ -111,6 +127,8 @@ impl Person {
             .map(|name| name.trim().to_owned())
             .filter(|name| !name.is_empty());
         self.profession = self.profession.trim().to_owned();
+        // A noble person keeps their status when their title is unknown.
+        self.noble_title = self.noble_title.map(|title| title.trim().to_owned());
         self.notes = self.notes.trim_end().to_owned();
         self
     }
@@ -138,6 +156,7 @@ mod tests {
             married_name: Some("   ".into()),
             nicknames: vec![" ".into()],
             profession: " baker ".into(),
+            noble_title: Some("  ".into()),
             notes: "line one\n  line two  \n\n".into(),
             ..Person::new(PersonId::from_raw(1))
         }
@@ -148,7 +167,25 @@ mod tests {
         assert_eq!(person.married_name, None);
         assert!(person.nicknames.is_empty());
         assert_eq!(person.profession, "baker");
+        // Still noble, with an unknown title.
+        assert_eq!(person.noble_title.as_deref(), Some(""));
+        assert!(person.is_noble());
+        assert_eq!(person.title(), None);
         assert_eq!(person.notes, "line one\n  line two");
+    }
+
+    #[test]
+    fn titles_belong_to_noble_persons() {
+        let commoner = Person::new(PersonId::from_raw(1));
+        assert!(!commoner.is_noble());
+        assert_eq!(commoner.title(), None);
+
+        let noble = Person {
+            noble_title: Some("Comte de Valbrume".into()),
+            ..commoner
+        };
+        assert!(noble.is_noble());
+        assert_eq!(noble.title(), Some("Comte de Valbrume"));
     }
 
     #[test]

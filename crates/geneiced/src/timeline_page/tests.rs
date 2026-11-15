@@ -428,3 +428,16 @@ fn event_types_list_the_built_in_ones_then_custom_ones_by_name() {
         ]
     );
 }
+
+#[test]
+fn clicking_an_event_opens_its_card_at_once() {
+    let mut fixture = Fixture::new();
+    let marriage = fixture.index_of(EventKind::Marriage, id(2));
+    fixture.send(Message::Hover(Some(marriage)));
+    fixture.send(Message::OpenCard(marriage));
+    assert_eq!(
+        fixture.view.card.as_ref().map(|card| card.index),
+        Some(marriage)
+    );
+    assert!(fixture.shows("10 June 1845"));
+}

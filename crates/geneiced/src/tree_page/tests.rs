@@ -772,6 +772,33 @@ fn the_full_card_shows_editable_fields_warnings_and_suggestions() {
 }
 
 #[test]
+fn ticking_noble_adds_a_title_shown_under_the_name() {
+    let mut fixture = Fixture::new();
+    fixture.open_card(4);
+    assert!(shows(&fixture, "Noble"));
+    assert!(!shows(&fixture, "Title of nobility"));
+
+    fixture.send(Message::Editor(EditorMessage::Noble(true)));
+    assert!(fixture.tree().person(id(4)).unwrap().is_noble());
+    assert!(shows(&fixture, "Title of nobility"));
+    fixture.send(input(Field::Title, "Dame de Brumeval"));
+    fixture.send(Message::Editor(EditorMessage::Submit(Field::Title)));
+    assert_eq!(
+        fixture.tree().person(id(4)).unwrap().title(),
+        Some("Dame de Brumeval")
+    );
+    assert!(shows(&fixture, "Dame de Brumeval"));
+
+    // Unticking while the title is typed drops the typed text with it.
+    fixture.send(input(Field::Title, "Dame de"));
+    fixture.send(Message::Editor(EditorMessage::Noble(false)));
+    let person = fixture.tree().person(id(4)).unwrap();
+    assert_eq!(person.noble_title, None);
+    assert_eq!(fixture.view.card.as_ref().unwrap().editor.editing(), None);
+    assert!(!shows(&fixture, "Title of nobility"));
+}
+
+#[test]
 fn the_menu_dialogs_and_form_are_drawn() {
     let mut fixture = Fixture::new();
     fixture.send(Message::ContextMenu {
@@ -1099,4 +1126,61 @@ fn the_generation_limit_and_tree_changes_rebuild_the_fan() {
             .iter()
             .all(|slot| fan.node(slot.child).unwrap().person != id(3))
     );
+}
+
+#[test]
+fn clicking_a_card_opens_its_full_card_at_once() {
+    let mut fixture = Fixture::new();
+    let node = fixture.node_of(2);
+    fixture.send(Message::Hover(Some(node)));
+    fixture.send(Message::OpenCard(node));
+    assert_eq!(fixture.view.card.as_ref().unwrap().person, id(2));
+    // Like a hovered card, it closes once the pointer leaves it.
+    assert!(!fixture.view.card.as_ref().unwrap().pinned);
+
+    // A card closed with Escape opens again on a click.
+    assert!(fixture.escape());
+    assert!(fixture.view.card.is_none());
+    fixture.send(Message::OpenCard(node));
+    assert!(fixture.view.card.is_some());
+
+    // Not while a dialog is open.
+    fixture.escape();
+    fixture.send(Message::AddParent(id(3)));
+    fixture.send(Message::OpenCard(node));
+    assert!(fixture.view.card.is_none());
+}
+
+#[test]
+fn a_click_on_a_fan_cell_opens_its_card_but_a_drag_does_not() {
+    let mut fixture = Fixture::new();
+    fixture.show_fan();
+    let node = fixture.fan_node(2);
+    let position = fixture.on_screen(fixture.fan().node(node).unwrap().cell.center());
+    let release = mouse::Event::ButtonReleased(mouse::Button::Left);
+
+    let mut state = fan::FanCanvasState::default();
+    assert!(matches!(
+        fixture.fan_event(&mut state, LEFT_PRESS, position),
+        Some(Message::Pressed)
+    ));
+    // A small move still counts as a click.
+    let nudged = iced::Point::new(position.x + 2.0, position.y);
+    fixture.fan_event(
+        &mut state,
+        mouse::Event::CursorMoved { position: nudged },
+        nudged,
+    );
+    let Some(Message::OpenCard(clicked)) = fixture.fan_event(&mut state, release, nudged) else {
+        panic!("a click opens the card");
+    };
+    assert_eq!(clicked, node);
+    fixture.send(Message::OpenCard(clicked));
+    assert_eq!(fixture.view.card.as_ref().unwrap().person, id(2));
+
+    let mut state = fan::FanCanvasState::default();
+    fixture.fan_event(&mut state, LEFT_PRESS, position);
+    let far = iced::Point::new(position.x + 40.0, position.y);
+    fixture.fan_event(&mut state, mouse::Event::CursorMoved { position: far }, far);
+    assert!(fixture.fan_event(&mut state, release, far).is_none());
 }

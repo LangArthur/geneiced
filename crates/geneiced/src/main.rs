@@ -5,6 +5,8 @@
 
 mod app;
 mod background;
+mod check;
+mod click;
 mod errors;
 mod export_page;
 mod handoff;
@@ -14,6 +16,7 @@ mod new_tree;
 mod person_search;
 mod pictures;
 mod select;
+mod selectable;
 mod shortcuts;
 mod statistics_page;
 mod theme;

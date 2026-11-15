@@ -57,6 +57,8 @@ person-sex = Sexe
 person-married-name = Nom d’usage
 person-nicknames = Surnoms
 person-nicknames-placeholder = Séparés par des virgules
+person-noble = Noble
+person-title = Titre de noblesse
 sex-male = H
 sex-female = F
 sex-unknown = Inconnu
@@ -472,7 +474,6 @@ full-card-children = { $count ->
     [one] Enfant
    *[other] Enfants
 }
-full-card-events = Événements
 full-card-notes = Notes
 full-card-notes-placeholder = Notes sur cette personne
 full-card-warnings = Alertes sur les données

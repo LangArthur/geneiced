@@ -91,6 +91,8 @@ pub enum Message {
     },
     /// The entry under the pointer, by index in the layout.
     Hover(Option<usize>),
+    /// Click on an entry: its card opens without the hover delay.
+    OpenCard(usize),
     /// The pointer entered or left the event card.
     CardPointer(bool),
     Frame(Instant),
@@ -340,6 +342,12 @@ impl TimelineView {
                 self.card = None;
             }
             Message::Hover(index) => self.hover(index, now),
+            Message::OpenCard(index) => {
+                if !self.filter_open {
+                    self.dismissed = None;
+                    self.show_card(index, document.tree(), now);
+                }
+            }
             Message::CardPointer(inside) => {
                 if let Some(card) = &mut self.card {
                     card.pointer_inside = inside;
@@ -587,6 +595,14 @@ impl TimelineView {
         if !waited || already_open || pointer_in_card || self.dismissed == Some(index) {
             return;
         }
+        self.show_card(index, tree, now);
+    }
+
+    /// Opens the card of the entry `index`, replacing the one open, if any.
+    fn show_card(&mut self, index: usize, tree: &FamilyTree, now: Instant) {
+        if self.card.as_ref().is_some_and(|card| card.index == index) {
+            return;
+        }
         let Some(entry) = self.layout.entry(index) else {
             return;
         };
@@ -599,6 +615,7 @@ impl TimelineView {
             pointer_inside: false,
             left_at: None,
         });
+        self.refresh_card_timer(now);
     }
 
     /// Prepares the labels of the chips in view.

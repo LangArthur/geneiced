@@ -11,6 +11,7 @@ use iced::{Alignment, Element, Length, Padding};
 
 use super::canvas::TimelineCanvas;
 use super::{Message, TimelineView, event_kind_name, event_types};
+use crate::selectable::selectable;
 use crate::theme;
 
 const TOOLBAR_HEIGHT: f32 = 52.0;
@@ -164,8 +165,10 @@ fn event_card<'a>(
 /// tree page.
 fn card_content<'a>(event: &Event, tree: &FamilyTree, l: &Localizer) -> Element<'a, Message> {
     let mut content = column![
-        text(event_kind_name(tree, event.kind, l)).size(18),
-        text(l.date(&event.date)).size(14).style(theme::muted),
+        selectable(event_kind_name(tree, event.kind, l))
+            .size(18)
+            .width(Length::Fill),
+        selectable(l.date(&event.date)).size(14).style(theme::muted),
     ]
     .spacing(6);
 
@@ -206,7 +209,7 @@ fn card_content<'a>(event: &Event, tree: &FamilyTree, l: &Localizer) -> Element<
         content = content.push(
             column![
                 text(l.text(label)).size(12).style(theme::muted),
-                text(value).size(14),
+                selectable(value).size(14).width(Length::Fill),
             ]
             .spacing(2),
         );

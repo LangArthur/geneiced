@@ -131,6 +131,8 @@ pub enum Message {
         anchor: Vector,
     },
     Hover(Option<NodeId>),
+    /// Click on a card: its full card opens without the hover delay.
+    OpenCard(NodeId),
     /// Double-click on a card: the person becomes the selected person, along
     /// the line of that card.
     SelectNode(NodeId),
@@ -570,6 +572,14 @@ impl TreeView {
                 self.close_unpinned_card();
             }
             Message::Hover(node) => self.hover(node, now),
+            Message::OpenCard(node) => {
+                let open = self.card.as_ref().map(|card| card.node);
+                if !self.has_dialog() && open != Some(node) {
+                    self.close_card(document, localizer, &mut outcome);
+                    self.dismissed = None;
+                    self.show_card(node, document.tree(), now);
+                }
+            }
             Message::SelectNode(node) => {
                 let selection = self.chart().and_then(|chart| {
                     Some(Selection {
@@ -1167,6 +1177,11 @@ impl TreeView {
         {
             return;
         }
+        self.show_card(node, tree, now);
+    }
+
+    /// Opens the full card of `node`, replacing the one open, if any.
+    fn show_card(&mut self, node: NodeId, tree: &FamilyTree, now: Instant) {
         let Some(person) = self.chart().and_then(|chart| chart.person(node)) else {
             return;
         };
@@ -1182,6 +1197,7 @@ impl TreeView {
             left_at: None,
             pinned: false,
         });
+        self.refresh_card_timer(now);
     }
 
     /// Closes the full card, saving the field being typed. Its delay starts
@@ -1252,7 +1268,7 @@ impl TreeView {
             copy: PersonSearch::default(),
             error: None,
         });
-        outcome.then(iced::widget::operation::focus(Field::FirstNames.id()));
+        outcome.then(iced::widget::operation::focus(Field::LastName.id()));
     }
 
     fn save_parent(

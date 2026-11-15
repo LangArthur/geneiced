@@ -13,6 +13,7 @@ use iced::alignment::Horizontal;
 use iced::widget::{Column, button, column, container, row, scrollable, space, text};
 use iced::{Alignment, Element, Length};
 
+use crate::selectable::selectable;
 use crate::theme;
 use crate::tree_page::labels::BOLD;
 
@@ -406,7 +407,7 @@ fn life<'a>(statistics: &Statistics, tree: &FamilyTree, l: &Localizer) -> Elemen
                                         .style(theme::link)
                                         .on_press(Message::ShowPerson(*person)),
                                     space::horizontal(),
-                                    text(dates).size(13).style(theme::muted),
+                                    selectable(dates).size(13).style(theme::muted),
                                     text(l.format(
                                         msg::STATS_AGE,
                                         &[("count", i64::from(*age).into())]
@@ -450,7 +451,7 @@ fn rankings<'a>(statistics: &Statistics, l: &Localizer) -> Element<'a, Message> 
                     .fold(Column::new().spacing(6), |list, (name, count)| {
                         list.push(
                             row![
-                                text(name.clone()).size(14).width(Length::Fill),
+                                selectable(name.as_str()).size(14).width(Length::Fill),
                                 text(l.integer(*count as u128))
                                     .size(14)
                                     .width(Length::Fixed(48.0))
@@ -508,7 +509,7 @@ fn header_cell<'a>(label: String, width: Length) -> Element<'a, Message> {
 
 /// A row with a label and a value on the right.
 fn value_row<'a>(label: String, value: String) -> Element<'a, Message> {
-    row![text(label).width(Length::Fill), text(value)]
+    row![text(label).width(Length::Fill), selectable(value)]
         .spacing(12)
         .into()
 }

@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use geneiced_core::{EventRef, FamilyTree, TreeViewSettings};
+use geneiced_core::{FamilyTree, TreeViewSettings};
 use geneiced_i18n::{Localizer, msg};
 use iced::widget::{
     Column, button, canvas, center, column, container, mouse_area, opaque, pick_list, pin, row,
@@ -448,11 +448,7 @@ fn parent_form<'a>(
         heading(l.text(msg::PARENT_FORM_NEW)),
         fields.names().map(Message::Editor),
         rule::horizontal(1).into(),
-        fields.unique_event(EventRef::Birth).map(Message::Editor),
-        rule::horizontal(1).into(),
-        fields.unique_event(EventRef::Death).map(Message::Editor),
-        rule::horizontal(1).into(),
-        fields.events().map(Message::Editor),
+        fields.life().map(Message::Editor),
         rule::horizontal(1).into(),
         fields.notes().map(Message::Editor),
     ];

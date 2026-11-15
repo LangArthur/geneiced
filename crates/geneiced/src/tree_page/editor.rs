@@ -12,15 +12,17 @@ use geneiced_core::date_input::{self, DateInputError, DateMode};
 use geneiced_core::search::fold;
 use geneiced_core::{
     Change, CustomEventType, Date, Event, EventId, EventKind, EventPlace, EventRef, FamilyTree,
-    KindInput, Participants, PersonDraft, PersonId, PersonRecord, Place, PlaceId, PlaceInput, Sex,
+    KindInput, LifeEntry, Participants, PersonDraft, PersonId, PersonRecord, Place, PlaceId,
+    PlaceInput, Sex,
 };
 use geneiced_i18n::{Localizer, msg};
 use iced::widget::{
-    Column, Id, button, column, container, row, space, text, text_editor, text_input,
+    Column, Id, button, column, container, row, rule, space, text, text_editor, text_input,
 };
 use iced::{Alignment, Element, Length, Task};
 
 use super::labels::BOLD;
+use crate::check::check;
 use crate::select::select;
 use crate::theme;
 
@@ -36,6 +38,8 @@ pub enum Field {
     MarriedName,
     Nicknames,
     Profession,
+    /// The title of nobility, shown for noble persons.
+    Title,
     Notes,
     Date(EventRef),
     Place(EventRef),
@@ -61,6 +65,7 @@ impl Field {
             Field::MarriedName => "married-name".to_owned(),
             Field::Nicknames => "nicknames".to_owned(),
             Field::Profession => "profession".to_owned(),
+            Field::Title => "title".to_owned(),
             Field::Notes => "notes".to_owned(),
             Field::Date(target) => format!("date-{}", event(target)),
             Field::Place(target) => format!("place-{}", event(target)),
@@ -103,6 +108,7 @@ pub enum EditorMessage {
     Submit(Field),
     Mode(EventRef, DateMode),
     Sex(Sex),
+    Noble(bool),
     /// A place suggestion was chosen.
     Suggestion(EventRef, PlaceInput),
     /// A type was chosen for an event, or for the event to add (`None`).
@@ -378,6 +384,18 @@ impl Editor {
                 output.changes.extend(self.commit(record, lookup));
                 output.changes.push(Change::Sex(sex));
             }
+            EditorMessage::Noble(noble) => {
+                if !noble && self.editing() == Some(Field::Title) {
+                    // The title being typed goes with the nobility.
+                    self.draft = None;
+                } else {
+                    output.changes.extend(self.commit(record, lookup));
+                }
+                output.changes.push(Change::Noble(noble));
+                if noble && !record.person.is_noble() {
+                    output.focus = Some(Field::Title.id());
+                }
+            }
             EditorMessage::Suggestion(target, input) => {
                 if self.editing() == Some(Field::Place(target)) {
                     self.draft = None;
@@ -479,6 +497,7 @@ impl Editor {
             Field::MarriedName => Change::MarriedName(text),
             Field::Nicknames => Change::Nicknames(text),
             Field::Profession => Change::Profession(text),
+            Field::Title => Change::Title(text),
             Field::Notes => Change::Notes(self.notes.text()),
             Field::Description(target) => Change::Description(target, text),
             Field::Source(target) => Change::Source(target, text),
@@ -656,13 +675,7 @@ impl<'a> Fields<'a> {
         .padding([4, 8])
         .text_size(14)
         .width(Length::Fill);
-        column![
-            self.text_field(
-                l.text(msg::PERSON_FIRST_NAMES),
-                Field::FirstNames,
-                person.first_names.join(" "),
-                l.text(msg::PERSON_FIRST_NAMES_PLACEHOLDER),
-            ),
+        let mut fields = column![
             self.text_field(
                 l.text(msg::PERSON_LAST_NAME),
                 Field::LastName,
@@ -680,6 +693,12 @@ impl<'a> Fields<'a> {
             ]
             .spacing(8),
             self.text_field(
+                l.text(msg::PERSON_FIRST_NAMES),
+                Field::FirstNames,
+                person.first_names.join(" "),
+                l.text(msg::PERSON_FIRST_NAMES_PLACEHOLDER),
+            ),
+            self.text_field(
                 l.text(msg::PERSON_NICKNAMES),
                 Field::Nicknames,
                 person.nicknames.join(", "),
@@ -691,9 +710,25 @@ impl<'a> Fields<'a> {
                 person.profession.clone(),
                 String::new(),
             ),
+            check(
+                l.text(msg::PERSON_NOBLE),
+                person.is_noble(),
+                EditorMessage::Noble
+            )
+            .size(16)
+            .text_size(14)
+            .spacing(8),
         ]
-        .spacing(8)
-        .into()
+        .spacing(8);
+        if let Some(title) = &person.noble_title {
+            fields = fields.push(self.text_field(
+                l.text(msg::PERSON_TITLE),
+                Field::Title,
+                title.clone(),
+                String::new(),
+            ));
+        }
+        fields.into()
     }
 
     /// A date: its qualifier and one or two numeric fields.
@@ -966,22 +1001,26 @@ impl<'a> Fields<'a> {
             .into()
     }
 
-    /// The list of events other than the birth and death, and the control
-    /// adding one.
-    pub fn events(&self) -> Element<'a, EditorMessage> {
+    /// The birth, the other events and the death in the order of
+    /// [`PersonRecord::life`], then the list adding an event. Rules set the
+    /// birth and death sections apart; the other events are boxed.
+    pub fn life(&self) -> Element<'a, EditorMessage> {
         let l = self.l;
-        let owner = self.record.person.id;
-        let own_unique = |event: &Event| {
-            event.kind.is_unique_per_person() && event.participants == Participants::Single(owner)
-        };
-        let list = self
-            .record
-            .events
-            .iter()
-            .filter(|event| !own_unique(event))
-            .fold(Column::new().spacing(8), |list, event| {
-                list.push(self.event(event))
-            });
+        let record: &'a PersonRecord = self.record;
+        let mut items: Vec<Element<'a, EditorMessage>> = Vec::new();
+        let mut after_section = false;
+        for entry in record.life() {
+            let (item, section) = match entry {
+                LifeEntry::Birth => (self.unique_event(EventRef::Birth), true),
+                LifeEntry::Death => (self.unique_event(EventRef::Death), true),
+                LifeEntry::Event(event) => (self.event(event), false),
+            };
+            if !items.is_empty() && (section || after_section) {
+                items.push(rule::horizontal(1).into());
+            }
+            items.push(item);
+            after_section = section;
+        }
         let add = select(
             self.type_choices(None),
             None::<Choice<TypeChoice>>,
@@ -993,11 +1032,11 @@ impl<'a> Fields<'a> {
         .padding([4, 8])
         .text_size(14)
         .width(Length::Fill);
-        let mut content = column![heading(l.text(msg::FULL_CARD_EVENTS)), list, add].spacing(8);
+        items.push(add.into());
         if let Some(input) = self.new_type_input(None) {
-            content = content.push(input);
+            items.push(input);
         }
-        content.into()
+        Column::with_children(items).spacing(10).into()
     }
 
     pub fn notes(&self) -> Element<'a, EditorMessage> {

@@ -41,6 +41,7 @@ pub(crate) fn sample_tree() -> FamilyTree {
     };
     let mother = Person {
         married_name: Some("Martin".into()),
+        noble_title: Some("Dame de Brumeval".into()),
         ..person(3, "Marie", "Dupont", Sex::Female)
     };
     let service = EventTypeId::from_raw(1);

@@ -13,6 +13,7 @@ use iced::{Element, Length, Point, Rectangle, Renderer, Theme, mouse};
 
 use super::{CardLabel, KinshipView, Message, Side, chain_config, metrics, peak, valley};
 use crate::person_search;
+use crate::selectable::selectable;
 use crate::theme;
 use crate::tree_page::labels::BOLD;
 
@@ -144,11 +145,23 @@ fn result<'a>(
     let (first_name, second_name) = (name(tree, first, l), name(tree, second, l));
     let statements = |tie: &Tie| -> Column<'a, Message> {
         column![
-            text(l.relation_sentence(&first_name, &second_name, tie.relation, sex(tree, second)))
-                .size(18)
-                .font(BOLD),
-            text(l.relation_sentence(&second_name, &first_name, tie.inverse, sex(tree, first)))
-                .size(14),
+            selectable(l.relation_sentence(
+                &first_name,
+                &second_name,
+                tie.relation,
+                sex(tree, second)
+            ))
+            .size(18)
+            .font(BOLD)
+            .width(Length::Fill),
+            selectable(l.relation_sentence(
+                &second_name,
+                &first_name,
+                tie.inverse,
+                sex(tree, first)
+            ))
+            .size(14)
+            .width(Length::Fill),
         ]
         .spacing(4)
     };
@@ -175,12 +188,13 @@ fn result<'a>(
                 if let Some(node) = peak(&tie.chain) {
                     let (count, names) = node_names(tree, node, l);
                     content = content.push(
-                        text(l.format(
+                        selectable(l.format(
                             msg::KINSHIP_COMMON_ANCESTORS,
                             &[("count", count.into()), ("names", names.into())],
                         ))
                         .size(14)
-                        .style(theme::muted),
+                        .style(theme::muted)
+                        .width(Length::Fill),
                     );
                 }
             }
@@ -193,7 +207,7 @@ fn result<'a>(
         ),
         Kinship::Unrelated { chain } => {
             let mut content = column![
-                text(l.format(
+                selectable(l.format(
                     msg::KINSHIP_UNRELATED,
                     &[
                         ("first", first_name.clone().into()),
@@ -202,16 +216,18 @@ fn result<'a>(
                 ))
                 .size(18)
                 .font(BOLD)
+                .width(Length::Fill)
             ]
             .spacing(4);
             if let Some(ChainNode::Person(descendant)) = chain.as_ref().and_then(valley) {
                 content = content.push(
-                    text(l.format(
+                    selectable(l.format(
                         msg::KINSHIP_COMMON_DESCENDANT,
                         &[("name", name(tree, descendant, l).into())],
                     ))
                     .size(14)
-                    .style(theme::muted),
+                    .style(theme::muted)
+                    .width(Length::Fill),
                 );
             }
             content

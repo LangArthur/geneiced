@@ -57,6 +57,8 @@ person-sex = Sex
 person-married-name = Married name
 person-nicknames = Nicknames
 person-nicknames-placeholder = Separated by commas
+person-noble = Noble
+person-title = Title of nobility
 sex-male = M
 sex-female = F
 sex-unknown = Unknown
@@ -453,7 +455,6 @@ full-card-children = { $count ->
     [one] Child
    *[other] Children
 }
-full-card-events = Events
 full-card-notes = Notes
 full-card-notes-placeholder = Notes about this person
 full-card-warnings = Data warnings

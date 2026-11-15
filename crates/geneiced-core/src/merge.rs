@@ -11,6 +11,7 @@
 
 use std::collections::HashSet;
 
+use crate::couple::couple_order_fixes;
 use crate::edit::{EditError, orphan_removals};
 use crate::event::{Event, EventKind, Participants};
 use crate::history::{Command, CommandKind};
@@ -126,6 +127,10 @@ pub fn plan_merge(
             new: merged,
         });
     }
+    // The merged sex or the moved links may leave a woman on the left of a
+    // man.
+    let fixes = couple_order_fixes(tree, &operations);
+    operations.extend(fixes);
     if let Some(record) = tree.person(removed) {
         operations.push(Operation::RemovePerson(record.clone()));
     }
@@ -294,6 +299,12 @@ fn merged_person(id: PersonId, priority: &Person, fallback: &Person) -> Person {
             fallback.profession.clone()
         } else {
             priority.profession.clone()
+        },
+        // Noble when either record is, with the first known title.
+        noble_title: match (&priority.noble_title, &fallback.noble_title) {
+            (Some(title), Some(other)) if title.is_empty() => Some(other.clone()),
+            (Some(title), _) => Some(title.clone()),
+            (None, other) => other.clone(),
         },
         picture: priority
             .picture

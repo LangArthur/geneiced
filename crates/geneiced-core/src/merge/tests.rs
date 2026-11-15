@@ -29,10 +29,12 @@ fn tree() -> FamilyTree {
         Person {
             sex: Sex::Male,
             profession: "Baker".into(),
+            noble_title: Some(String::new()),
             ..named(4, "Jean", "Martin")
         },
         Person {
             married_name: Some("Unused".into()),
+            noble_title: Some("Seigneur de Brume".into()),
             notes: "From the census.".into(),
             ..named(5, "Jean", "Martin")
         },
@@ -96,6 +98,8 @@ fn merging_moves_children_parents_and_events() {
     assert_eq!(merged.married_name.as_deref(), Some("Unused"));
     assert_eq!(merged.notes, "From the census.");
     assert_eq!(merged.sex, Sex::Male);
+    // Noble in both records: the known title fills the unknown one.
+    assert_eq!(merged.title(), Some("Seigneur de Brume"));
     let mut children = tree.children(id(4)).to_vec();
     children.sort();
     assert_eq!(children, [id(2), id(3)]);
@@ -204,4 +208,30 @@ fn texts_are_joined_when_both_records_have_one() {
     assert_eq!(joined("", "b", "; "), "b");
     assert_eq!(joined("a", "a", "; "), "a");
     assert_eq!(joined("a", "b", "; "), "a; b");
+}
+
+#[test]
+fn a_merge_keeps_the_man_on_the_left() {
+    // Root 1 with a parent of unknown sex (2) on the left and a man (3) on
+    // the right; 4 is another record of 2, known as a woman.
+    let mut tree = FamilyTree::new("Test", named(0, "Aube", "Valbrume"));
+    tree.apply_all(&[
+        Operation::InsertPerson(named(2, "Ilda", "Martin")),
+        Operation::InsertPerson(Person {
+            sex: Sex::Male,
+            ..named(3, "Odon", "Valbrume")
+        }),
+        Operation::InsertPerson(Person {
+            sex: Sex::Female,
+            ..named(4, "Ilda", "Martin")
+        }),
+        link(1, ParentSlot::First, 2),
+        link(1, ParentSlot::Second, 3),
+    ])
+    .unwrap();
+    let command = plan_merge(&tree, id(2), id(4)).unwrap();
+    tree.apply_all(&command.operations).unwrap();
+    assert_eq!(tree.person(id(2)).unwrap().sex, Sex::Female);
+    let parents = tree.parents(id(1));
+    assert_eq!((parents.first, parents.second), (Some(id(3)), Some(id(2))));
 }

@@ -7,6 +7,7 @@
 //! This crate has no user interface and no storage, so that all of its logic
 //! can be unit-tested.
 
+mod couple;
 pub mod date;
 pub mod date_input;
 pub mod delete;
@@ -35,7 +36,8 @@ pub use date_input::{DateInputError, DateMode};
 pub use document::{Applied, Document};
 pub use duplicates::DuplicateIndex;
 pub use edit::{
-    Change, ChangeEffect, EditError, EventRef, KindInput, PersonDraft, PersonRecord, PlaceInput,
+    Change, ChangeEffect, EditError, EventRef, KindInput, LifeEntry, PersonDraft, PersonRecord,
+    PlaceInput,
 };
 pub use event::{CustomEventType, Event, EventKind, EventPlace, Participants, Place};
 pub use history::{Command, CommandKind, History};

@@ -17,7 +17,8 @@ use std::collections::{HashMap, HashSet};
 
 use thiserror::Error;
 
-use crate::date::Date;
+use crate::couple::couple_order_fixes;
+use crate::date::{Date, compare_chronologically};
 use crate::event::{CustomEventType, Event, EventKind, EventPlace, Participants, Place};
 use crate::history::{Command, CommandKind};
 use crate::id::{EventId, EventTypeId, Ids, PersonId, PlaceId};
@@ -95,6 +96,10 @@ pub enum Change {
     Nicknames(String),
     Sex(Sex),
     Profession(String),
+    /// Whether the person is noble. Leaving the nobility clears the title.
+    Noble(bool),
+    /// The title of nobility; it makes the person noble.
+    Title(String),
     Notes(String),
     Picture(Option<PictureFile>),
     Date(EventRef, Date),
@@ -137,6 +142,37 @@ impl PersonRecord {
         self.index(event).map(|index| &self.events[index])
     }
 
+    /// The person's life as the full card shows it: the birth, the other
+    /// events by date (undated ones last), the death, then the events dated
+    /// after the death (such as a burial). The birth and the death are
+    /// listed even when they are not recorded.
+    pub fn life(&self) -> Vec<LifeEntry<'_>> {
+        let owner = self.person.id;
+        let mut others: Vec<&Event> = self
+            .events
+            .iter()
+            .filter(|event| {
+                !(event.kind.is_unique_per_person()
+                    && event.participants == Participants::Single(owner))
+            })
+            .collect();
+        others.sort_by(|a, b| compare_chronologically(&a.date, &b.date).then(a.id.cmp(&b.id)));
+        let death = self
+            .unique_event(EventKind::Death)
+            .and_then(|death| death.date.sort_key());
+        let after_death = |event: &Event| {
+            death.is_some_and(|death| event.date.sort_key().is_some_and(|date| date > death))
+        };
+        let (after, before): (Vec<&Event>, Vec<&Event>) =
+            others.into_iter().partition(|event| after_death(event));
+        let mut life = Vec::with_capacity(before.len() + after.len() + 2);
+        life.push(LifeEntry::Birth);
+        life.extend(before.into_iter().map(LifeEntry::Event));
+        life.push(LifeEntry::Death);
+        life.extend(after.into_iter().map(LifeEntry::Event));
+        life
+    }
+
     fn index(&self, event: EventRef) -> Option<usize> {
         let person = self.person.id;
         self.events.iter().position(|candidate| match event {
@@ -151,6 +187,17 @@ impl PersonRecord {
             EventRef::Event(id) => candidate.id == id,
         })
     }
+}
+
+/// An entry of a person's life, in the order of [`PersonRecord::life`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LifeEntry<'a> {
+    /// The person's own birth, recorded or not.
+    Birth,
+    /// The person's own death, recorded or not.
+    Death,
+    /// Another event, possibly shared with a partner.
+    Event(&'a Event),
 }
 
 /// Place records and event types created by changes and not yet in the tree.
@@ -199,6 +246,8 @@ pub fn plan_edit(
         });
         if old.person.sex != new.person.sex {
             operations.extend(slot_moves(tree, person, new.person.sex));
+            let fixes = couple_order_fixes(tree, &operations);
+            operations.extend(fixes);
         }
     }
     let old_events: HashMap<EventId, &Event> =
@@ -246,6 +295,8 @@ fn command_kind(change: &Change) -> CommandKind {
         | Change::Nicknames(_)
         | Change::Sex(_)
         | Change::Profession(_)
+        | Change::Noble(_)
+        | Change::Title(_)
         | Change::Notes(_)
         | Change::Picture(_) => CommandKind::EditPerson,
         Change::AddEvent(_) => CommandKind::AddEvent,
@@ -460,7 +511,8 @@ impl PersonDraft {
 }
 
 /// Plans adding the person of `draft` as a parent of `child`. The slot
-/// follows the draft person's sex.
+/// follows the draft person's sex; a man joining a woman in the first slot
+/// takes it and she moves to the second.
 pub fn plan_add_parent(
     tree: &FamilyTree,
     child: PersonId,
@@ -490,6 +542,8 @@ pub fn plan_add_parent(
         old: None,
         new: Some(person.id),
     });
+    let fixes = couple_order_fixes(tree, &operations);
+    operations.extend(fixes);
     operations.extend(
         draft
             .record
@@ -526,15 +580,15 @@ pub fn plan_link_parent(
     if parent == child || tree.is_ancestor(child, parent) {
         return Err(EditError::Cycle);
     }
-    Ok(Command::new(
-        CommandKind::AddParent,
-        vec![Operation::SetParent {
-            child,
-            slot,
-            old: None,
-            new: Some(parent),
-        }],
-    ))
+    let mut operations = vec![Operation::SetParent {
+        child,
+        slot,
+        old: None,
+        new: Some(parent),
+    }];
+    let fixes = couple_order_fixes(tree, &operations);
+    operations.extend(fixes);
+    Ok(Command::new(CommandKind::AddParent, operations))
 }
 
 /// The sex suggested for a new parent of `child`: the opposite of the
@@ -569,6 +623,13 @@ fn apply_change(
         }
         Change::Sex(sex) => person.sex = sex,
         Change::Profession(text) => person.profession = text,
+        Change::Noble(noble) => {
+            person.noble_title = match (noble, person.noble_title.take()) {
+                (false, _) => None,
+                (true, title) => Some(title.unwrap_or_default()),
+            };
+        }
+        Change::Title(text) => person.noble_title = Some(text),
         Change::Notes(text) => person.notes = text,
         Change::Picture(picture) => person.picture = picture,
         Change::Date(target, date) => {

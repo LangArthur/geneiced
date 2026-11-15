@@ -5,9 +5,7 @@
 
 use std::path::Path;
 
-use geneiced_core::{
-    EventKind, EventRef, FamilyTree, Person, PersonId, PersonRecord, Sex, Sosa, Warning,
-};
+use geneiced_core::{EventKind, FamilyTree, Person, PersonId, PersonRecord, Sex, Sosa, Warning};
 use geneiced_i18n::{Localizer, msg};
 use geneiced_storage::pictures;
 use iced::widget::{Column, button, column, container, image, row, rule, svg, text};
@@ -17,6 +15,7 @@ use super::Message;
 use super::editor::{Editor, Fields, Lookup, heading};
 use super::labels::BOLD;
 use crate::pictures::Pictures;
+use crate::selectable::selectable;
 use crate::theme;
 
 pub const WIDTH: f32 = 400.0;
@@ -188,12 +187,19 @@ pub fn view<'a>(
         subtitle.push_str(" · ");
         subtitle.push_str(&l.format(msg::CARD_SOSA, &[("number", sosa.to_string().into())]));
     }
-    let names = column![
-        text(l.person_name(person)).size(19).font(BOLD),
-        text(subtitle).size(13).style(theme::muted),
-        fields.picture_actions().map(Message::Editor),
+    let mut names = column![
+        selectable(l.person_name(person))
+            .size(19)
+            .font(BOLD)
+            .width(Length::Fill)
     ]
     .spacing(2);
+    if let Some(title) = person.title() {
+        names = names.push(selectable(title).size(14).width(Length::Fill));
+    }
+    let names = names
+        .push(selectable(subtitle).size(13).style(theme::muted))
+        .push(fields.picture_actions().map(Message::Editor));
     let header = row![
         picture(person, pictures, pictures_dir),
         names.width(Length::Fill)
@@ -205,7 +211,13 @@ pub fn view<'a>(
     if !info.warnings.is_empty() {
         let list = info.warnings.iter().fold(
             column![text(l.text(msg::FULL_CARD_WARNINGS)).size(13).font(BOLD)].spacing(4),
-            |list, warning| list.push(text(warning_text(l, tree, *warning)).size(13)),
+            |list, warning| {
+                list.push(
+                    selectable(warning_text(l, tree, *warning))
+                        .size(13)
+                        .width(Length::Fill),
+                )
+            },
         );
         sections.push(
             container(list)
@@ -220,10 +232,9 @@ pub fn view<'a>(
     }
     sections.push(fields.names().map(Message::Editor));
     sections.push(rule::horizontal(1).into());
-    sections.push(fields.unique_event(EventRef::Birth).map(Message::Editor));
+    sections.push(fields.life().map(Message::Editor));
     sections.push(rule::horizontal(1).into());
-    sections.push(fields.unique_event(EventRef::Death).map(Message::Editor));
-    sections.push(rule::horizontal(1).into());
+    sections.push(fields.notes().map(Message::Editor));
 
     let parents: Vec<PersonId> = tree.parents(person.id).iter().map(|(_, id)| id).collect();
     let mut children = tree.children(person.id).to_vec();
@@ -249,12 +260,9 @@ pub fn view<'a>(
         }
     }
     if !relationships.is_empty() {
-        sections.push(Column::with_children(relationships).spacing(10).into());
         sections.push(rule::horizontal(1).into());
+        sections.push(Column::with_children(relationships).spacing(10).into());
     }
-    sections.push(fields.events().map(Message::Editor));
-    sections.push(rule::horizontal(1).into());
-    sections.push(fields.notes().map(Message::Editor));
 
     let content = Column::with_children(sections).spacing(14).padding(16);
     container(iced::widget::scrollable(content).height(Length::Shrink))
