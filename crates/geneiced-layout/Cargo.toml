@@ -1,6 +1,6 @@
 [package]
 name = "geneiced-layout"
-description = "Layout of the Geneiced tree view, fan chart and timeline"
+description = "Layout of the Geneiced tree view, fan chart, timeline and relationship chains"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

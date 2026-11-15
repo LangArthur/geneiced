@@ -108,6 +108,339 @@ timeline-chip = { $event } · { $names }
 timeline-couple = { $first } et { $second }
 timeline-card-help = Cliquez sur un nom pour afficher la personne dans l’arbre.
 
+## Statistics page
+
+stats-overview = Vue d’ensemble
+stats-tile-persons = { $count ->
+    [one] personne
+   *[other] personnes
+}
+stats-tile-generations = { $count ->
+    [one] génération d’ancêtres
+   *[other] générations d’ancêtres
+}
+stats-tile-events = { $count ->
+    [one] événement
+   *[other] événements
+}
+stats-tile-places = { $count ->
+    [one] lieu
+   *[other] lieux
+}
+stats-tile-lifespan = durée de vie moyenne
+stats-tile-birth-dates = avec une date de naissance
+stats-men = Hommes
+stats-women = Femmes
+stats-unknown-sex = Sexe inconnu
+stats-everyone = Tous
+stats-events-by-type = Événements par type
+stats-custom-types = Types d’événements personnalisés
+stats-places = Lieux
+stats-earliest-date = Date la plus ancienne
+stats-latest-date = Date la plus récente
+stats-quality = Qualité des données
+stats-with-birth-date = Avec une date de naissance
+stats-with-death-date = Avec une date de décès
+stats-with-place = Avec un lieu
+stats-with-source = Avec une source
+stats-with-warnings = Avec des alertes sur les données
+stats-suspected-duplicates = Doublons possibles
+stats-generations = Ancêtres par génération
+stats-generation = Génération
+stats-known = Connus / possibles
+stats-completeness = Complétude
+stats-distinct = Personnes distinctes
+stats-collapse = Implexe
+stats-generations-help = La génération 1 regroupe les parents de la personne racine. Un ancêtre atteint par plusieurs lignées occupe plusieurs places.
+# $ancestors est le nombre mis en forme, $count le même nombre pour les pluriels.
+stats-distinct-ancestors = { $count ->
+    [one] { $ancestors } ancêtre distinct
+   *[other] { $ancestors } ancêtres distincts
+}
+stats-generations-collapse = Implexe sur les générations listées : { $value }
+stats-generations-more = { $count ->
+    [one] 1 génération plus ancienne n’est pas listée.
+   *[other] { $count } générations plus anciennes ne sont pas listées.
+}
+stats-no-ancestors = La personne racine n’a pas encore de parent connu.
+stats-life = Âges
+stats-life-help = Les âges utilisent les dates connues au moins à l’année près. Le premier enfant est l’enfant né le premier parmi ceux présents dans l’arbre.
+stats-lifespan = Durée de vie
+stats-first-child = Âge au premier enfant
+stats-first-marriage = Âge au premier mariage
+stats-by-century = Par siècle de naissance
+stats-century = { $start }–{ $end }
+stats-longest-lives = Vies les plus longues
+stats-no-life-figures = Aucun âge ne peut encore être calculé : il faut des dates connues au moins à l’année près.
+# Un âge moyen ; $value est le nombre mis en forme.
+stats-years = { $value } ans
+stats-age = { $count ->
+    [one] { $count } an
+   *[other] { $count } ans
+}
+# $value est le nombre mis en forme, $count le même nombre pour les pluriels.
+stats-sample = { $count ->
+    [one] 1 personne
+   *[other] { $value } personnes
+}
+stats-no-value = —
+stats-rankings = Noms, lieux et professions
+stats-last-names = Noms de famille
+stats-first-names = Prénoms
+stats-birth-places = Lieux de naissance
+stats-death-places = Lieux de décès
+stats-professions = Professions
+stats-ranking-empty = Aucun pour l’instant.
+stats-percent = { $value } %
+stats-percent-below = < { $value } %
+stats-ratio = { $known } / { $possible }
+stats-dates = { $birth } – { $death }
+
+## Relationship calculator page
+
+kinship-first = Première personne
+kinship-second = Seconde personne
+kinship-swap = Inverser
+kinship-choose = Choisissez deux personnes de l’arbre pour voir leur lien de parenté.
+kinship-same-person = Il s’agit de la même personne.
+# $relation est un nom de parenté, comme « grand-oncle ». $vowel vaut yes
+# quand il commence par une voyelle, $elision quand $first commence par une
+# voyelle ou un h.
+kinship-relation = { $second } est { $vowel ->
+    [yes] l’{ $relation }
+   *[no] { $sex ->
+        [female] la { $relation }
+       *[other] le { $relation }
+    }
+} { $elision ->
+    [yes] d’{ $first }
+   *[no] de { $first }
+}.
+kinship-no-blood = Ils n’ont aucun lien de sang.
+kinship-unrelated = { $first } et { $second } n’ont aucun lien de parenté.
+kinship-common-descendant = Plus proche descendant commun : { $name }
+kinship-common-ancestors = { $count ->
+    [one] Ancêtre commun : { $names }
+   *[other] Ancêtres communs : { $names }
+}
+kinship-couple = { $first } et { $second }
+kinship-ties = { $count ->
+    [one] Ils sont apparentés d’une seule façon.
+   *[other] Ils sont apparentés de { $count } façons, la plus proche d’abord.
+}
+kinship-omitted = { $count ->
+    [one] Un lien plus éloigné n’est pas listé.
+   *[other] { $count } liens plus éloignés ne sont pas listés.
+}
+kinship-chain-help = Cliquez sur une personne pour l’afficher dans l’arbre.
+
+## Relationship names. $sex is male, female or other (unknown).
+
+kin-ancestor = { $generations ->
+    [1] { $sex ->
+        [male] père
+        [female] mère
+       *[other] parent
+    }
+    [2] { $sex ->
+        [male] grand-père
+        [female] grand-mère
+       *[other] grand-parent
+    }
+    [3] { $sex ->
+        [male] arrière-grand-père
+        [female] arrière-grand-mère
+       *[other] arrière-grand-parent
+    }
+    [4] { $sex ->
+        [male] arrière-arrière-grand-père
+        [female] arrière-arrière-grand-mère
+       *[other] arrière-arrière-grand-parent
+    }
+   *[other] { $sex ->
+        [male] grand-père
+        [female] grand-mère
+       *[other] grand-parent
+    } à la { $generations }e génération
+}
+kin-descendant = { $generations ->
+    [1] { $sex ->
+        [male] fils
+        [female] fille
+       *[other] enfant
+    }
+    [2] { $sex ->
+        [male] petit-fils
+        [female] petite-fille
+       *[other] petit-enfant
+    }
+    [3] { $sex ->
+        [male] arrière-petit-fils
+        [female] arrière-petite-fille
+       *[other] arrière-petit-enfant
+    }
+    [4] { $sex ->
+        [male] arrière-arrière-petit-fils
+        [female] arrière-arrière-petite-fille
+       *[other] arrière-arrière-petit-enfant
+    }
+   *[other] { $sex ->
+        [male] petit-fils
+        [female] petite-fille
+       *[other] petit-enfant
+    } à la { $generations }e génération
+}
+kin-sibling = { $sex ->
+    [male] frère
+    [female] sœur
+   *[other] frère ou sœur
+}
+# Un lien par un seul ancêtre commun, comme un demi-frère.
+kin-half = demi-{ $relation }
+kin-uncle = { $generations ->
+    [1] { $sex ->
+        [male] oncle
+        [female] tante
+       *[other] oncle ou tante
+    }
+    [2] { $sex ->
+        [male] grand-oncle
+        [female] grand-tante
+       *[other] grand-oncle ou grand-tante
+    }
+    [3] { $sex ->
+        [male] arrière-grand-oncle
+        [female] arrière-grand-tante
+       *[other] arrière-grand-oncle ou arrière-grand-tante
+    }
+    [4] { $sex ->
+        [male] arrière-arrière-grand-oncle
+        [female] arrière-arrière-grand-tante
+       *[other] arrière-arrière-grand-oncle ou arrière-arrière-grand-tante
+    }
+   *[other] { $sex ->
+        [male] grand-oncle
+        [female] grand-tante
+       *[other] grand-oncle ou grand-tante
+    } à la { $generations }e génération
+}
+kin-nephew = { $generations ->
+    [1] { $sex ->
+        [male] neveu
+        [female] nièce
+       *[other] neveu ou nièce
+    }
+    [2] { $sex ->
+        [male] petit-neveu
+        [female] petite-nièce
+       *[other] petit-neveu ou petite-nièce
+    }
+    [3] { $sex ->
+        [male] arrière-petit-neveu
+        [female] arrière-petite-nièce
+       *[other] arrière-petit-neveu ou arrière-petite-nièce
+    }
+    [4] { $sex ->
+        [male] arrière-arrière-petit-neveu
+        [female] arrière-arrière-petite-nièce
+       *[other] arrière-arrière-petit-neveu ou arrière-arrière-petite-nièce
+    }
+   *[other] { $sex ->
+        [male] petit-neveu
+        [female] petite-nièce
+       *[other] petit-neveu ou petite-nièce
+    } à la { $generations }e génération
+}
+kin-cousin = { $degree ->
+    [1] { $sex ->
+        [male] cousin germain
+        [female] cousine germaine
+       *[other] cousin germain ou cousine germaine
+    }
+    [2] { $sex ->
+        [male] cousin issu de germain
+        [female] cousine issue de germain
+       *[other] cousin issu de germain ou cousine issue de germain
+    }
+   *[other] { $sex ->
+        [male] cousin
+        [female] cousine
+       *[other] cousin ou cousine
+    } au { $degree }e degré
+}
+# Un cousin d’une autre génération : $relation est le nom du cousin, $older
+# vaut yes quand le cousin appartient à la génération la plus ancienne.
+kin-removed = { $degree ->
+    [1] { $removed ->
+        [1] { $older ->
+            [yes] { $sex ->
+                [male] oncle à la mode de Bretagne
+                [female] tante à la mode de Bretagne
+               *[other] oncle ou tante à la mode de Bretagne
+            }
+           *[no] { $sex ->
+                [male] neveu à la mode de Bretagne
+                [female] nièce à la mode de Bretagne
+               *[other] neveu ou nièce à la mode de Bretagne
+            }
+        }
+       *[other] { $relation }, à { $removed } générations d’écart
+    }
+   *[other] { $removed ->
+        [1] { $relation }, à 1 génération d’écart
+       *[other] { $relation }, à { $removed } générations d’écart
+    }
+}
+kin-partner = { $married ->
+    [yes] { $sex ->
+        [male] mari
+        [female] épouse
+       *[other] époux ou épouse
+    }
+   *[no] { $sex ->
+        [male] conjoint
+        [female] conjointe
+       *[other] conjoint ou conjointe
+    }
+}
+kin-parent-in-law = { $generations ->
+    [1] { $sex ->
+        [male] beau-père
+        [female] belle-mère
+       *[other] beau-parent
+    }
+   *[other] { $ancestor } par alliance
+}
+kin-child-in-law = { $generations ->
+    [1] { $sex ->
+        [male] gendre
+        [female] belle-fille
+       *[other] gendre ou belle-fille
+    }
+   *[other] { $descendant } par alliance
+}
+kin-sibling-in-law = { $sex ->
+    [male] beau-frère
+    [female] belle-sœur
+   *[other] beau-frère ou belle-sœur
+}
+kin-step-parent = { $generations ->
+    [1] { $sex ->
+        [male] beau-père
+        [female] belle-mère
+       *[other] beau-parent
+    }
+   *[other] { $ancestor } par alliance
+}
+kin-step-child = { $generations ->
+    [1] { $sex ->
+        [male] beau-fils
+        [female] belle-fille
+       *[other] beau-fils ou belle-fille
+    }
+   *[other] { $descendant } par alliance
+}
+
 ## Summary and full cards
 
 card-sosa = Sosa { $number }

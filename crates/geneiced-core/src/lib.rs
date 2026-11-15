@@ -1,8 +1,8 @@
 //! Data model and domain logic of Geneiced: persons, relationships, events,
 //! dates, the reversible operations that change a tree, the edits planned
 //! from the interface (changes, parents, deletions, merges), the undo
-//! history, data warnings, suspected duplicates, Sosa-Stradonitz numbering
-//! and the name search.
+//! history, data warnings, suspected duplicates, Sosa-Stradonitz numbering,
+//! the name search, statistics and the relationship calculator.
 //!
 //! This crate has no user interface and no storage, so that all of its logic
 //! can be unit-tested.
@@ -18,6 +18,7 @@ pub mod event;
 pub mod generator;
 pub mod history;
 pub mod id;
+pub mod kinship;
 pub mod merge;
 pub mod operation;
 pub mod person;
@@ -25,6 +26,7 @@ pub mod relationship;
 pub mod search;
 pub mod settings;
 pub mod sosa;
+pub mod statistics;
 pub mod tree;
 pub mod warnings;
 

@@ -7,15 +7,18 @@
 //!   ancestors in rings around them;
 //! - [`timeline`]: the events with an exact date on a time axis, stacked in
 //!   rows, with the ticks of the axis;
+//! - [`chain`]: the chain of persons linking two relatives;
 //! - [`camera`]: the part of a layout shown on screen, and smooth moves.
 
 pub mod camera;
+pub mod chain;
 pub mod fan_chart;
 pub mod geometry;
 pub mod timeline;
 pub mod tree_view;
 
 pub use camera::{Camera, Transition};
+pub use chain::{ChainConfig, ChainLayout, layout_chain};
 pub use fan_chart::{
     Cell, EmptySlot, FanChartConfig, FanHit, FanLayout, FanNode, LabelBox, Orientation,
 };

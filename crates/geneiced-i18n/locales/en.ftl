@@ -109,6 +109,319 @@ timeline-chip = { $event } · { $names }
 timeline-couple = { $first } & { $second }
 timeline-card-help = Click a name to show the person in the family tree.
 
+## Statistics page
+
+stats-overview = Overview
+stats-tile-persons = { $count ->
+    [one] person
+   *[other] persons
+}
+stats-tile-generations = { $count ->
+    [one] generation of ancestors
+   *[other] generations of ancestors
+}
+stats-tile-events = { $count ->
+    [one] event
+   *[other] events
+}
+stats-tile-places = { $count ->
+    [one] place
+   *[other] places
+}
+stats-tile-lifespan = average lifespan
+stats-tile-birth-dates = with a birth date
+stats-men = Men
+stats-women = Women
+stats-unknown-sex = Sex unknown
+stats-everyone = Everyone
+stats-events-by-type = Events by type
+stats-custom-types = Custom event types
+stats-places = Places
+stats-earliest-date = Earliest date
+stats-latest-date = Latest date
+stats-quality = Data quality
+stats-with-birth-date = With a birth date
+stats-with-death-date = With a death date
+stats-with-place = With a place
+stats-with-source = With a source
+stats-with-warnings = With data warnings
+stats-suspected-duplicates = Possible duplicates
+stats-generations = Ancestors by generation
+stats-generation = Generation
+stats-known = Known / possible
+stats-completeness = Completeness
+stats-distinct = Distinct persons
+stats-collapse = Pedigree collapse
+stats-generations-help = Generation 1 holds the root person's parents. An ancestor reached through several lines holds several places.
+# $ancestors is the formatted number, $count the same number for plurals.
+stats-distinct-ancestors = { $count ->
+    [one] { $ancestors } distinct ancestor
+   *[other] { $ancestors } distinct ancestors
+}
+stats-generations-collapse = Pedigree collapse over the listed generations: { $value }
+stats-generations-more = { $count ->
+    [one] 1 deeper generation is not listed.
+   *[other] { $count } deeper generations are not listed.
+}
+stats-no-ancestors = The root person has no known parent yet.
+stats-life = Life figures
+stats-life-help = Ages use dates known at least to the year. The first child is the earliest-born child present in the tree.
+stats-lifespan = Lifespan
+stats-first-child = Age at first child
+stats-first-marriage = Age at first marriage
+stats-by-century = By century of birth
+stats-century = { $start }–{ $end }
+stats-longest-lives = Longest lives
+stats-no-life-figures = No age can be computed yet: ages need dates known at least to the year.
+# An average age; $value is the formatted number.
+stats-years = { $value } years
+stats-age = { $count ->
+    [one] { $count } year
+   *[other] { $count } years
+}
+# $value is the formatted number, $count the same number for plurals.
+stats-sample = { $count ->
+    [one] 1 person
+   *[other] { $value } persons
+}
+stats-no-value = —
+stats-rankings = Names, places and professions
+stats-last-names = Last names
+stats-first-names = First names
+stats-birth-places = Birth places
+stats-death-places = Death places
+stats-professions = Professions
+stats-ranking-empty = None yet.
+stats-percent = { $value }%
+stats-percent-below = < { $value }%
+stats-ratio = { $known } / { $possible }
+stats-dates = { $birth } – { $death }
+
+## Relationship calculator page
+
+kinship-first = First person
+kinship-second = Second person
+kinship-swap = Swap
+kinship-choose = Choose two persons of the tree to see how they are related.
+kinship-same-person = These are the same person.
+# $relation is a relationship name, such as "great-uncle".
+kinship-relation = { $second } is the { $relation } of { $first }.
+kinship-no-blood = They are not related by blood.
+kinship-unrelated = { $first } and { $second } are not related.
+kinship-common-descendant = Closest common descendant: { $name }
+kinship-common-ancestors = { $count ->
+    [one] Common ancestor: { $names }
+   *[other] Common ancestors: { $names }
+}
+kinship-couple = { $first } and { $second }
+kinship-ties = { $count ->
+    [one] They are related in one way.
+   *[other] They are related in { $count } ways, the closest first.
+}
+kinship-omitted = { $count ->
+    [one] One more distant relationship is not listed.
+   *[other] { $count } more distant relationships are not listed.
+}
+kinship-chain-help = Click a person to show them in the family tree.
+
+## Relationship names. $sex is male, female or other (unknown).
+
+kin-ancestor = { $generations ->
+    [1] { $sex ->
+        [male] father
+        [female] mother
+       *[other] parent
+    }
+    [2] { $sex ->
+        [male] grandfather
+        [female] grandmother
+       *[other] grandparent
+    }
+    [3] { $sex ->
+        [male] great-grandfather
+        [female] great-grandmother
+       *[other] great-grandparent
+    }
+    [4] { $sex ->
+        [male] great-great-grandfather
+        [female] great-great-grandmother
+       *[other] great-great-grandparent
+    }
+   *[other] { $greats }{ NUMBER($greats, type: "ordinal") ->
+        [one] st
+        [two] nd
+        [few] rd
+       *[other] th
+    } great-{ $sex ->
+        [male] grandfather
+        [female] grandmother
+       *[other] grandparent
+    }
+}
+kin-descendant = { $generations ->
+    [1] { $sex ->
+        [male] son
+        [female] daughter
+       *[other] child
+    }
+    [2] { $sex ->
+        [male] grandson
+        [female] granddaughter
+       *[other] grandchild
+    }
+    [3] { $sex ->
+        [male] great-grandson
+        [female] great-granddaughter
+       *[other] great-grandchild
+    }
+    [4] { $sex ->
+        [male] great-great-grandson
+        [female] great-great-granddaughter
+       *[other] great-great-grandchild
+    }
+   *[other] { $greats }{ NUMBER($greats, type: "ordinal") ->
+        [one] st
+        [two] nd
+        [few] rd
+       *[other] th
+    } great-{ $sex ->
+        [male] grandson
+        [female] granddaughter
+       *[other] grandchild
+    }
+}
+kin-sibling = { $sex ->
+    [male] brother
+    [female] sister
+   *[other] sibling
+}
+# A relationship through a single common ancestor, such as a half-brother.
+kin-half = half-{ $relation }
+kin-uncle = { $generations ->
+    [1] { $sex ->
+        [male] uncle
+        [female] aunt
+       *[other] uncle or aunt
+    }
+    [2] { $sex ->
+        [male] great-uncle
+        [female] great-aunt
+       *[other] great-uncle or great-aunt
+    }
+    [3] { $sex ->
+        [male] great-great-uncle
+        [female] great-great-aunt
+       *[other] great-great-uncle or great-great-aunt
+    }
+   *[other] { $greats }{ NUMBER($greats, type: "ordinal") ->
+        [one] st
+        [two] nd
+        [few] rd
+       *[other] th
+    } great-{ $sex ->
+        [male] uncle
+        [female] aunt
+       *[other] uncle or aunt
+    }
+}
+kin-nephew = { $generations ->
+    [1] { $sex ->
+        [male] nephew
+        [female] niece
+       *[other] nephew or niece
+    }
+    [2] { $sex ->
+        [male] great-nephew
+        [female] great-niece
+       *[other] great-nephew or great-niece
+    }
+    [3] { $sex ->
+        [male] great-great-nephew
+        [female] great-great-niece
+       *[other] great-great-nephew or great-great-niece
+    }
+   *[other] { $greats }{ NUMBER($greats, type: "ordinal") ->
+        [one] st
+        [two] nd
+        [few] rd
+       *[other] th
+    } great-{ $sex ->
+        [male] nephew
+        [female] niece
+       *[other] nephew or niece
+    }
+}
+kin-cousin = { $degree ->
+    [1] first cousin
+    [2] second cousin
+    [3] third cousin
+    [4] fourth cousin
+    [5] fifth cousin
+    [6] sixth cousin
+    [7] seventh cousin
+    [8] eighth cousin
+    [9] ninth cousin
+    [10] tenth cousin
+   *[other] { $degree }{ NUMBER($degree, type: "ordinal") ->
+        [one] st
+        [two] nd
+        [few] rd
+       *[other] th
+    } cousin
+}
+# A cousin of another generation: $relation is the cousin's name, $older is
+# yes when the cousin belongs to the older generation.
+kin-removed = { $removed ->
+    [1] { $relation } once removed
+    [2] { $relation } twice removed
+   *[other] { $relation } { $removed } times removed
+}
+kin-partner = { $married ->
+    [yes] { $sex ->
+        [male] husband
+        [female] wife
+       *[other] spouse
+    }
+   *[no] partner
+}
+kin-parent-in-law = { $generations ->
+    [1] { $sex ->
+        [male] father-in-law
+        [female] mother-in-law
+       *[other] parent-in-law
+    }
+   *[other] { $ancestor }-in-law
+}
+kin-child-in-law = { $generations ->
+    [1] { $sex ->
+        [male] son-in-law
+        [female] daughter-in-law
+       *[other] child-in-law
+    }
+   *[other] { $descendant }-in-law
+}
+kin-sibling-in-law = { $sex ->
+    [male] brother-in-law
+    [female] sister-in-law
+   *[other] sibling-in-law
+}
+kin-step-parent = { $generations ->
+    [1] { $sex ->
+        [male] stepfather
+        [female] stepmother
+       *[other] step-parent
+    }
+   *[other] step-{ $ancestor }
+}
+kin-step-child = { $generations ->
+    [1] { $sex ->
+        [male] stepson
+        [female] stepdaughter
+       *[other] stepchild
+    }
+   *[other] step-{ $descendant }
+}
+
 ## Summary and full cards
 
 card-sosa = Sosa { $number }
