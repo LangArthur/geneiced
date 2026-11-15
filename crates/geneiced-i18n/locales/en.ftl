@@ -64,9 +64,25 @@ sex-male-long = Male
 sex-female-long = Female
 sex-unknown-long = Unknown
 
-## Pages
+## Export page
 
-page-not-available = This page will be available in a future version.
+export-intro = The whole tree is exported to GEDCOM 7, the standard format read by most genealogy software. Nothing is filtered out: living persons are included.
+export-contents = What the export holds
+export-persons = Persons
+export-families = Families
+export-events = Events
+export-sources = Sources
+export-pictures = Pictures
+export-format = Format
+export-format-gedcom = GEDCOM 7 file (.ged)
+export-format-gedcom-help = The tree in one text file, without the pictures.
+export-format-gedzip = GEDZIP archive (.gdz)
+export-format-gedzip-help = The GEDCOM 7 file and the profile pictures in one zip file. Not all genealogy software can read it yet.
+export-button = Export…
+export-busy = Exporting…
+export-dialog-title = Export the tree
+export-dialog-filter-gedcom = GEDCOM 7 file
+export-dialog-filter-gedzip = GEDZIP archive
 
 ## Family tree page
 
@@ -555,6 +571,12 @@ notify-merged = The two persons were merged.
 notify-both-parents = This person already has two parents.
 notify-picture-failed = The picture could not be added: { $error }
 notify-date-not-saved = A date was not saved. { $error }
+notify-exported = The tree was exported to { $path }.
+notify-export-failed = The tree could not be exported: { $error }
+notify-export-missing-pictures = { $count ->
+    [one] 1 picture was not found and was left out.
+   *[other] { $count } pictures were not found and were left out.
+}
 
 ## Errors, inserted into notifications
 
@@ -568,6 +590,8 @@ error-no-data-directory = the user data folder cannot be found
 error-tree-not-found = this tree no longer exists
 error-save-failed = earlier changes could not be written to disk
 error-interrupted = the operation was interrupted
+error-export-picture = the picture { $path } cannot be read
+error-export-archive = the archive could not be built
 error-unsupported-picture = { $path } is not a PNG or JPEG picture
 error-picture-too-large = { $path } is too large for a profile picture
 tree-unavailable-newer-format = created by a newer version of Geneiced

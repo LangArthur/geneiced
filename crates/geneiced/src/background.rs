@@ -3,17 +3,38 @@
 
 use std::future::Future;
 
+use geneiced_gedcom::ExportError;
 use geneiced_storage::StorageError;
 use iced::futures::channel::oneshot;
 
+/// An error a background job can end with.
+pub trait JobError: Send + 'static {
+    /// The job did not run to its end: its thread could not start, or it
+    /// panicked.
+    fn interrupted() -> Self;
+}
+
+impl JobError for StorageError {
+    fn interrupted() -> Self {
+        StorageError::Interrupted
+    }
+}
+
+impl JobError for ExportError {
+    fn interrupted() -> Self {
+        ExportError::Interrupted
+    }
+}
+
 /// Runs `job` on a dedicated thread and resolves with its result.
 ///
-/// Resolves with [`StorageError::Interrupted`] if the thread cannot start or
-/// the job panics.
-pub fn run<T, F>(job: F) -> impl Future<Output = Result<T, StorageError>> + Send + 'static
+/// Resolves with [`JobError::interrupted`] if the thread cannot start or the
+/// job panics.
+pub fn run<T, E, F>(job: F) -> impl Future<Output = Result<T, E>> + Send + 'static
 where
     T: Send + 'static,
-    F: FnOnce() -> Result<T, StorageError> + Send + 'static,
+    E: JobError,
+    F: FnOnce() -> Result<T, E> + Send + 'static,
 {
     let (sender, receiver) = oneshot::channel();
     let spawned = std::thread::Builder::new()
@@ -25,9 +46,9 @@ where
     async move {
         if let Err(error) = spawned {
             tracing::error!(%error, "cannot start a background thread");
-            return Err(StorageError::Interrupted);
+            return Err(E::interrupted());
         }
-        receiver.await.unwrap_or(Err(StorageError::Interrupted))
+        receiver.await.unwrap_or_else(|_| Err(E::interrupted()))
     }
 }
 
@@ -37,7 +58,7 @@ mod tests {
 
     #[test]
     fn results_and_panics_are_reported() {
-        let ok = iced::futures::executor::block_on(run(|| Ok(42)));
+        let ok = iced::futures::executor::block_on(run(|| Ok::<_, StorageError>(42)));
         assert_eq!(ok.ok(), Some(42));
 
         let panicked = iced::futures::executor::block_on(run(|| -> Result<(), StorageError> {

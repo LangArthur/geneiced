@@ -8,9 +8,9 @@ The requirements are described in [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ## Status
 
-Milestones 1 (foundations), 2 (family tree view), 3 (editing), 4
-(timeline), 5 (fan chart) and 6 (statistics and relationship calculator)
-are done:
+All v1 milestones are done: 1 (foundations), 2 (family tree view), 3
+(editing), 4 (timeline), 5 (fan chart), 6 (statistics and relationship
+calculator) and 7 (GEDCOM 7 export):
 data model, SQLite storage with migrations and autosave, application shell,
 English and French localisation, the family tree view with its cards, Sosa
 numbers, smooth panning and zooming, and search, and editing: full cards
@@ -21,8 +21,9 @@ with an exact date, filtered by type, and the fan chart: the selected person
 at the centre of a circle, their ancestors in rings around them, the
 statistics of the tree (completeness by generation, pedigree collapse, ages,
 most frequent names and places) and the relationship calculator, which names
-how two persons are related and draws the chain of persons between them.
-GEDCOM export comes next.
+how two persons are related and draws the chain of persons between them,
+and the export of the whole tree to GEDCOM 7 (`.ged`), or to GEDZIP (`.gdz`)
+with the profile pictures.
 
 ## Building and running
 

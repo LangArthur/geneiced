@@ -10,6 +10,7 @@ publish.workspace = true
 
 [dependencies]
 geneiced-core.workspace = true
+geneiced-gedcom.workspace = true
 geneiced-i18n.workspace = true
 geneiced-layout.workspace = true
 geneiced-storage.workspace = true

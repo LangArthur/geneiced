@@ -4,6 +4,7 @@
 //! to the log where the error happens; the interface only names the problem.
 
 use geneiced_core::{EditError, ModelError};
+use geneiced_gedcom::ExportError;
 use geneiced_i18n::{Localizer, msg};
 use geneiced_storage::{StorageError, UnavailableReason};
 
@@ -24,6 +25,17 @@ pub fn describe(l: &Localizer, error: &StorageError) -> String {
         StorageError::WorkerStopped | StorageError::Interrupted => l.text(msg::ERROR_INTERRUPTED),
         StorageError::UnsupportedPicture(p) => l.format(msg::ERROR_UNSUPPORTED_PICTURE, &path(p)),
         StorageError::PictureTooLarge(p) => l.format(msg::ERROR_PICTURE_TOO_LARGE, &path(p)),
+    }
+}
+
+/// Why an export failed.
+pub fn export(l: &Localizer, error: &ExportError) -> String {
+    let path = |path: &std::path::Path| [("path", path.display().to_string().into())];
+    match error {
+        ExportError::Write { path: p, .. } => l.format(msg::ERROR_IO, &path(p)),
+        ExportError::Picture { path: p, .. } => l.format(msg::ERROR_EXPORT_PICTURE, &path(p)),
+        ExportError::Archive(_) => l.text(msg::ERROR_EXPORT_ARCHIVE),
+        ExportError::Interrupted => l.text(msg::ERROR_INTERRUPTED),
     }
 }
 

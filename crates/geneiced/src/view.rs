@@ -176,7 +176,8 @@ fn content(app: &App) -> Element<'_, Message> {
                     crate::kinship_page::view(&workspace.kinship, workspace.document.tree(), l)
                         .map(Message::Kinship)
                 }
-                page => placeholder_page(l, page),
+                Page::Export => crate::export_page::view(&workspace.export, l).map(Message::Export),
+                Page::Settings => settings_page(app),
             },
         }
     };
@@ -220,18 +221,6 @@ fn welcome(l: &Localizer, has_trees: bool) -> Element<'_, Message> {
             actions,
         ]
         .spacing(16)
-        .align_x(Alignment::Center),
-    )
-    .into()
-}
-
-fn placeholder_page(l: &Localizer, page: Page) -> Element<'_, Message> {
-    center(
-        column![
-            text(l.text(page.title())).size(28),
-            text(l.text(msg::PAGE_NOT_AVAILABLE)).style(theme::muted),
-        ]
-        .spacing(10)
         .align_x(Alignment::Center),
     )
     .into()

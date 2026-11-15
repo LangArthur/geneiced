@@ -5,6 +5,7 @@ members = [
     "crates/geneiced-storage",
     "crates/geneiced-i18n",
     "crates/geneiced-layout",
+    "crates/geneiced-gedcom",
     "crates/geneiced",
 ]
 
@@ -21,6 +22,7 @@ geneiced-core = { path = "crates/geneiced-core" }
 geneiced-storage = { path = "crates/geneiced-storage" }
 geneiced-i18n = { path = "crates/geneiced-i18n" }
 geneiced-layout = { path = "crates/geneiced-layout" }
+geneiced-gedcom = { path = "crates/geneiced-gedcom" }
 
 fluent-bundle = "0.16"
 futures-channel = "0.3"
@@ -39,6 +41,8 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 unicode-normalization = "0.1"
 unic-langid = { version = "0.9", features = ["macros"] }
 uuid = { version = "1.18", features = ["v4"] }
+# GEDZIP archives: written only, stored or deflated (ISO/IEC 21320-1).
+zip = { version = "9.6", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

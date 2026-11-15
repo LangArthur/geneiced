@@ -64,9 +64,25 @@ sex-male-long = Homme
 sex-female-long = Femme
 sex-unknown-long = Inconnu
 
-## Pages
+## Export page
 
-page-not-available = Cette page sera disponible dans une prochaine version.
+export-intro = Tout l’arbre est exporté en GEDCOM 7, le format standard lu par la plupart des logiciels de généalogie. Rien n’est filtré : les personnes vivantes sont incluses.
+export-contents = Contenu de l’export
+export-persons = Personnes
+export-families = Familles
+export-events = Événements
+export-sources = Sources
+export-pictures = Photos
+export-format = Format
+export-format-gedcom = Fichier GEDCOM 7 (.ged)
+export-format-gedcom-help = L’arbre dans un fichier texte, sans les photos.
+export-format-gedzip = Archive GEDZIP (.gdz)
+export-format-gedzip-help = Le fichier GEDCOM 7 et les photos de profil dans un seul fichier zip. Tous les logiciels de généalogie ne savent pas encore le lire.
+export-button = Exporter…
+export-busy = Export en cours…
+export-dialog-title = Exporter l’arbre
+export-dialog-filter-gedcom = Fichier GEDCOM 7
+export-dialog-filter-gedzip = Archive GEDZIP
 ## Family tree page
 
 tree-search-placeholder = Rechercher une personne…
@@ -574,6 +590,12 @@ notify-merged = Les deux personnes ont été fusionnées.
 notify-both-parents = Cette personne a déjà deux parents.
 notify-picture-failed = La photo n’a pas pu être ajoutée : { $error }
 notify-date-not-saved = Une date n’a pas été enregistrée. { $error }
+notify-exported = L’arbre a été exporté dans { $path }.
+notify-export-failed = L’arbre n’a pas pu être exporté : { $error }
+notify-export-missing-pictures = { $count ->
+    [one] 1 photo n’a pas été trouvée et a été laissée de côté.
+   *[other] { $count } photos n’ont pas été trouvées et ont été laissées de côté.
+}
 
 ## Errors, inserted into notifications
 
@@ -587,6 +609,8 @@ error-no-data-directory = le dossier des données utilisateur est introuvable
 error-tree-not-found = cet arbre n’existe plus
 error-save-failed = des modifications précédentes n’ont pas pu être écrites sur le disque
 error-interrupted = l’opération a été interrompue
+error-export-picture = la photo { $path } est illisible
+error-export-archive = l’archive n’a pas pu être créée
 error-unsupported-picture = { $path } n’est pas une image PNG ou JPEG
 error-picture-too-large = { $path } est trop volumineux pour une photo de profil
 tree-unavailable-newer-format = créé par une version plus récente de Geneiced

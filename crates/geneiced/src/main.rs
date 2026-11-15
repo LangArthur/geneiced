@@ -6,6 +6,7 @@
 mod app;
 mod background;
 mod errors;
+mod export_page;
 mod handoff;
 mod icons;
 mod kinship_page;

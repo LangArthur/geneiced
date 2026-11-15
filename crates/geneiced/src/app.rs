@@ -10,6 +10,7 @@ use iced::{Subscription, Task, Theme, event, keyboard, mouse, system, time, widg
 
 use crate::background;
 use crate::errors;
+use crate::export_page::{self, ExportView};
 use crate::handoff::Handoff;
 use crate::kinship_page::{self, KinshipView};
 use crate::new_tree;
@@ -66,6 +67,8 @@ pub struct Workspace {
     pub statistics: StatisticsView,
     /// The relationship calculator page of this tree.
     pub kinship: KinshipView,
+    /// The export page of this tree.
+    pub export: ExportView,
     autosaver: Autosaver,
     /// Number of the next background save.
     next_save: u64,
@@ -174,6 +177,7 @@ pub enum Message {
     Timeline(timeline_page::Message),
     Statistics(statistics_page::Message),
     Kinship(kinship_page::Message),
+    Export(export_page::Message),
     TreeSettingsSaved {
         tree: TreeId,
         result: Result<(), Arc<StorageError>>,
@@ -400,7 +404,8 @@ impl App {
                 Page::Timeline => workspace.timeline.refresh(document, &self.localizer),
                 Page::Statistics => workspace.statistics.refresh(document),
                 Page::Relationship => workspace.kinship.refresh(document, &self.localizer),
-                Page::FamilyTree | Page::Export | Page::Settings => {}
+                Page::Export => workspace.export.refresh(document),
+                Page::FamilyTree | Page::Settings => {}
             }
         }
         task
@@ -533,6 +538,17 @@ impl App {
             | Message::Kinship(kinship_page::Message::ShowPerson(person)) => {
                 self.page = Page::FamilyTree;
                 self.handle(Message::Tree(tree_page::Message::Select(person)))
+            }
+            Message::Export(message) => {
+                let TreeState::Open(workspace) = &mut self.tree else {
+                    return Task::none();
+                };
+                let (task, notices) =
+                    workspace
+                        .export
+                        .update(message, &workspace.document, &self.localizer);
+                self.show_notices(notices);
+                task.map(Message::Export)
             }
             Message::Kinship(message) => {
                 if let TreeState::Open(workspace) = &mut self.tree {
@@ -686,6 +702,7 @@ impl App {
         match result {
             Ok(opened) => {
                 let name = opened.tree.name().to_owned();
+                let export = ExportView::new(opened.pictures_dir.clone());
                 let view =
                     TreeView::new(&opened.tree, opened.settings.tree_view, opened.pictures_dir);
                 let mut timeline_settings = opened.settings.timeline;
@@ -698,6 +715,7 @@ impl App {
                     timeline: TimelineView::new(timeline_settings),
                     statistics: StatisticsView::default(),
                     kinship: KinshipView::default(),
+                    export,
                     autosaver: opened.autosaver,
                     next_save: 0,
                     failed_save: None,
@@ -750,13 +768,17 @@ impl App {
                 tasks.push(workspace.persist(applied));
             }
         }
-        for notice in outcome.notices {
+        self.show_notices(outcome.notices);
+        Task::batch(tasks)
+    }
+
+    fn show_notices(&mut self, notices: Vec<Notice>) {
+        for notice in notices {
             match notice {
                 Notice::Info(text) => self.notify(ToastKind::Info, text),
                 Notice::Error(text) => self.notify(ToastKind::Error, text),
             }
         }
-        Task::batch(tasks)
     }
 
     fn shortcut(&mut self, shortcut: Shortcut) -> Task<Message> {
@@ -1370,6 +1392,48 @@ mod tests {
         assert_eq!(statistics.overview.persons, 2);
         assert!(shows(&app, "1 distinct ancestor"));
         assert!(shows(&app, "Valbrume"));
+    }
+
+    #[test]
+    fn the_export_page_follows_the_tree() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut app, library) = start(dir.path());
+        open_new_tree(&mut app, &library);
+        let messages = click(&app, "Export");
+        assert!(matches!(
+            messages.as_slice(),
+            [Message::Navigate(Page::Export)]
+        ));
+        let _ = app.update(Message::Navigate(Page::Export));
+        assert!(shows(&app, "What the export holds"));
+        assert!(shows(
+            &app,
+            "The tree in one text file, without the pictures."
+        ));
+
+        add_father(&mut app);
+        let _ = app.update(Message::Tick(Instant::now()));
+        let TreeState::Open(workspace) = app.tree() else {
+            panic!("the tree should be open");
+        };
+        let contents = workspace.export.contents().unwrap();
+        assert_eq!((contents.persons, contents.families), (2, 1));
+
+        // Choosing the destination is the system dialog's work; once chosen,
+        // the button waits for the export to finish.
+        let messages = click(&app, "Export…");
+        assert!(matches!(
+            messages.as_slice(),
+            [Message::Export(export_page::Message::Export)]
+        ));
+        let _ = app.update(Message::Export(export_page::Message::Export));
+        // In a missing folder, so that the export started in the background
+        // fails without writing anything.
+        let destination = dir.path().join("missing").join("family.ged");
+        let _ = app.update(Message::Export(export_page::Message::DestinationChosen(
+            Some(destination),
+        )));
+        assert!(shows(&app, "Exporting…"));
     }
 
     #[test]
