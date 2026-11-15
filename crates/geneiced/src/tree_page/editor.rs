@@ -16,11 +16,12 @@ use geneiced_core::{
 };
 use geneiced_i18n::{Localizer, msg};
 use iced::widget::{
-    Column, Id, button, column, container, pick_list, row, space, text, text_editor, text_input,
+    Column, Id, button, column, container, row, space, text, text_editor, text_input,
 };
 use iced::{Alignment, Element, Length, Task};
 
 use super::labels::BOLD;
+use crate::select::select;
 use crate::theme;
 
 /// Place suggestions listed under a place being typed.
@@ -649,7 +650,7 @@ impl<'a> Fields<'a> {
             .iter()
             .find(|choice| choice.value == person.sex)
             .cloned();
-        let sex = pick_list(sexes, current, |choice: Choice<Sex>| {
+        let sex = select(sexes, current, |choice: Choice<Sex>| {
             EditorMessage::Sex(choice.value)
         })
         .padding([4, 8])
@@ -717,7 +718,7 @@ impl<'a> Fields<'a> {
             })
             .collect();
         let current = modes.iter().find(|choice| choice.value == mode).cloned();
-        let qualifier = pick_list(modes, current, move |choice: Choice<DateMode>| {
+        let qualifier = select(modes, current, move |choice: Choice<DateMode>| {
             EditorMessage::Mode(target, choice.value)
         })
         .padding([4, 8])
@@ -895,7 +896,7 @@ impl<'a> Fields<'a> {
             .find(|choice| choice.value == TypeChoice::Kind(event.kind))
             .cloned();
         let id = event.id;
-        let kind = pick_list(choices, current, move |choice: Choice<TypeChoice>| {
+        let kind = select(choices, current, move |choice: Choice<TypeChoice>| {
             EditorMessage::Type(Some(id), choice.value)
         })
         .padding([4, 8])
@@ -954,7 +955,7 @@ impl<'a> Fields<'a> {
             .find(|choice| choice.value == current_partner)
             .cloned();
         let id = event.id;
-        let list = pick_list(choices, current, move |choice: Choice<Option<PersonId>>| {
+        let list = select(choices, current, move |choice: Choice<Option<PersonId>>| {
             EditorMessage::Partner(id, choice.value)
         })
         .padding([4, 8])
@@ -981,12 +982,14 @@ impl<'a> Fields<'a> {
             .fold(Column::new().spacing(8), |list, event| {
                 list.push(self.event(event))
             });
-        let add = pick_list(
+        let add = select(
             self.type_choices(None),
             None::<Choice<TypeChoice>>,
             |choice: Choice<TypeChoice>| EditorMessage::Type(None, choice.value),
         )
         .placeholder(l.text(msg::EVENT_ADD))
+        // Its entries add events: the arrows must not add one by accident.
+        .arrows(false)
         .padding([4, 8])
         .text_size(14)
         .width(Length::Fill);

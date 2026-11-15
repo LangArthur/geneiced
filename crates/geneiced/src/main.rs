@@ -10,6 +10,7 @@ mod handoff;
 mod icons;
 mod new_tree;
 mod pictures;
+mod select;
 mod shortcuts;
 mod theme;
 mod toast;
