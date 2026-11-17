@@ -434,3 +434,100 @@ fn very_deep_lines_do_not_overflow() {
     assert_eq!(top.sosa.as_ref().unwrap().generation(), 4_999);
     assert!((top.rect.center_x()).abs() < EPSILON);
 }
+
+/// Root 1 with parents 2 and 3; full siblings 4 (born before the root) and
+/// 5 (born after); 6, a child of 2 alone born first, is a half-sibling.
+fn siblings_tree() -> FamilyTree {
+    let mut tree = tree(5, &[(1, First, 2), (1, Second, 3)]);
+    let family = tree.family_of(id(1));
+    for raw in [4, 5] {
+        tree.apply(&Operation::SetChildFamily {
+            child: id(raw),
+            old: None,
+            new: family,
+        })
+        .unwrap();
+    }
+    tree.link_parent(id(6), First, id(2)).unwrap();
+    for (raw, year) in [(1, 1850), (4, 1848), (5, 1853), (6, 1840)] {
+        let event = geneiced_core::Event {
+            date: Date::exact(year, 1, 1).unwrap(),
+            ..geneiced_core::Event::new(
+                tree.new_event_id(),
+                EventKind::Birth,
+                geneiced_core::Participants::single(id(raw)),
+            )
+        };
+        tree.apply(&Operation::InsertEvent(event)).unwrap();
+    }
+    tree
+}
+
+#[test]
+fn siblings_are_drawn_beside_the_selected_person_in_birth_order() {
+    let tree = siblings_tree();
+    let hidden = TreeLayout::build(
+        &tree,
+        &TreeViewRequest::new(id(1), Some(Sosa::ROOT)),
+        TreeViewConfig::default(),
+    )
+    .unwrap();
+    assert!(hidden.find(id(4)).is_none());
+
+    let request = TreeViewRequest {
+        show_siblings: true,
+        ..TreeViewRequest::new(id(1), Some(Sosa::ROOT))
+    };
+    let layout = TreeLayout::build(&tree, &request, TreeViewConfig::default()).unwrap();
+    let node = |raw| layout.node(layout.find(id(raw)).unwrap()).unwrap();
+    for raw in [4, 5, 6] {
+        assert_eq!(node(raw).role, Role::Sibling);
+        assert_eq!(node(raw).generation, 0);
+        assert_eq!(node(raw).sosa, None);
+    }
+    let x = |raw| node(raw).rect.center_x();
+    assert!(x(6) < x(4) && x(4) < x(1) && x(1) < x(5));
+    // Every sibling is reached by a connector from above.
+    for raw in [4, 5, 6] {
+        let card = node(raw).rect;
+        assert!(
+            layout
+                .segments()
+                .iter()
+                .any(|segment| segment.to == Point::new(card.center_x(), card.y)),
+            "{raw}"
+        );
+    }
+}
+
+#[test]
+fn partners_are_placed_past_the_siblings() {
+    let mut tree = siblings_tree();
+    // A child of the root person with partner 7.
+    tree.apply_all(&[
+        Operation::InsertPerson(Person::new(id(7))),
+        Operation::InsertPerson(Person::new(id(8))),
+    ])
+    .unwrap();
+    tree.link_parent(id(8), First, id(1)).unwrap();
+    tree.link_parent(id(8), Second, id(7)).unwrap();
+    let request = TreeViewRequest {
+        show_siblings: true,
+        ..TreeViewRequest::new(id(1), Some(Sosa::ROOT))
+    };
+    let layout = TreeLayout::build(&tree, &request, TreeViewConfig::default()).unwrap();
+    let x = |raw| {
+        layout
+            .node(layout.find(id(raw)).unwrap())
+            .unwrap()
+            .rect
+            .center_x()
+    };
+    // The root person is in the first slot: the partner is on the right,
+    // past the sibling born after them.
+    assert!(x(7) > x(5));
+    let rows_overlap = layout.nodes().windows(2).any(|pair| {
+        pair[0].generation == pair[1].generation && pair[0].rect.intersects(&pair[1].rect)
+    });
+    assert!(!rows_overlap);
+}

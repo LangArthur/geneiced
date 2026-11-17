@@ -1319,3 +1319,43 @@ fn an_existing_person_can_be_linked_as_a_child() {
     fixture.send(Message::SearchChanged("rozenn".into()));
     assert_eq!(fixture.view.search.results, [outside]);
 }
+
+#[test]
+fn the_siblings_tick_shows_the_siblings_of_the_selected_person() {
+    let mut fixture = Fixture::new();
+    fixture.send(Message::AddChild(id(2)));
+    fixture.send(input(Field::FirstNames, "Jorel"));
+    fixture.send(Message::SaveForm);
+    let sibling = fixture
+        .tree()
+        .persons()
+        .find(|person| person.first_names == ["Jorel"])
+        .unwrap()
+        .id;
+    assert!(fixture.layout().find(sibling).is_none());
+    assert!(shows(&fixture, "Siblings"));
+
+    fixture.send(Message::SiblingsShown(true));
+    assert!(fixture.view.settings().show_siblings());
+    let node = fixture.layout().find(sibling).unwrap();
+    assert_eq!(
+        fixture.layout().node(node).unwrap().role,
+        geneiced_layout::Role::Sibling
+    );
+    // Only for the selected person: selecting the father shows his own
+    // siblings (none), not the root person's.
+    fixture.send(Message::Select(id(2)));
+    assert!(fixture.layout().find(sibling).is_some(), "as his child");
+    assert_eq!(
+        fixture
+            .layout()
+            .node(fixture.layout().find(sibling).unwrap())
+            .unwrap()
+            .role,
+        geneiced_layout::Role::Child
+    );
+
+    // The fan chart has no such option.
+    fixture.send(Message::ShowView(ViewMode::Fan));
+    assert!(!shows(&fixture, "Siblings"));
+}

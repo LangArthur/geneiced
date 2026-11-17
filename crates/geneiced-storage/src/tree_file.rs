@@ -69,6 +69,8 @@ pub(crate) fn read_name(connection: &Connection) -> Result<String> {
 }
 
 const KEY_MAX_GENERATIONS: &str = "max_generations";
+/// `true` when the tree view shows the selected person's siblings.
+const KEY_SHOW_SIBLINGS: &str = "show_siblings";
 /// Event types hidden on the timeline, as a comma-separated list of codes
 /// (see [`timeline_type_code`]).
 const KEY_TIMELINE_HIDDEN: &str = "timeline_hidden_types";
@@ -81,6 +83,12 @@ pub(crate) fn load_settings(connection: &Connection) -> Result<TreeSettings> {
         match value.parse::<u32>() {
             Ok(limit) => settings.tree_view.set_max_generations(Some(limit)),
             Err(_) => tracing::warn!(value, "ignoring invalid generation limit"),
+        }
+    }
+    if let Some(value) = read_setting(connection, KEY_SHOW_SIBLINGS)? {
+        match value.parse::<bool>() {
+            Ok(shown) => settings.tree_view.set_show_siblings(shown),
+            Err(_) => tracing::warn!(value, "ignoring invalid siblings option"),
         }
     }
     if let Some(value) = read_setting(connection, KEY_TIMELINE_HIDDEN)? {
@@ -101,6 +109,14 @@ pub(crate) fn save_settings(connection: &mut Connection, settings: &TreeSettings
         .max_generations()
         .map(|limit| limit.to_string());
     write_setting(&transaction, KEY_MAX_GENERATIONS, max_generations)?;
+    write_setting(
+        &transaction,
+        KEY_SHOW_SIBLINGS,
+        settings
+            .tree_view
+            .show_siblings()
+            .then(|| "true".to_owned()),
+    )?;
     let hidden: Vec<String> = settings.timeline.hidden().map(timeline_type_code).collect();
     write_setting(
         &transaction,
@@ -694,12 +710,14 @@ mod tests {
         connection
             .execute_batch(
                 "INSERT INTO tree_setting (key, value) VALUES ('max_generations', 'many');
+                 INSERT INTO tree_setting (key, value) VALUES ('show_siblings', 'often');
                  INSERT INTO tree_setting (key, value)
                  VALUES ('timeline_hidden_types', 'death,,burial,custom:7,custom:x');",
             )
             .unwrap();
         let settings = load_settings(&connection).unwrap();
         assert_eq!(settings.tree_view.max_generations(), None);
+        assert!(!settings.tree_view.show_siblings());
         assert_eq!(
             settings.timeline.hidden().collect::<Vec<_>>(),
             [
@@ -714,6 +732,7 @@ mod tests {
         let mut connection = connection();
         let mut settings = TreeSettings::default();
         settings.tree_view.set_max_generations(Some(3));
+        settings.tree_view.set_show_siblings(true);
         settings.timeline.set_shown(EventKind::Birth, false);
         save_settings(&mut connection, &settings).unwrap();
         assert_eq!(load_settings(&connection).unwrap(), settings);

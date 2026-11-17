@@ -106,6 +106,8 @@ pub struct TreeViewSettings {
     /// Maximum number of ancestor generations shown above the selected
     /// person in the tree view; `None` shows them all.
     max_generations: Option<u32>,
+    /// Whether the selected person's siblings are shown beside them.
+    show_siblings: bool,
 }
 
 impl TreeViewSettings {
@@ -123,6 +125,14 @@ impl TreeViewSettings {
                 *Self::MAX_GENERATIONS_RANGE.end(),
             )
         });
+    }
+
+    pub fn show_siblings(&self) -> bool {
+        self.show_siblings
+    }
+
+    pub fn set_show_siblings(&mut self, shown: bool) {
+        self.show_siblings = shown;
     }
 }
 

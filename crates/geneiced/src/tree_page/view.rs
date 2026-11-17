@@ -14,6 +14,7 @@ use super::canvas::TreeCanvas;
 use super::editor::{Fields, Lookup, heading};
 use super::fan::{FanCanvas, FanPainter, FanScene};
 use super::{FormPurpose, Message, PersonForm, TreeView, ViewMode, card, layout_size};
+use crate::check::check;
 use crate::person_search;
 use crate::select::select;
 use crate::theme;
@@ -158,6 +159,17 @@ fn toolbar<'a>(page: &'a TreeView, l: &'a Localizer) -> Element<'a, Message> {
             ))
             .size(13)
             .style(theme::muted),
+        );
+    }
+    if page.mode == ViewMode::Tree {
+        bar = bar.push(
+            check(
+                l.text(msg::TREE_SIBLINGS),
+                page.settings.show_siblings(),
+                Message::SiblingsShown,
+            )
+            .size(16)
+            .text_size(14),
         );
     }
     bar = bar

@@ -94,6 +94,7 @@ tree-search-more-results = Only the first { $count } matches are listed: refine 
 tree-search-result-birth = Birth: { $date }
 tree-generations = Generations
 tree-generations-all = All
+tree-siblings = Siblings
 tree-fit = Fit to screen
 tree-show-root = Root person
 tree-view-tree = Tree view

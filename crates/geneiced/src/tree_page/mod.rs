@@ -151,6 +151,8 @@ pub enum Message {
     SearchChanged(String),
     SearchSubmitted,
     GenerationsSelected(Option<u32>),
+    /// Whether the tree view shows the selected person's siblings.
+    SiblingsShown(bool),
     /// Right-click on a card, at this position of the tree view.
     ContextMenu {
         node: NodeId,
@@ -685,6 +687,12 @@ impl TreeView {
                 self.settings.set_max_generations(limit);
                 self.rebuild(document.tree());
             }
+            Message::SiblingsShown(shown) => {
+                self.close_card(document, localizer, &mut outcome);
+                self.settings.set_show_siblings(shown);
+                self.rebuild(document.tree());
+                self.prepare_labels(document.tree(), localizer);
+            }
             Message::ContextMenu { node, position } => {
                 if let Some(person) = self.chart().and_then(|chart| chart.person(node)) {
                     self.menu = Some(ContextMenu {
@@ -1104,6 +1112,7 @@ impl TreeView {
     fn rebuild(&mut self, tree: &FamilyTree) {
         let request = TreeViewRequest {
             max_generations: self.settings.max_generations(),
+            show_siblings: self.settings.show_siblings(),
             ..TreeViewRequest::new(self.selection.person, self.selection.sosa.clone())
         };
         // Only the active view is laid out.

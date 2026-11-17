@@ -87,6 +87,7 @@ pub mod msg {
         TREE_SEARCH_RESULT_BIRTH => "tree-search-result-birth",
         TREE_GENERATIONS => "tree-generations",
         TREE_GENERATIONS_ALL => "tree-generations-all",
+        TREE_SIBLINGS => "tree-siblings",
         TREE_FIT => "tree-fit",
         TREE_SHOW_ROOT => "tree-show-root",
         TREE_VIEW_TREE => "tree-view-tree",
