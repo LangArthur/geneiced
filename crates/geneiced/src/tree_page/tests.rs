@@ -428,7 +428,7 @@ fn the_card_delay_restarts_after_the_tree_moved() {
     fixture.send(Message::Pan(Vector::new(5.0, 0.0)));
     let since = fixture.view.hovered_since.unwrap();
     fixture.send(Message::HoverTick(since + HOVER_DELAY));
-    assert_eq!(fixture.view.card.as_ref().unwrap().node, node);
+    assert_eq!(fixture.view.card.as_ref().unwrap().node, Some(node));
 }
 
 fn input(field: Field, text: &str) -> Message {
@@ -606,7 +606,10 @@ fn a_sex_change_keeps_the_card_open() {
     assert_eq!(fixture.tree().parents(id(3)).first, Some(id(4)));
     let card = fixture.view.card.as_ref().unwrap();
     assert_eq!(card.person, id(4));
-    assert_eq!(fixture.layout().node(card.node).unwrap().person, id(4));
+    assert_eq!(
+        fixture.layout().node(card.node.unwrap()).unwrap().person,
+        id(4)
+    );
 }
 
 #[test]
@@ -1358,4 +1361,124 @@ fn the_siblings_tick_shows_the_siblings_of_the_selected_person() {
     // The fan chart has no such option.
     fixture.send(Message::ShowView(ViewMode::Fan));
     assert!(!shows(&fixture, "Siblings"));
+}
+
+#[test]
+fn the_tree_background_menu_adds_an_outside_person() {
+    let mut fixture = Fixture::new();
+    fixture.send(Message::BackgroundMenu {
+        position: iced::Point::new(40.0, 50.0),
+    });
+    assert!(shows(&fixture, "Add an outside person"));
+    let outcome = fixture.send(Message::NewOutsidePerson);
+    assert_eq!(outcome.section, Some(Section::Outside));
+    assert_eq!(fixture.view.section, Section::Outside);
+    let form = fixture.view.form.as_ref().unwrap();
+    assert_eq!(form.purpose, FormPurpose::Outside);
+    assert!(shows(&fixture, "New outside person"));
+    assert!(!shows(&fixture, "Copy an existing person"));
+
+    fixture.send(input(Field::FirstNames, "Rozenn"));
+    fixture.send(input(Field::LastName, "Ardal"));
+    let outcome = fixture.send(Message::SaveForm);
+    assert_eq!(outcome.applied[0].kind, CommandKind::AddOutsidePerson);
+    let rozenn = fixture
+        .tree()
+        .persons()
+        .find(|person| person.first_names == ["Rozenn"])
+        .unwrap()
+        .id;
+    assert!(fixture.view.is_outside(rozenn));
+    // Their card opens beside the list.
+    let card = fixture.view.card.as_ref().unwrap();
+    assert_eq!((card.person, card.node), (rozenn, None));
+    assert!(shows(&fixture, "Rozenn Ardal"));
+    assert!(shows(&fixture, "1 outside person"));
+}
+
+#[test]
+fn the_outside_list_is_searched_and_its_cards_link_to_the_tree() {
+    let mut fixture = Fixture::new();
+    let outside = fixture.document.new_person_id();
+    fixture.apply(&[Operation::InsertPerson(Person {
+        first_names: vec!["Rozenn".into()],
+        last_name: "Ardal".into(),
+        ..Person::new(outside)
+    })]);
+    let _ = fixture
+        .view
+        .set_section(Section::Outside, &mut fixture.document, &fixture.localizer);
+    assert_eq!(fixture.view.outside_persons(fixture.tree()), [outside]);
+    fixture.send(Message::OutsideQuery("odon".into()));
+    assert!(fixture.view.outside_persons(fixture.tree()).is_empty());
+    assert!(shows(&fixture, "No outside person matches this search."));
+    fixture.send(Message::OutsideQuery("ard".into()));
+    assert_eq!(fixture.view.outside_persons(fixture.tree()), [outside]);
+
+    fixture.send(Message::OpenOutside(outside));
+    assert!(shows(&fixture, "Add child"));
+    // Rozenn becomes the mother of a new child of Odon: she joins the tree.
+    fixture.send(Message::AddChild(outside));
+    let form = fixture.view.form.as_ref().unwrap();
+    assert_eq!(form.purpose, FormPurpose::Child(outside));
+    fixture.send(Message::CopySearch("aube".into()));
+    let outcome = fixture.send(Message::CopyPerson(id(1)));
+    // The root person has both parents: she cannot get a third one.
+    assert!(outcome.applied.is_empty());
+    fixture.send(Message::CloseDialog);
+
+    // Odon's new child, with Rozenn as the other parent.
+    fixture.send(Message::AddChild(outside));
+    fixture.send(input(Field::FirstNames, "Mael"));
+    fixture.send(Message::SaveForm);
+    let mael = fixture
+        .tree()
+        .persons()
+        .find(|person| person.first_names == ["Mael"])
+        .unwrap()
+        .id;
+    // Mael and Rozenn are linked together, still outside the tree.
+    assert!(fixture.view.is_outside(mael));
+    fixture.send(Message::OpenOutside(mael));
+    fixture.send(Message::AddParent(mael));
+    fixture.send(Message::CopySearch("odon".into()));
+    let outcome = fixture.send(Message::CopyPerson(id(2)));
+    assert_eq!(outcome.applied.len(), 1);
+    assert!(!fixture.view.is_outside(mael));
+    assert!(!fixture.view.is_outside(outside));
+    assert!(
+        outcome
+            .notices
+            .contains(&Notice::Info("2 persons joined the family tree.".into()))
+    );
+    assert!(fixture.view.card.is_none());
+    assert!(fixture.view.outside_persons(fixture.tree()).is_empty());
+
+    // Undone: both leave the tree again.
+    fixture.document.undo().unwrap();
+    let operations = fixture
+        .document
+        .history()
+        .next_redo()
+        .unwrap()
+        .operations
+        .clone();
+    fixture.view.tree_changed(
+        fixture.document.tree(),
+        &geneiced_core::operation::invert_all(&operations),
+        &fixture.localizer,
+    );
+    assert!(fixture.view.is_outside(mael));
+}
+
+#[test]
+fn a_link_to_a_person_of_the_tree_leaves_the_outside_section() {
+    let mut fixture = Fixture::new();
+    let _ = fixture
+        .view
+        .set_section(Section::Outside, &mut fixture.document, &fixture.localizer);
+    let outcome = fixture.send(Message::Select(id(2)));
+    assert_eq!(outcome.section, Some(Section::Tree));
+    assert_eq!(fixture.view.section, Section::Tree);
+    assert_eq!(fixture.view.selected_person(), id(2));
 }

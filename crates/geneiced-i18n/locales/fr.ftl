@@ -16,6 +16,7 @@ menu-toggle-navigation = Afficher ou masquer la navigation
 ## Navigation bar
 
 nav-family-tree = Arbre généalogique
+nav-outside-persons = Personnes extérieures
 nav-timeline = Frise chronologique
 nav-statistics = Statistiques
 nav-relationship = Calcul de parenté
@@ -502,6 +503,7 @@ event-death = Décès
 
 menu-add-parent = Ajouter un parent
 menu-add-child = Ajouter un enfant
+menu-add-outside-person = Ajouter une personne extérieure
 menu-delete = Supprimer
 date-mode-exact = Exacte
 date-mode-about = Vers
@@ -542,6 +544,19 @@ child-form-title = Nouvel enfant de { $name }
 child-form-other-parent = Autre parent
 child-form-copy-help = Choisissez une personne : elle devient cet enfant. Une personne sans parents rejoint la famille des deux parents, une personne avec un seul parent reçoit l’autre.
 child-form-save = Ajouter l’enfant
+outside-form-title = Nouvelle personne extérieure
+outside-form-save = Ajouter la personne
+outside-search-placeholder = Rechercher une personne extérieure…
+outside-count = { $count ->
+    [one] { $count } personne extérieure
+   *[other] { $count } personnes extérieures
+}
+outside-new = Nouvelle personne extérieure
+outside-empty = Aucune personne extérieure pour l’instant. Les personnes extérieures sont liées à la famille, sans que l’on sache encore comment : ajoutez-en une, décrivez-la dans ses notes, et donnez-lui un parent ou un enfant de l’arbre une fois le lien trouvé.
+outside-no-match = Aucune personne extérieure ne correspond à cette recherche.
+outside-help = Choisissez une personne dans la liste pour afficher sa fiche.
+outside-link-help = Donner à cette personne un parent ou un enfant de l’arbre la fait rejoindre l’arbre.
+outside-close = Fermer
 parent-form-copy = Copier une personne existante
 parent-form-copy-help = Choisissez une personne de l’arbre : elle devient ce parent et apparaît aux deux endroits de l’arbre.
 parent-form-copy-placeholder = Rechercher une personne…
@@ -602,6 +617,9 @@ notify-parent-added = Le parent a été ajouté.
 notify-parent-copied = La personne a été ajoutée comme parent.
 notify-child-added = L’enfant a été ajouté.
 notify-child-copied = La personne a été ajoutée comme enfant.
+notify-outside-added = La personne extérieure a été ajoutée.
+notify-joined-tree = { $name } a rejoint l’arbre.
+notify-joined-tree-count = { $count } personnes ont rejoint l’arbre.
 notify-persons-deleted = { $count ->
     [one] 1 personne a été supprimée.
    *[other] { $count } personnes ont été supprimées.

@@ -25,6 +25,8 @@ use crate::tree_page::{self, Notice, TreeView};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Page {
     FamilyTree,
+    /// The outside persons section of the family tree page.
+    OutsidePersons,
     Timeline,
     Statistics,
     Relationship,
@@ -33,8 +35,9 @@ pub enum Page {
 }
 
 impl Page {
-    pub const ALL: [Page; 6] = [
+    pub const ALL: [Page; 7] = [
         Page::FamilyTree,
+        Page::OutsidePersons,
         Page::Timeline,
         Page::Statistics,
         Page::Relationship,
@@ -45,11 +48,25 @@ impl Page {
     pub fn title(self) -> MessageId {
         match self {
             Page::FamilyTree => msg::NAV_FAMILY_TREE,
+            Page::OutsidePersons => msg::NAV_OUTSIDE_PERSONS,
             Page::Timeline => msg::NAV_TIMELINE,
             Page::Statistics => msg::NAV_STATISTICS,
             Page::Relationship => msg::NAV_RELATIONSHIP,
             Page::Export => msg::NAV_EXPORT,
             Page::Settings => msg::NAV_SETTINGS,
+        }
+    }
+
+    /// Whether the page is a section of the family tree page.
+    pub fn shows_tree_view(self) -> bool {
+        matches!(self, Page::FamilyTree | Page::OutsidePersons)
+    }
+
+    fn section(self) -> Option<tree_page::Section> {
+        match self {
+            Page::FamilyTree => Some(tree_page::Section::Tree),
+            Page::OutsidePersons => Some(tree_page::Section::Outside),
+            _ => None,
         }
     }
 }
@@ -382,7 +399,7 @@ impl App {
         }
         if let TreeState::Open(workspace) = &self.tree {
             match self.page {
-                Page::FamilyTree => {
+                Page::FamilyTree | Page::OutsidePersons => {
                     subscriptions.push(workspace.view.subscription().map(Message::Tree));
                 }
                 Page::Timeline => {
@@ -405,7 +422,7 @@ impl App {
                 Page::Statistics => workspace.statistics.refresh(document),
                 Page::Relationship => workspace.kinship.refresh(document, &self.localizer),
                 Page::Export => workspace.export.refresh(document),
-                Page::FamilyTree | Page::Settings => {}
+                Page::FamilyTree | Page::OutsidePersons | Page::Settings => {}
             }
         }
         task
@@ -436,6 +453,16 @@ impl App {
             }
             Message::Navigate(page) => {
                 self.page = page;
+                if let Some(section) = page.section()
+                    && let TreeState::Open(workspace) = &mut self.tree
+                {
+                    let outcome = workspace.view.set_section(
+                        section,
+                        &mut workspace.document,
+                        &self.localizer,
+                    );
+                    return self.tree_outcome(outcome);
+                }
                 // The calculator starts from the person shown in the tree.
                 if page == Page::Relationship
                     && let TreeState::Open(workspace) = &mut self.tree
@@ -536,8 +563,21 @@ impl App {
             Message::Timeline(timeline_page::Message::ShowPerson(person))
             | Message::Statistics(statistics_page::Message::ShowPerson(person))
             | Message::Kinship(kinship_page::Message::ShowPerson(person)) => {
-                self.page = Page::FamilyTree;
-                self.handle(Message::Tree(tree_page::Message::Select(person)))
+                // An outside person is shown in their section.
+                let outside = match &self.tree {
+                    TreeState::Open(workspace) => workspace.view.is_outside(person),
+                    _ => false,
+                };
+                let (page, message) = if outside {
+                    (
+                        Page::OutsidePersons,
+                        tree_page::Message::OpenOutside(person),
+                    )
+                } else {
+                    (Page::FamilyTree, tree_page::Message::Select(person))
+                };
+                let shown = self.handle(Message::Navigate(page));
+                Task::batch([shown, self.handle(Message::Tree(message))])
             }
             Message::Export(message) => {
                 let TreeState::Open(workspace) = &mut self.tree else {
@@ -762,6 +802,12 @@ impl App {
     /// Saves the edits made on the family tree page, shows its notices and
     /// runs its task.
     fn tree_outcome(&mut self, outcome: tree_page::Outcome) -> Task<Message> {
+        if let Some(section) = outcome.section {
+            self.page = match section {
+                tree_page::Section::Tree => Page::FamilyTree,
+                tree_page::Section::Outside => Page::OutsidePersons,
+            };
+        }
         let mut tasks = vec![outcome.task.map(Message::Tree)];
         if let TreeState::Open(workspace) = &mut self.tree {
             for applied in &outcome.applied {
@@ -790,7 +836,7 @@ impl App {
                     self.dialog = None;
                 } else if let TreeState::Open(workspace) = &mut self.tree {
                     match self.page {
-                        Page::FamilyTree => {
+                        Page::FamilyTree | Page::OutsidePersons => {
                             let (_, outcome) = workspace
                                 .view
                                 .escape(&mut workspace.document, &self.localizer);
@@ -837,13 +883,14 @@ impl App {
                     workspace.kinship.move_highlight(direction);
                     return Task::none();
                 }
-                if self.page != Page::FamilyTree {
+                if !self.page.shows_tree_view() {
                     return Task::none();
                 }
                 if !workspace
                     .view
                     .move_highlight(direction, workspace.document.tree())
                     && !captured
+                    && self.page == Page::FamilyTree
                 {
                     workspace
                         .view
@@ -854,7 +901,7 @@ impl App {
             Shortcut::FocusNext | Shortcut::FocusPrevious => {
                 // The field being left is saved first.
                 let saved = match &mut self.tree {
-                    TreeState::Open(workspace) if self.page == Page::FamilyTree => {
+                    TreeState::Open(workspace) if self.page.shows_tree_view() => {
                         let outcome = workspace
                             .view
                             .commit_pending(&mut workspace.document, &self.localizer);
@@ -1155,6 +1202,42 @@ mod tests {
         assert!(shows(&app, "No person found."));
         let _ = app.update(Message::Shortcut(Shortcut::Escape));
         assert!(!shows(&app, "No person found."));
+    }
+
+    #[test]
+    fn outside_persons_have_a_page_of_their_own() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut app, library) = start(dir.path());
+        open_new_tree(&mut app, &library);
+        let _ = app.update(Message::Navigate(Page::OutsidePersons));
+        assert!(shows(&app, "0 outside persons"));
+        let _ = app.update(Message::Tree(tree_page::Message::NewOutsidePerson));
+        let _ = app.update(Message::Tree(tree_page::Message::Editor(
+            tree_page::EditorMessage::Input(tree_page::Field::FirstNames, "Rozenn".into()),
+        )));
+        let _ = app.update(Message::Tree(tree_page::Message::SaveForm));
+        assert!(shows(&app, "1 outside person"));
+        let TreeState::Open(workspace) = &app.tree else {
+            panic!("the tree should be open");
+        };
+        let rozenn = workspace
+            .document
+            .tree()
+            .persons()
+            .find(|person| person.first_names == ["Rozenn"])
+            .unwrap()
+            .id;
+
+        // From another page, a link to an outside person opens their card
+        // in their section.
+        let _ = app.update(Message::Navigate(Page::Timeline));
+        let _ = app.update(Message::Kinship(kinship_page::Message::ShowPerson(rozenn)));
+        assert_eq!(app.page(), Page::OutsidePersons);
+        assert!(shows(&app, "Rozenn"));
+        assert!(shows(&app, "Add child"));
+        // And back to the family tree.
+        let _ = app.update(Message::Navigate(Page::FamilyTree));
+        assert!(!shows(&app, "1 outside person"));
     }
 
     #[test]

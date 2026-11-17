@@ -16,6 +16,7 @@ menu-toggle-navigation = Show or hide the navigation
 ## Navigation bar
 
 nav-family-tree = Family tree
+nav-outside-persons = Outside persons
 nav-timeline = Timeline
 nav-statistics = Statistics
 nav-relationship = Relationship calculator
@@ -483,6 +484,7 @@ event-death = Death
 
 menu-add-parent = Add parent
 menu-add-child = Add child
+menu-add-outside-person = Add an outside person
 menu-delete = Delete
 date-mode-exact = Exact
 date-mode-about = About
@@ -523,6 +525,19 @@ child-form-title = New child of { $name }
 child-form-other-parent = Other parent
 child-form-copy-help = Choose a person: they become this child. A person without parents joins the family of the two parents, a person with one parent gets the other one.
 child-form-save = Add the child
+outside-form-title = New outside person
+outside-form-save = Add the person
+outside-search-placeholder = Search an outside person…
+outside-count = { $count ->
+    [one] { $count } outside person
+   *[other] { $count } outside persons
+}
+outside-new = New outside person
+outside-empty = No outside person yet. Outside persons are related to the family, but nobody knows how yet: add one, describe them in their notes, and give them a parent or a child of the tree once the link is found.
+outside-no-match = No outside person matches this search.
+outside-help = Choose a person in the list to show their card.
+outside-link-help = Giving this person a parent or a child of the family tree makes them join it.
+outside-close = Close
 parent-form-copy = Copy an existing person
 parent-form-copy-help = Choose a person of the tree: they become this parent and appear at both places in the tree.
 parent-form-copy-placeholder = Search a person…
@@ -583,6 +598,9 @@ notify-parent-added = The parent was added.
 notify-parent-copied = The person was added as a parent.
 notify-child-added = The child was added.
 notify-child-copied = The person was added as a child.
+notify-outside-added = The outside person was added.
+notify-joined-tree = { $name } joined the family tree.
+notify-joined-tree-count = { $count } persons joined the family tree.
 notify-persons-deleted = { $count ->
     [one] 1 person was deleted.
    *[other] { $count } persons were deleted.

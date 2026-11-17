@@ -16,6 +16,7 @@ mod card;
 mod editor;
 mod fan;
 pub(crate) mod labels;
+mod outside;
 mod view;
 
 use std::fmt;
@@ -25,7 +26,8 @@ use std::time::{Duration, Instant};
 
 use geneiced_core::delete::{persons_to_delete, plan_delete};
 use geneiced_core::edit::{
-    plan_add_child, plan_add_parent, plan_link_child, plan_link_parent, suggested_parent_sex,
+    plan_add_child, plan_add_outside_person, plan_add_parent, plan_link_child, plan_link_parent,
+    suggested_parent_sex,
 };
 use geneiced_core::merge::{plan_mark_distinct, plan_merge};
 use geneiced_core::sosa::smallest_number;
@@ -108,6 +110,15 @@ pub fn layout_config() -> TreeViewConfig {
     }
 }
 
+/// The part of the page shown: the family tree, or the outside persons
+/// (a page of its own in the navigation bar).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Section {
+    #[default]
+    Tree,
+    Outside,
+}
+
 /// How the selected person and their ancestors are shown.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ViewMode {
@@ -164,7 +175,19 @@ pub enum Message {
         slot: usize,
         position: iced::Point,
     },
+    /// Right-click on the background of the tree, at this position.
+    BackgroundMenu {
+        position: iced::Point,
+    },
     CloseMenu,
+    /// Opens the outside persons section with the form adding one.
+    NewOutsidePerson,
+    /// The search of the outside persons section.
+    OutsideQuery(String),
+    /// Opens the full card of an outside person.
+    OpenOutside(PersonId),
+    /// Closes the full card.
+    CloseCard,
     /// Opens the add-parent form of a person.
     AddParent(PersonId),
     /// Opens the add-parent form for a missing parent, its sex chosen from
@@ -213,12 +236,14 @@ pub enum Notice {
     Error(String),
 }
 
-/// What an update did: the edits to save, the notifications to show and the
-/// task to run.
+/// What an update did: the edits to save, the notifications to show, the
+/// section to show and the task to run.
 #[derive(Default)]
 pub struct Outcome {
     pub applied: Vec<Applied>,
     pub notices: Vec<Notice>,
+    /// The section the application must now show.
+    pub section: Option<Section>,
     pub task: Task<Message>,
 }
 
@@ -227,6 +252,7 @@ impl fmt::Debug for Outcome {
         f.debug_struct("Outcome")
             .field("applied", &self.applied)
             .field("notices", &self.notices)
+            .field("section", &self.section)
             .finish_non_exhaustive()
     }
 }
@@ -259,10 +285,13 @@ impl Animation {
     }
 }
 
-/// The full card shown over the tree view, where the person is edited.
+/// The full card shown over the tree view, or beside the list of outside
+/// persons, where the person is edited.
 #[derive(Debug)]
 struct FullCard {
-    node: NodeId,
+    /// The card of the tree view it belongs to; `None` for an outside
+    /// person.
+    node: Option<NodeId>,
     person: PersonId,
     /// The person and their events, as shown.
     record: PersonRecord,
@@ -292,13 +321,16 @@ enum FormPurpose {
     Parent(PersonId),
     /// A child of this person.
     Child(PersonId),
+    /// An outside person, linked to nobody.
+    Outside,
 }
 
 impl FormPurpose {
     /// The person the form adds a relative to.
-    fn person(self) -> PersonId {
+    fn person(self) -> Option<PersonId> {
         match self {
-            FormPurpose::Parent(person) | FormPurpose::Child(person) => person,
+            FormPurpose::Parent(person) | FormPurpose::Child(person) => Some(person),
+            FormPurpose::Outside => None,
         }
     }
 }
@@ -460,6 +492,11 @@ pub struct TreeView {
     card: Option<FullCard>,
     search: PersonSearch,
     menu: Option<ContextMenu>,
+    /// The menu of a right-click on the background of the tree.
+    background_menu: Option<iced::Point>,
+    section: Section,
+    /// The search of the outside persons section.
+    outside_query: String,
     form: Option<PersonForm>,
     delete: Option<DeleteDialog>,
     picture_target: Option<PictureTarget>,
@@ -496,6 +533,9 @@ impl TreeView {
             card: None,
             search: PersonSearch::default(),
             menu: None,
+            background_menu: None,
+            section: Section::Tree,
+            outside_query: String::new(),
             form: None,
             delete: None,
             picture_target: None,
@@ -518,6 +558,56 @@ impl TreeView {
 
     pub fn selected_person(&self) -> PersonId {
         self.selection.person
+    }
+
+    /// Shows a section; the full card and menus of the other one close.
+    pub fn set_section(
+        &mut self,
+        section: Section,
+        document: &mut Document,
+        localizer: &Localizer,
+    ) -> Outcome {
+        let mut outcome = Outcome::default();
+        if section != self.section {
+            self.close_card(document, localizer, &mut outcome);
+            self.menu = None;
+            self.background_menu = None;
+            self.search.open = false;
+            // The pointer is no longer over the tree.
+            self.hovered = None;
+            self.hovered_since = None;
+            self.section = section;
+        }
+        outcome
+    }
+
+    /// Whether `person` is an outside person (not in the family tree).
+    pub fn is_outside(&self, person: PersonId) -> bool {
+        !self.membership.in_tree(person)
+    }
+
+    /// The outside persons listed by the section: those matching its
+    /// search, or all of them by name.
+    fn outside_persons(&self, tree: &FamilyTree) -> Vec<PersonId> {
+        let membership = &self.membership;
+        if self.outside_query.trim().is_empty() {
+            let mut persons = membership.outside_persons(tree);
+            persons.sort_by_cached_key(|id| {
+                tree.person(*id).map(|person| {
+                    (
+                        geneiced_core::search::fold(&person.last_name),
+                        geneiced_core::search::fold(&person.first_names.join(" ")),
+                    )
+                })
+            });
+            persons
+        } else {
+            self.index
+                .search_where(&self.outside_query, usize::MAX, |person| {
+                    !membership.in_tree(person)
+                })
+                .persons
+        }
     }
 
     /// The names of the tree, kept up to date as it changes, for the
@@ -546,7 +636,7 @@ impl TreeView {
             subscriptions.push(window::frames().map(Message::Frame));
         }
         let hover_pending = self.hovered.is_some()
-            && self.card.as_ref().map(|card| card.node) != self.hovered
+            && self.card.as_ref().and_then(|card| card.node) != self.hovered
             && self.dismissed != self.hovered
             && !self.card.as_ref().is_some_and(|card| card.pinned);
         let closing = self
@@ -606,7 +696,7 @@ impl TreeView {
             }
             Message::Hover(node) => self.hover(node, now),
             Message::OpenCard(node) => {
-                let open = self.card.as_ref().map(|card| card.node);
+                let open = self.card.as_ref().and_then(|card| card.node);
                 if !self.has_dialog() && open != Some(node) {
                     self.close_card(document, localizer, &mut outcome);
                     self.dismissed = None;
@@ -623,6 +713,19 @@ impl TreeView {
                 if let Some(selection) = selection {
                     self.select(selection, document, localizer, &mut outcome, now);
                 }
+            }
+            Message::Select(person) if self.section == Section::Outside => {
+                if self.membership.in_tree(person) {
+                    // A link to a person of the tree shows them there.
+                    let mut shown = self.set_section(Section::Tree, document, localizer);
+                    shown.section = Some(Section::Tree);
+                    let selected = self.update(Message::Select(person), document, localizer);
+                    shown.applied.extend(selected.applied);
+                    shown.notices.extend(selected.notices);
+                    shown.then(selected.task);
+                    return shown;
+                }
+                self.open_outside(person, document, localizer, &mut outcome);
             }
             Message::Select(person) => {
                 let selection = Selection {
@@ -719,7 +822,34 @@ impl TreeView {
                     self.close_unpinned_card();
                 }
             }
-            Message::CloseMenu => self.menu = None,
+            Message::BackgroundMenu { position } => {
+                self.menu = None;
+                self.background_menu = Some(position);
+            }
+            Message::NewOutsidePerson => {
+                self.background_menu = None;
+                let mut shown = self.set_section(Section::Outside, document, localizer);
+                outcome.applied.append(&mut shown.applied);
+                outcome.notices.append(&mut shown.notices);
+                outcome.section = Some(Section::Outside);
+                self.close_card(document, localizer, &mut outcome);
+                self.open_form(
+                    FormPurpose::Outside,
+                    None,
+                    Sex::Unknown,
+                    document,
+                    &mut outcome,
+                );
+            }
+            Message::OutsideQuery(query) => self.outside_query = query,
+            Message::OpenOutside(person) => {
+                self.open_outside(person, document, localizer, &mut outcome)
+            }
+            Message::CloseCard => self.close_card(document, localizer, &mut outcome),
+            Message::CloseMenu => {
+                self.menu = None;
+                self.background_menu = None;
+            }
             Message::AddParent(child) => {
                 self.open_parent_form(child, None, document, localizer, &mut outcome)
             }
@@ -799,10 +929,12 @@ impl TreeView {
                         FormPurpose::Child(parent) => {
                             plan_link_child(tree, ids, parent, other, person)
                         }
+                        // Nobody is linked to an outside person.
+                        FormPurpose::Outside => Err(EditError::SamePerson),
                     });
                     let notice = match purpose {
                         FormPurpose::Parent(_) => msg::NOTIFY_PARENT_COPIED,
-                        FormPurpose::Child(_) => msg::NOTIFY_CHILD_COPIED,
+                        FormPurpose::Child(_) | FormPurpose::Outside => msg::NOTIFY_CHILD_COPIED,
                     };
                     match planned {
                         Ok(command) => {
@@ -946,7 +1078,7 @@ impl TreeView {
     /// was closed.
     pub fn escape(&mut self, document: &mut Document, localizer: &Localizer) -> (bool, Outcome) {
         let mut outcome = Outcome::default();
-        if self.menu.take().is_some() {
+        if self.menu.take().is_some() || self.background_menu.take().is_some() {
             return (true, outcome);
         }
         if self.delete.take().is_some() {
@@ -962,7 +1094,7 @@ impl TreeView {
         }
         if let Some(node) = self.card.as_ref().map(|card| card.node) {
             self.close_card(document, localizer, &mut outcome);
-            self.dismissed = Some(node);
+            self.dismissed = node;
             return (true, outcome);
         }
         (false, outcome)
@@ -1020,12 +1152,17 @@ impl TreeView {
         if structure_changed {
             self.membership = Membership::new(tree);
             if let Some(form) = &self.form
-                && tree.person(form.purpose.person()).is_none()
+                && form
+                    .purpose
+                    .person()
+                    .is_some_and(|person| tree.person(person).is_none())
             {
                 self.form = None;
             }
             let person = self.selection.person;
-            let removed = tree.person(person).is_none();
+            // A person who left the family tree (an undone link) is no
+            // longer shown there either.
+            let removed = tree.person(person).is_none() || !self.membership.in_tree(person);
             if removed {
                 self.selection = Selection {
                     person: tree.root(),
@@ -1042,7 +1179,7 @@ impl TreeView {
             }
             let card_sosa = self.card.as_ref().and_then(|card| {
                 self.chart()
-                    .and_then(|chart| chart.sosa(card.node))
+                    .and_then(|chart| chart.sosa(card.node?))
                     .cloned()
             });
             self.rebuild(tree);
@@ -1135,14 +1272,19 @@ impl TreeView {
     /// Keeps the full card on its person after the layout was rebuilt: at
     /// the occurrence with the same Sosa number if there is one.
     fn reattach_card(&mut self, sosa: Option<Sosa>) {
-        let Some(person) = self.card.as_ref().map(|card| card.person) else {
+        let Some(person) = self
+            .card
+            .as_ref()
+            .filter(|card| card.node.is_some())
+            .map(|card| card.person)
+        else {
             return;
         };
         let node = self
             .chart()
             .and_then(|chart| chart.node_on_line(person, sosa.as_ref()));
         match (node, &mut self.card) {
-            (Some(node), Some(card)) => card.node = node,
+            (Some(node), Some(card)) => card.node = Some(node),
             _ => self.card = None,
         }
     }
@@ -1210,7 +1352,8 @@ impl TreeView {
     fn refresh_card_timer(&mut self, now: Instant) {
         let hovered = self.hovered;
         if let Some(card) = &mut self.card {
-            let kept = card.pinned || card.pointer_inside || hovered == Some(card.node);
+            let kept =
+                card.pinned || card.pointer_inside || (hovered.is_some() && hovered == card.node);
             card.left_at = match (kept, card.left_at) {
                 (true, _) => None,
                 (false, Some(since)) => Some(since),
@@ -1236,7 +1379,10 @@ impl TreeView {
         let waited = self
             .hovered_since
             .is_some_and(|since| now.saturating_duration_since(since) >= HOVER_DELAY);
-        let already_open = self.card.as_ref().is_some_and(|card| card.node == node);
+        let already_open = self
+            .card
+            .as_ref()
+            .is_some_and(|card| card.node == Some(node));
         if !waited || already_open || self.dismissed == Some(node) {
             return;
         }
@@ -1261,7 +1407,7 @@ impl TreeView {
             return;
         };
         self.card = Some(FullCard {
-            node,
+            node: Some(node),
             person,
             editor: Editor::new(&record),
             record,
@@ -1270,6 +1416,32 @@ impl TreeView {
             pinned: false,
         });
         self.refresh_card_timer(now);
+    }
+
+    /// Opens the full card of an outside person, beside their list.
+    fn open_outside(
+        &mut self,
+        person: PersonId,
+        document: &mut Document,
+        localizer: &Localizer,
+        outcome: &mut Outcome,
+    ) {
+        if self.card.as_ref().is_some_and(|card| card.person == person) {
+            return;
+        }
+        self.close_card(document, localizer, outcome);
+        let Some(record) = PersonRecord::of(document.tree(), person) else {
+            return;
+        };
+        self.card = Some(FullCard {
+            node: None,
+            person,
+            editor: Editor::new(&record),
+            record,
+            pointer_inside: false,
+            left_at: None,
+            pinned: true,
+        });
     }
 
     /// Closes the full card, saving the field being typed. Its delay starts
@@ -1403,19 +1575,25 @@ impl TreeView {
             return;
         }
         let (purpose, other, draft) = (form.purpose, form.other_parent, &form.draft);
+        let added = draft.record().person.id;
         let planned = document.with_ids(|tree, ids| match purpose {
             FormPurpose::Parent(child) => plan_add_parent(tree, ids, child, draft),
             FormPurpose::Child(parent) => plan_add_child(tree, ids, parent, other, draft),
+            FormPurpose::Outside => plan_add_outside_person(tree, draft),
         });
         let notice = match purpose {
             FormPurpose::Parent(_) => msg::NOTIFY_PARENT_ADDED,
             FormPurpose::Child(_) => msg::NOTIFY_CHILD_ADDED,
+            FormPurpose::Outside => msg::NOTIFY_OUTSIDE_ADDED,
         };
         match planned {
             Ok(command) => {
                 if self.execute(Ok(command), document, localizer, outcome) {
                     self.form = None;
                     outcome.notices.push(Notice::Info(localizer.text(notice)));
+                    if purpose == FormPurpose::Outside {
+                        self.open_outside(added, document, localizer, outcome);
+                    }
                 }
             }
             Err(error) => form.error = Some(errors::edit(localizer, &error)),
@@ -1567,10 +1745,42 @@ impl TreeView {
         localizer: &Localizer,
         outcome: &mut Outcome,
     ) -> bool {
+        // Outside persons given a parent or a child of the tree join it, and
+        // leave the outside persons section.
+        let outside_before = match self.section {
+            Section::Outside => self.membership.outside_persons(document.tree()),
+            Section::Tree => Vec::new(),
+        };
         match planned.and_then(|command| document.execute(command).map_err(EditError::from)) {
             Ok(applied) => {
                 self.tree_changed(document.tree(), &applied.operations, localizer);
                 outcome.applied.push(applied);
+                let joined: Vec<PersonId> = outside_before
+                    .into_iter()
+                    .filter(|person| self.membership.in_tree(*person))
+                    .collect();
+                if self
+                    .card
+                    .as_ref()
+                    .is_some_and(|card| joined.contains(&card.person))
+                {
+                    self.close_card(document, localizer, outcome);
+                }
+                let notice = match joined.as_slice() {
+                    [] => None,
+                    [person] => {
+                        let name = document.tree().person(*person).map_or_else(
+                            || localizer.text(msg::UNKNOWN),
+                            |person| localizer.person_name(person),
+                        );
+                        Some(localizer.format(msg::NOTIFY_JOINED_TREE, &[("name", name.into())]))
+                    }
+                    persons => Some(localizer.format(
+                        msg::NOTIFY_JOINED_TREE_COUNT,
+                        &[("count", persons.len().into())],
+                    )),
+                };
+                outcome.notices.extend(notice.map(Notice::Info));
                 true
             }
             Err(error) => {

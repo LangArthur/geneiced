@@ -158,7 +158,7 @@ fn content(app: &App) -> Element<'_, Message> {
             TreeState::Loading => center(text(l.text(msg::LOADING_TREE))).into(),
             TreeState::Closed { has_trees } => welcome(l, *has_trees),
             TreeState::Open(workspace) => match app.page() {
-                Page::FamilyTree => {
+                Page::FamilyTree | Page::OutsidePersons => {
                     crate::tree_page::view(&workspace.view, workspace.document.tree(), l)
                         .map(Message::Tree)
                 }

@@ -13,7 +13,8 @@ use iced::{Alignment, Element, Length};
 use super::canvas::TreeCanvas;
 use super::editor::{Fields, Lookup, heading};
 use super::fan::{FanCanvas, FanPainter, FanScene};
-use super::{FormPurpose, Message, PersonForm, TreeView, ViewMode, card, layout_size};
+use super::outside;
+use super::{FormPurpose, Message, PersonForm, Section, TreeView, ViewMode, card, layout_size};
 use crate::check::check;
 use crate::person_search;
 use crate::select::select;
@@ -89,8 +90,11 @@ pub fn view<'a>(
     tree: &'a FamilyTree,
     l: &'a Localizer,
 ) -> Element<'a, Message> {
-    let page_content = column![toolbar(page, l), body(page, tree, l)];
-    let mut layers: Vec<Element<'a, Message>> = vec![page_content.into()];
+    let page_content: Element<'a, Message> = match page.section {
+        Section::Tree => column![toolbar(page, l), body(page, tree, l)].into(),
+        Section::Outside => outside::view(page, tree, l),
+    };
+    let mut layers: Vec<Element<'a, Message>> = vec![page_content];
     if page.search.open {
         layers.push(
             pin(person_search::results(
@@ -105,6 +109,9 @@ pub fn view<'a>(
         );
     }
     if let Some(menu) = context_menu(page, tree, l) {
+        layers.push(menu);
+    }
+    if let Some(menu) = background_menu(page, l) {
         layers.push(menu);
     }
     if let Some(form) = &page.form {
@@ -259,7 +266,7 @@ fn full_card<'a>(
     let open = page.card.as_ref()?;
     let chart = page.chart()?;
     let viewport = page.viewport?;
-    let anchor = chart.anchor(open.node)?;
+    let anchor = chart.anchor(open.node?)?;
 
     let summary = page.camera.rect_to_screen(anchor, layout_size(viewport));
     let right_side = summary.right() + CARD_MARGIN;
@@ -279,7 +286,7 @@ fn full_card<'a>(
     let max_height = (viewport.height - y - CARD_MARGIN).max(CARD_MIN_HEIGHT / 2.0);
 
     let info = card::CardInfo {
-        sosa: chart.sosa(open.node),
+        sosa: open.node.and_then(|node| chart.sosa(node)),
         warnings: geneiced_core::warnings::warnings_of(tree, open.person),
         suspects: page.duplicates.suspects(tree, open.person),
     };
@@ -356,6 +363,39 @@ fn context_menu<'a>(
             menu.position.y.min(viewport.height - 100.0).max(0.0),
         ),
         None => (menu.position.x, menu.position.y),
+    };
+    Some(
+        stack![dismiss, pin(opaque(panel)).x(x).y(y + TOOLBAR_HEIGHT)]
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .into(),
+    )
+}
+
+/// The menu of a right-click on the background of the tree, at the
+/// pointer.
+fn background_menu<'a>(page: &'a TreeView, l: &'a Localizer) -> Option<Element<'a, Message>> {
+    let position = page.background_menu?;
+    let entry = button(text(l.text(msg::MENU_ADD_OUTSIDE_PERSON)).size(14))
+        .width(Length::Fill)
+        .padding([8, 12])
+        .style(theme::menu_entry(false))
+        .on_press(Message::NewOutsidePerson);
+    let panel = container(column![entry].width(Length::Fixed(MENU_WIDTH)))
+        .padding(4)
+        .style(theme::panel);
+    let dismiss = mouse_area(container(space()).width(Length::Fill).height(Length::Fill))
+        .on_press(Message::CloseMenu)
+        .on_right_press(Message::CloseMenu);
+    let (x, y) = match page.viewport {
+        Some(viewport) => (
+            position
+                .x
+                .min(viewport.width - MENU_WIDTH - CARD_MARGIN)
+                .max(0.0),
+            position.y.min(viewport.height - 60.0).max(0.0),
+        ),
+        None => (position.x, position.y),
     };
     Some(
         stack![dismiss, pin(opaque(panel)).x(x).y(y + TOOLBAR_HEIGHT)]
@@ -491,15 +531,17 @@ fn person_form<'a>(
     tree: &'a FamilyTree,
     l: &'a Localizer,
 ) -> Element<'a, Message> {
-    let relative = form.purpose.person();
-    let relative_name = tree
-        .person(relative)
+    let relative_name = form
+        .purpose
+        .person()
+        .and_then(|person| tree.person(person))
         .map_or_else(|| l.text(msg::UNKNOWN), |person| l.person_name(person));
     // The persons the new one can share events with: for a parent, the
     // child's other parent; for a child, their parents.
     let partners: Vec<PersonId> = match form.purpose {
         FormPurpose::Parent(child) => tree.parents(child).iter().map(|(_, id)| id).collect(),
         FormPurpose::Child(parent) => std::iter::once(parent).chain(form.other_parent).collect(),
+        FormPurpose::Outside => Vec::new(),
     };
     let (title, copy_help, save) = match form.purpose {
         FormPurpose::Parent(_) => (
@@ -511,6 +553,11 @@ fn person_form<'a>(
             msg::CHILD_FORM_TITLE,
             msg::CHILD_FORM_COPY_HELP,
             msg::CHILD_FORM_SAVE,
+        ),
+        FormPurpose::Outside => (
+            msg::OUTSIDE_FORM_TITLE,
+            msg::CHILD_FORM_COPY_HELP,
+            msg::OUTSIDE_FORM_SAVE,
         ),
     };
     let record = form.draft.record();
@@ -562,11 +609,17 @@ fn person_form<'a>(
         FormPurpose::Child(parent) => {
             sections.push(other_parent(tree, parent, form.other_parent, l));
         }
+        FormPurpose::Outside => {}
+    }
+    // An outside person is always a new one.
+    if form.purpose != FormPurpose::Outside {
+        sections.extend([
+            copy.into(),
+            rule::horizontal(1).into(),
+            heading(l.text(msg::PARENT_FORM_NEW)),
+        ]);
     }
     sections.extend([
-        copy.into(),
-        rule::horizontal(1).into(),
-        heading(l.text(msg::PARENT_FORM_NEW)),
         fields.names().map(Message::Editor),
         rule::horizontal(1).into(),
         fields.life().map(Message::Editor),

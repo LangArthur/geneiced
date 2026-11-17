@@ -872,9 +872,10 @@ impl Program<Message> for FanCanvas<'_> {
             }
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right)) => {
                 let position = cursor.position_in(bounds)?;
-                let message = match self.hit_at(position, bounds)? {
-                    FanHit::Node(node) => Message::ContextMenu { node, position },
-                    FanHit::Empty(slot) => Message::EmptySlotMenu { slot, position },
+                let message = match self.hit_at(position, bounds) {
+                    Some(FanHit::Node(node)) => Message::ContextMenu { node, position },
+                    Some(FanHit::Empty(slot)) => Message::EmptySlotMenu { slot, position },
+                    None => Message::BackgroundMenu { position },
                 };
                 state.drag = None;
                 state.click = None;

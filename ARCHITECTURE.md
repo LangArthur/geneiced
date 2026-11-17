@@ -264,7 +264,8 @@ Each person in the tree is shown as a summary card with:
 
 - An entry of the navigation bar. A searchable list of the outside persons as cards (picture, name, dates), with a "New outside person" button opening the same form as Add parent.
 - Clicking an outside person opens their full card, the same editable card as on the family tree, with the usual notes to describe how they may be related.
-- Right-clicking an outside person offers Add parent, Add child and Delete. Choosing a person of the family tree as their parent or child makes them join the family tree, and they leave this section.
+- The full card of an outside person has Add parent, Add child and Delete buttons above it. Choosing a person of the family tree as their parent or child makes them join the family tree (a notification says so), and they leave this section.
+- A link to an outside person from another page (timeline, relationship calculator...) opens their card in this section.
 
 # Timeline page
 

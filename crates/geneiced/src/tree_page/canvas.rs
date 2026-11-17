@@ -204,10 +204,13 @@ impl Program<Message> for TreeCanvas<'_> {
             }
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right)) => {
                 let position = cursor.position_in(bounds)?;
-                let node = self.node_at(position, bounds)?;
                 state.drag = None;
                 state.click = None;
-                Some(Action::publish(Message::ContextMenu { node, position }).and_capture())
+                let message = match self.node_at(position, bounds) {
+                    Some(node) => Message::ContextMenu { node, position },
+                    None => Message::BackgroundMenu { position },
+                };
+                Some(Action::publish(message).and_capture())
             }
             Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
                 state.drag.take()?;
