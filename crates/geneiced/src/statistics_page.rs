@@ -131,6 +131,7 @@ fn tiles<'a>(statistics: &Statistics, l: &Localizer) -> Element<'a, Message> {
             l.percent(share(statistics.quality.with_birth_date, persons)),
             l.text(msg::STATS_TILE_BIRTH_DATES),
         ),
+        counted(statistics.overview.outside, msg::STATS_TILE_OUTSIDE),
     ]
     .spacing(12)
     .wrap()

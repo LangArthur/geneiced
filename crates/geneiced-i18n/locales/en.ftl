@@ -151,6 +151,10 @@ stats-tile-places = { $count ->
    *[other] places
 }
 stats-tile-lifespan = average lifespan
+stats-tile-outside = { $count ->
+    [one] outside person, not counted
+   *[other] outside persons, not counted
+}
 stats-tile-birth-dates = with a birth date
 stats-men = Men
 stats-women = Women
@@ -230,6 +234,7 @@ kinship-same-person = These are the same person.
 kinship-relation = { $second } is the { $relation } of { $first }.
 kinship-no-blood = They are not related by blood.
 kinship-unrelated = { $first } and { $second } are not related.
+kinship-unknown = No relationship is known between { $first } and { $second }.
 kinship-common-descendant = Closest common descendant: { $name }
 kinship-common-ancestors = { $count ->
     [one] Common ancestor: { $names }

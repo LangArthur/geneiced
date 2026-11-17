@@ -2,6 +2,7 @@ use super::*;
 use crate::event::{CustomEventType, Event, Participants, Place};
 use crate::generator::{GeneratorConfig, generate};
 use crate::id::{EventId, EventTypeId, PlaceId};
+use crate::operation::Operation;
 use crate::person::Person;
 use crate::tree::TreeParts;
 
@@ -118,6 +119,9 @@ fn family() -> FamilyTree {
         (id(2), ParentSlot::First, id(4)),
         (id(2), ParentSlot::Second, id(5)),
         (id(3), ParentSlot::First, id(4)),
+        // Another Aube Valbrume, sister of the root person.
+        (id(6), ParentSlot::First, id(2)),
+        (id(6), ParentSlot::Second, id(3)),
     ]);
     FamilyTree::from_parts(parts).unwrap()
 }
@@ -379,4 +383,55 @@ fn statistics_are_fast_on_large_trees() {
     assert_eq!(statistics.quality.with_birth_date, 32_767);
     // Generous bound: debug builds are much slower than release builds.
     assert!(elapsed.as_millis() < 3_000, "statistics took {elapsed:?}");
+}
+
+#[test]
+fn outside_persons_are_only_counted() {
+    let mut tree = family();
+    let before = Statistics::of(&tree);
+    assert_eq!(before.overview.outside, 0);
+    // An outside man born in a new place, and a census shared with the
+    // root person.
+    let outside = tree.new_person_id();
+    let place = Place {
+        id: tree.new_place_id(),
+        name: "Brumeval".into(),
+    };
+    let birth = Event {
+        place: Some(EventPlace::Record(place.id)),
+        date: date("1801"),
+        ..Event::new(
+            tree.new_event_id(),
+            EventKind::Birth,
+            Participants::single(outside),
+        )
+    };
+    let census_type = tree.event_types().next().unwrap().id;
+    let census = Event {
+        date: date("1990"),
+        ..Event::new(
+            tree.new_event_id(),
+            EventKind::Custom(census_type),
+            Participants::couple(outside, id(1)),
+        )
+    };
+    tree.apply_all(&[
+        Operation::InsertPerson(Person {
+            sex: Sex::Male,
+            last_name: "Ardal".into(),
+            ..Person::new(outside)
+        }),
+        Operation::InsertPlace(place),
+        Operation::InsertEvent(birth),
+        Operation::InsertEvent(census),
+    ])
+    .unwrap();
+    let after = Statistics::of(&tree);
+    assert_eq!(after.overview.outside, 1);
+    assert_eq!(after.overview.persons, before.overview.persons);
+    assert_eq!(after.overview.men, before.overview.men);
+    assert_eq!(after.overview.places, before.overview.places);
+    // The census counts, for the root person.
+    assert_eq!(after.overview.events, before.overview.events + 1);
+    assert_eq!(after.overview.earliest, before.overview.earliest);
 }

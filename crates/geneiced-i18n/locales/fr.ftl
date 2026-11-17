@@ -150,6 +150,10 @@ stats-tile-places = { $count ->
    *[other] lieux
 }
 stats-tile-lifespan = durée de vie moyenne
+stats-tile-outside = { $count ->
+    [one] personne extérieure, non comptée
+   *[other] personnes extérieures, non comptées
+}
 stats-tile-birth-dates = avec une date de naissance
 stats-men = Hommes
 stats-women = Femmes
@@ -240,6 +244,7 @@ kinship-relation = { $second } est { $vowel ->
 }.
 kinship-no-blood = Ils n’ont aucun lien de sang.
 kinship-unrelated = { $first } et { $second } n’ont aucun lien de parenté.
+kinship-unknown = Aucun lien de parenté n’est connu entre { $first } et { $second }.
 kinship-common-descendant = Plus proche descendant commun : { $name }
 kinship-common-ancestors = { $count ->
     [one] Ancêtre commun : { $names }

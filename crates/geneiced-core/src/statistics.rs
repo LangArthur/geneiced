@@ -19,8 +19,9 @@ use std::collections::{HashMap, HashSet};
 
 use crate::date::{Date, PartialDate, Qualifier, compare_chronologically};
 use crate::duplicates::DuplicateIndex;
-use crate::event::{EventKind, EventPlace};
+use crate::event::{Event, EventKind, EventPlace};
 use crate::id::PersonId;
+use crate::membership::Membership;
 use crate::person::Sex;
 use crate::relationship::ParentSlot;
 use crate::search::fold;
@@ -48,13 +49,76 @@ pub struct Statistics {
 }
 
 impl Statistics {
+    /// The figures of the persons of the family tree; outside persons are
+    /// only counted ([`Overview::outside`]).
     pub fn of(tree: &FamilyTree) -> Self {
+        let membership = Membership::new(tree);
+        let outside = membership.outside_count();
+        let mut statistics = match outside {
+            0 => Self::compute(tree),
+            _ => Self::compute(&family_part(tree, &membership)),
+        };
+        statistics.overview.outside = outside;
+        statistics
+    }
+
+    fn compute(tree: &FamilyTree) -> Self {
         Self {
             overview: Overview::of(tree),
             quality: Quality::of(tree),
             generations: Generations::of(tree),
             life: LifeFigures::of(tree),
             rankings: Rankings::of(tree),
+        }
+    }
+}
+
+/// The part of `tree` made of the persons of the family tree: their
+/// families, the events they take part in (with them only), and the places
+/// and event types those events use.
+fn family_part(tree: &FamilyTree, membership: &Membership) -> FamilyTree {
+    let kept = |person: PersonId| membership.in_tree(person);
+    let mut parts = tree.to_parts();
+    parts.persons.retain(|person| kept(person.id));
+    parts
+        .families
+        .retain(|family| family.parents.iter().all(|(_, parent)| kept(parent)));
+    let families: HashSet<_> = parts.families.iter().map(|family| family.id).collect();
+    parts
+        .family_children
+        .retain(|(child, family)| kept(*child) && families.contains(family));
+    parts.events = parts
+        .events
+        .into_iter()
+        .filter_map(|event| {
+            let participants = event.participants.without(|person| !kept(person))?;
+            Some(Event {
+                participants,
+                ..event
+            })
+        })
+        .collect();
+    parts.places.retain(|place| {
+        parts
+            .events
+            .iter()
+            .any(|event| event.place == Some(EventPlace::Record(place.id)))
+    });
+    parts.event_types.retain(|event_type| {
+        parts
+            .events
+            .iter()
+            .any(|event| event.kind == EventKind::Custom(event_type.id))
+    });
+    parts
+        .distinct_pairs
+        .retain(|pair| kept(pair.first()) && kept(pair.second()));
+    match FamilyTree::from_parts(parts) {
+        Ok(part) => part,
+        Err(error) => {
+            // A part of a valid tree is valid: this is a bug.
+            tracing::error!(%error, "the family part of the tree is invalid");
+            tree.clone()
         }
     }
 }
@@ -74,6 +138,8 @@ pub struct Overview {
     /// The earliest and latest event dates, vague ones included.
     pub earliest: Option<Date>,
     pub latest: Option<Date>,
+    /// Outside persons, left out of every other figure.
+    pub outside: usize,
 }
 
 impl Overview {
@@ -123,6 +189,7 @@ impl Overview {
             custom_types: tree.event_types().count(),
             earliest,
             latest,
+            outside: 0,
         }
     }
 }

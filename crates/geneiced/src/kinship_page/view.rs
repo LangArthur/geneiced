@@ -206,9 +206,15 @@ fn result<'a>(
                 .style(theme::muted),
         ),
         Kinship::Unrelated { chain } => {
+            // Without any chain, the two persons are not even linked through
+            // families: one of them is an outside person.
+            let sentence = match chain {
+                Some(_) => msg::KINSHIP_UNRELATED,
+                None => msg::KINSHIP_UNKNOWN,
+            };
             let mut content = column![
                 selectable(l.format(
-                    msg::KINSHIP_UNRELATED,
+                    sentence,
                     &[
                         ("first", first_name.clone().into()),
                         ("second", second_name.clone().into()),

@@ -176,6 +176,27 @@ fn in_laws_and_unrelated_persons() {
     fixture.compare(5, 5);
     assert!(fixture.shows("These are the same person."));
     assert!(fixture.page.layout.is_none());
+
+    // An outside person: no relationship is known yet.
+    let outside = fixture.document.new_person_id();
+    fixture
+        .document
+        .execute(Command::new(
+            CommandKind::AddOutsidePerson,
+            vec![Operation::InsertPerson(Person {
+                first_names: vec!["Mael".into()],
+                last_name: "Ardal".into(),
+                ..Person::new(outside)
+            })],
+        ))
+        .unwrap();
+    fixture.page.refresh(&fixture.document, &fixture.localizer);
+    fixture.compare(1, outside.raw());
+    assert!(matches!(
+        fixture.page.kinship,
+        Some(Kinship::Unrelated { chain: None })
+    ));
+    assert!(fixture.shows("No relationship is known between Aube Valbrume and Mael Ardal."));
 }
 
 #[test]
