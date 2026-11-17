@@ -17,7 +17,9 @@ use std::collections::HashMap;
 use std::ops::{Range, RangeInclusive};
 use std::time::{Duration, Instant};
 
-use geneiced_core::{Document, EventId, EventKind, FamilyTree, PersonId, TimelineSettings};
+use geneiced_core::{
+    Document, EventId, EventKind, FamilyTree, Membership, PersonId, TimelineSettings,
+};
 use geneiced_i18n::{Localizer, msg};
 use geneiced_layout::{Stacking, TimeCamera, TimeTransition, TimelineLayout};
 use iced::{Font, Rectangle, Size, Subscription, Vector, time, window};
@@ -100,6 +102,8 @@ pub enum Message {
     CloseFilter,
     /// An event type was shown (`true`) or hidden.
     TypeToggled(EventKind, bool),
+    /// The events of outside persons only were shown (`true`) or hidden.
+    OutsideToggled(bool),
     /// Every event type was shown (`true`) or hidden.
     AllTypes(bool),
     /// A name in an event card: the application shows the person on the
@@ -371,6 +375,10 @@ impl TimelineView {
                 self.card = None;
             }
             Message::CloseFilter => self.filter_open = false,
+            Message::OutsideToggled(included) => {
+                self.settings.set_include_outside(included);
+                self.rebuild(document);
+            }
             Message::TypeToggled(kind, shown) => {
                 self.settings.set_shown(kind, shown);
                 self.rebuild(document);
@@ -426,7 +434,17 @@ impl TimelineView {
 
     fn rebuild(&mut self, document: &Document) {
         let tree = document.tree();
-        self.layout = TimelineLayout::build(tree, |kind| self.settings.is_shown(kind));
+        // Events of outside persons only are shown on request.
+        let membership = (!self.settings.include_outside()).then(|| Membership::new(tree));
+        self.layout = TimelineLayout::build(tree, |event| {
+            self.settings.is_shown(event.kind)
+                && membership.as_ref().is_none_or(|membership| {
+                    event
+                        .participants
+                        .iter()
+                        .any(|person| membership.in_tree(person))
+                })
+        });
         self.has_dated_events = tree.events().any(|event| event.date.as_exact().is_some());
         self.built_from = Some(document.revision());
         self.revision += 1;

@@ -12,7 +12,8 @@ use geneiced_core::date_input::{self, DateInputError, DateMode};
 use geneiced_core::search::fold;
 use geneiced_core::{
     Change, CustomEventType, Date, Event, EventId, EventKind, EventPlace, EventRef, FamilyTree,
-    KindInput, LifeEntry, PersonDraft, PersonId, PersonRecord, Place, PlaceId, PlaceInput, Sex,
+    KindInput, LifeEntry, NameIndex, PersonDraft, PersonId, PersonRecord, Place, PlaceId,
+    PlaceInput, Sex,
 };
 use geneiced_i18n::{Localizer, msg};
 use iced::widget::{
@@ -28,6 +29,8 @@ use crate::theme;
 
 /// Place suggestions listed under a place being typed.
 const MAX_PLACE_SUGGESTIONS: usize = 6;
+/// Persons listed under the search adding a person to an event.
+const MAX_PERSON_SUGGESTIONS: usize = 6;
 const NOTES_HEIGHT: f32 = 96.0;
 
 /// A field of the editor.
@@ -48,6 +51,8 @@ pub enum Field {
     /// The name of a new custom type, for an event (`Some`) or for the event
     /// being added (`None`).
     NewType(Option<EventId>),
+    /// The search of a person to add to an event.
+    Person(EventId),
 }
 
 impl Field {
@@ -73,6 +78,7 @@ impl Field {
             Field::Source(target) => format!("source-{}", event(target)),
             Field::NewType(None) => "new-type".to_owned(),
             Field::NewType(Some(id)) => format!("type-{}", id.raw()),
+            Field::Person(id) => format!("person-{}", id.raw()),
         }
     }
 
@@ -114,6 +120,9 @@ pub enum EditorMessage {
     /// A type was chosen for an event, or for the event to add (`None`).
     Type(Option<EventId>, TypeChoice),
     Partner(EventId, Option<PersonId>),
+    /// A person found by the search of an event was chosen.
+    AddParticipant(EventId, PersonId),
+    RemoveParticipant(EventId, PersonId),
     RemoveEvent(EventRef),
     Notes(text_editor::Action),
     ChoosePicture,
@@ -126,6 +135,8 @@ pub enum EditorMessage {
 pub struct Lookup<'a> {
     pub tree: &'a FamilyTree,
     pub draft: Option<&'a PersonDraft>,
+    /// The names searched to add a person to an event.
+    pub names: &'a NameIndex,
 }
 
 impl<'a> Lookup<'a> {
@@ -151,6 +162,20 @@ impl<'a> Lookup<'a> {
         }
         types.sort_by_cached_key(|event_type| (fold(&event_type.name), event_type.id));
         types
+    }
+
+    /// The persons matching `query` who can join `event` (`None` for an
+    /// event of the record not saved yet), best matches first.
+    fn persons_for(&self, record: &PersonRecord, event: EventId, query: &str) -> Vec<PersonId> {
+        let taken: Vec<PersonId> = record
+            .event(EventRef::Event(event))
+            .map(|event| event.participants.as_slice().to_vec())
+            .unwrap_or_default();
+        self.names
+            .search_where(query, MAX_PERSON_SUGGESTIONS, |person| {
+                person != record.person.id && !taken.contains(&person)
+            })
+            .persons
     }
 
     pub fn place_name(&self, place: &EventPlace) -> String {
@@ -314,15 +339,20 @@ impl Editor {
 
     /// Moves the highlighted place suggestion. Returns `false` when no
     /// suggestion is listed.
-    pub fn move_highlight(&mut self, down: bool, lookup: Lookup<'_>) -> bool {
-        let Some(draft) = self
-            .draft
-            .as_ref()
-            .filter(|d| matches!(d.field, Field::Place(_)))
-        else {
+    pub fn move_highlight(
+        &mut self,
+        down: bool,
+        record: &PersonRecord,
+        lookup: Lookup<'_>,
+    ) -> bool {
+        let Some(draft) = self.draft.as_ref() else {
             return false;
         };
-        let count = suggestions(&lookup.places(), &draft.text).len();
+        let count = match draft.field {
+            Field::Place(_) => suggestions(&lookup.places(), &draft.text).len(),
+            Field::Person(event) => lookup.persons_for(record, event, &draft.text).len(),
+            _ => return false,
+        };
         if count == 0 {
             return false;
         }
@@ -357,6 +387,22 @@ impl Editor {
                     draft.end = text;
                 }
                 self.clear_error(field);
+            }
+            EditorMessage::Submit(Field::Person(event)) => {
+                // Enter adds the highlighted person; leaving the field does
+                // not.
+                if self.editing() == Some(Field::Person(event)) {
+                    let query = self
+                        .draft
+                        .take()
+                        .map(|draft| draft.text)
+                        .unwrap_or_default();
+                    let found = lookup.persons_for(record, event, &query);
+                    if let Some(person) = found.get(self.highlighted).or_else(|| found.first()) {
+                        output.changes.push(Change::AddParticipant(event, *person));
+                        output.focus = Some(Field::Person(event).id());
+                    }
+                }
             }
             EditorMessage::Submit(field) => {
                 if self.editing() == Some(field) {
@@ -421,12 +467,26 @@ impl Editor {
                 output.changes.extend(self.commit(record, lookup));
                 output.changes.push(Change::Partner(id, partner));
             }
+            EditorMessage::AddParticipant(id, person) => {
+                if self.editing() == Some(Field::Person(id)) {
+                    self.draft = None;
+                } else {
+                    output.changes.extend(self.commit(record, lookup));
+                }
+                output.changes.push(Change::AddParticipant(id, person));
+                output.focus = Some(Field::Person(id).id());
+            }
+            EditorMessage::RemoveParticipant(id, person) => {
+                output.changes.extend(self.commit(record, lookup));
+                output.changes.push(Change::RemoveParticipant(id, person));
+            }
             EditorMessage::RemoveEvent(target) => {
                 let about_it = self.draft.as_ref().is_some_and(|draft| {
                     matches!(draft.field,
                         Field::Date(t) | Field::Place(t) | Field::Description(t) | Field::Source(t)
                         if t == target)
                         || draft.field == Field::NewType(event_id(target))
+                        || event_id(target).is_some_and(|id| draft.field == Field::Person(id))
                 });
                 if about_it {
                     self.draft = None;
@@ -528,6 +588,8 @@ impl Editor {
                     .map_or(PlaceInput::None, Suggestion::input);
                 Change::Place(target, input)
             }
+            // A search left unfinished adds nobody.
+            Field::Person(_) => return None,
             Field::NewType(target) => {
                 self.naming_type = None;
                 if text.trim().is_empty() {
@@ -955,8 +1017,10 @@ impl<'a> Fields<'a> {
             content = content.push(input);
         }
         content = content.push(self.date(target)).push(self.place(target));
-        if event.kind.allows_several() {
-            content = content.push(self.partner(event));
+        match event.kind {
+            EventKind::Marriage => content = content.push(self.partner(event)),
+            EventKind::Custom(_) => content = content.push(self.persons(event)),
+            _ => {}
         }
         content.push(self.details(target)).into()
     }
@@ -999,6 +1063,60 @@ impl<'a> Fields<'a> {
         column![label(l.text(msg::EVENT_FIELD_PARTNER)), list]
             .spacing(2)
             .into()
+    }
+
+    /// The other persons of a custom event, each removable, and the search
+    /// adding one.
+    fn persons(&self, event: &'a Event) -> Element<'a, EditorMessage> {
+        let l = self.l;
+        let owner = self.record.person.id;
+        let id = event.id;
+        let name = |person: PersonId| {
+            self.lookup
+                .tree
+                .person(person)
+                .map_or_else(|| l.text(msg::UNKNOWN), |person| l.person_name(person))
+        };
+        let mut content = column![label(l.text(msg::EVENT_FIELD_PERSONS))].spacing(2);
+        for person in event.participants.others(owner) {
+            content = content.push(
+                row![
+                    text(name(person)).size(14).width(Length::Fill),
+                    tooltip(
+                        button(text("×").size(14))
+                            .padding([0, 6])
+                            .style(theme::link)
+                            .on_press(EditorMessage::RemoveParticipant(id, person)),
+                        container(text(l.text(msg::EVENT_REMOVE_PERSON)).size(13))
+                            .padding(6)
+                            .style(theme::panel),
+                        tooltip::Position::Top,
+                    ),
+                ]
+                .align_y(Alignment::Center),
+            );
+        }
+        let field = Field::Person(id);
+        content = content.push(self.input(field, String::new(), l.text(msg::EVENT_ADD_PERSON)));
+        if let Some(draft) = self.draft_for(field) {
+            let found = self.lookup.persons_for(self.record, id, &draft.text);
+            if !found.is_empty() {
+                let entries = found.into_iter().enumerate().fold(
+                    Column::new().spacing(1),
+                    |entries, (index, person)| {
+                        entries.push(
+                            button(text(name(person)).size(13))
+                                .width(Length::Fill)
+                                .padding([3, 8])
+                                .style(theme::list_entry(index == self.editor.highlighted))
+                                .on_press(EditorMessage::AddParticipant(id, person)),
+                        )
+                    },
+                );
+                content = content.push(container(entries).padding(2).style(theme::suggestions));
+            }
+        }
+        content.into()
     }
 
     /// The birth, the other events and the death in the order of
@@ -1125,9 +1243,11 @@ mod tests {
     #[test]
     fn typing_in_another_field_saves_the_previous_one() {
         let tree = FamilyTree::new("Test", Person::new(PersonId::from_raw(1)));
+        let names = NameIndex::new(&tree);
         let lookup = Lookup {
             tree: &tree,
             draft: None,
+            names: &names,
         };
         let record = record();
         let mut editor = Editor::new(&record);
@@ -1152,9 +1272,11 @@ mod tests {
     #[test]
     fn invalid_dates_stay_in_their_field() {
         let tree = FamilyTree::new("Test", Person::new(PersonId::from_raw(1)));
+        let names = NameIndex::new(&tree);
         let lookup = Lookup {
             tree: &tree,
             draft: None,
+            names: &names,
         };
         let record = record();
         let mut editor = Editor::new(&record);
@@ -1205,9 +1327,11 @@ mod tests {
         let lyon = place(tree.new_place_id().raw(), "Lyon");
         tree.apply(&geneiced_core::Operation::InsertPlace(lyon.clone()))
             .unwrap();
+        let names = NameIndex::new(&tree);
         let lookup = Lookup {
             tree: &tree,
             draft: None,
+            names: &names,
         };
         let record = record();
         let mut editor = Editor::new(&record);
@@ -1222,7 +1346,7 @@ mod tests {
             )]
         );
         editor.update(EditorMessage::Input(field, "Brest".into()), &record, lookup);
-        assert!(editor.move_highlight(true, lookup));
+        assert!(editor.move_highlight(true, &record, lookup));
         let output = editor.update(EditorMessage::Submit(field), &record, lookup);
         assert_eq!(
             output.changes,

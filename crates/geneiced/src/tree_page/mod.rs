@@ -1040,15 +1040,23 @@ impl TreeView {
             let lookup = Lookup {
                 tree,
                 draft: Some(&form.draft),
+                names: &self.index,
             };
-            if form.editor.move_highlight(down, lookup) {
+            if form
+                .editor
+                .move_highlight(down, form.draft.record(), lookup)
+            {
                 return true;
             }
             return form.copy.move_highlight(down);
         }
         if let Some(card) = &mut self.card {
-            let lookup = Lookup { tree, draft: None };
-            if card.editor.move_highlight(down, lookup) {
+            let lookup = Lookup {
+                tree,
+                draft: None,
+                names: &self.index,
+            };
+            if card.editor.move_highlight(down, &card.record, lookup) {
                 return true;
             }
         }
@@ -1457,6 +1465,7 @@ impl TreeView {
             let lookup = Lookup {
                 tree: document.tree(),
                 draft: None,
+                names: &self.index,
             };
             let (change, error) = card.editor.finish(&card.record, lookup);
             if let Some(error) = error {
@@ -1620,6 +1629,7 @@ impl TreeView {
             let lookup = Lookup {
                 tree: document.tree(),
                 draft: Some(&form.draft),
+                names: &self.index,
             };
             let output = form.editor.update(message, form.draft.record(), lookup);
             self.apply_form_output(output, document, localizer, outcome);
@@ -1629,6 +1639,7 @@ impl TreeView {
             let lookup = Lookup {
                 tree: document.tree(),
                 draft: None,
+                names: &self.index,
             };
             let output = card.editor.update(message, &card.record, lookup);
             let person = card.person;
@@ -1652,6 +1663,7 @@ impl TreeView {
             let lookup = Lookup {
                 tree: document.tree(),
                 draft: Some(&form.draft),
+                names: &self.index,
             };
             let changes: Vec<Change> = form
                 .editor
@@ -1667,6 +1679,7 @@ impl TreeView {
             let lookup = Lookup {
                 tree: document.tree(),
                 draft: None,
+                names: &self.index,
             };
             let changes: Vec<Change> = card
                 .editor

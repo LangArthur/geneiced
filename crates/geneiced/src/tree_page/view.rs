@@ -296,6 +296,7 @@ fn full_card<'a>(
         &open.record,
         &open.editor,
         info,
+        &page.index,
         &page.pictures,
         &page.pictures_dir,
         max_height,
@@ -567,6 +568,7 @@ fn person_form<'a>(
         lookup: Lookup {
             tree,
             draft: Some(&form.draft),
+            names: &page.index,
         },
         l,
         partners,

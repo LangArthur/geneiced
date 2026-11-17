@@ -5,7 +5,9 @@
 
 use std::path::Path;
 
-use geneiced_core::{EventKind, FamilyTree, Person, PersonId, PersonRecord, Sex, Sosa, Warning};
+use geneiced_core::{
+    EventKind, FamilyTree, NameIndex, Person, PersonId, PersonRecord, Sex, Sosa, Warning,
+};
 use geneiced_i18n::{Localizer, msg};
 use geneiced_storage::pictures;
 use iced::widget::{Column, button, column, container, image, row, rule, svg, text};
@@ -154,6 +156,7 @@ pub fn view<'a>(
     record: &'a PersonRecord,
     editor: &'a Editor,
     info: CardInfo<'_>,
+    names: &'a NameIndex,
     pictures: &Pictures,
     pictures_dir: &Path,
     max_height: f32,
@@ -163,7 +166,11 @@ pub fn view<'a>(
     let fields = Fields {
         editor,
         record,
-        lookup: Lookup { tree, draft: None },
+        lookup: Lookup {
+            tree,
+            draft: None,
+            names,
+        },
         l,
         partners: partner_list.clone(),
     };

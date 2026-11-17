@@ -74,6 +74,8 @@ const KEY_SHOW_SIBLINGS: &str = "show_siblings";
 /// Event types hidden on the timeline, as a comma-separated list of codes
 /// (see [`timeline_type_code`]).
 const KEY_TIMELINE_HIDDEN: &str = "timeline_hidden_types";
+/// `true` when the timeline shows the events of outside persons only.
+const KEY_TIMELINE_OUTSIDE: &str = "timeline_include_outside";
 
 /// View options of the tree. Missing or invalid values fall back to the
 /// defaults: they are preferences, not data.
@@ -89,6 +91,12 @@ pub(crate) fn load_settings(connection: &Connection) -> Result<TreeSettings> {
         match value.parse::<bool>() {
             Ok(shown) => settings.tree_view.set_show_siblings(shown),
             Err(_) => tracing::warn!(value, "ignoring invalid siblings option"),
+        }
+    }
+    if let Some(value) = read_setting(connection, KEY_TIMELINE_OUTSIDE)? {
+        match value.parse::<bool>() {
+            Ok(included) => settings.timeline.set_include_outside(included),
+            Err(_) => tracing::warn!(value, "ignoring invalid timeline option"),
         }
     }
     if let Some(value) = read_setting(connection, KEY_TIMELINE_HIDDEN)? {
@@ -115,6 +123,14 @@ pub(crate) fn save_settings(connection: &mut Connection, settings: &TreeSettings
         settings
             .tree_view
             .show_siblings()
+            .then(|| "true".to_owned()),
+    )?;
+    write_setting(
+        &transaction,
+        KEY_TIMELINE_OUTSIDE,
+        settings
+            .timeline
+            .include_outside()
             .then(|| "true".to_owned()),
     )?;
     let hidden: Vec<String> = settings.timeline.hidden().map(timeline_type_code).collect();
@@ -733,6 +749,7 @@ mod tests {
         let mut settings = TreeSettings::default();
         settings.tree_view.set_max_generations(Some(3));
         settings.tree_view.set_show_siblings(true);
+        settings.timeline.set_include_outside(true);
         settings.timeline.set_shown(EventKind::Birth, false);
         save_settings(&mut connection, &settings).unwrap();
         assert_eq!(load_settings(&connection).unwrap(), settings);

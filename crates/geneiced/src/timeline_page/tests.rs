@@ -445,3 +445,47 @@ fn clicking_an_event_opens_its_card_at_once() {
     );
     assert!(fixture.shows("10 June 1845"));
 }
+
+#[test]
+fn events_of_outside_persons_are_shown_on_request() {
+    let mut fixture = Fixture::new();
+    fixture.view.refresh(&fixture.document, &fixture.localizer);
+    let before = fixture.view.layout.len();
+    // An outside person with an exact birth date, and a census shared with
+    // the root person.
+    let outside = fixture.document.new_person_id();
+    let birth = Event {
+        date: Date::exact(1830, 5, 1).unwrap(),
+        ..Event::new(
+            fixture.document.new_event_id(),
+            EventKind::Birth,
+            Participants::single(outside),
+        )
+    };
+    let census = Event {
+        date: Date::exact(1866, 4, 2).unwrap(),
+        ..Event::new(
+            fixture.document.new_event_id(),
+            EventKind::Custom(CENSUS),
+            Participants::new(vec![outside, id(1)]).unwrap(),
+        )
+    };
+    fixture
+        .document
+        .execute(Command::new(
+            CommandKind::AddOutsidePerson,
+            vec![
+                Operation::InsertPerson(Person::new(outside)),
+                Operation::InsertEvent(birth),
+                Operation::InsertEvent(census),
+            ],
+        ))
+        .unwrap();
+    fixture.view.refresh(&fixture.document, &fixture.localizer);
+    // The census involves a person of the tree: it is shown.
+    assert_eq!(fixture.view.layout.len(), before + 1);
+    assert!(!fixture.view.settings().include_outside());
+    fixture.send(Message::OutsideToggled(true));
+    assert!(fixture.view.settings().include_outside());
+    assert_eq!(fixture.view.layout.len(), before + 2);
+}

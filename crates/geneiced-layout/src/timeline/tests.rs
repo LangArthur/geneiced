@@ -59,7 +59,8 @@ fn only_exact_dates_of_shown_types_are_placed_in_order() {
     );
     assert_eq!(all.span(), Some((day(1850, 11, 14), day(1901, 2, 3))));
 
-    let without_custom = TimelineLayout::build(&tree, |kind| !matches!(kind, EventKind::Custom(_)));
+    let without_custom =
+        TimelineLayout::build(&tree, |event| !matches!(event.kind, EventKind::Custom(_)));
     assert_eq!(without_custom.len(), 2);
     let nothing = TimelineLayout::build(&tree, |_| false);
     assert!(nothing.is_empty());

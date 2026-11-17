@@ -1482,3 +1482,50 @@ fn a_link_to_a_person_of_the_tree_leaves_the_outside_section() {
     assert_eq!(fixture.view.section, Section::Tree);
     assert_eq!(fixture.view.selected_person(), id(2));
 }
+
+#[test]
+fn persons_are_added_to_a_custom_event_from_the_full_card() {
+    let mut fixture = Fixture::new();
+    edit_elsewhere(
+        &mut fixture,
+        1,
+        Change::AddEvent(geneiced_core::KindInput::NewCustom("Census".into())),
+    );
+    let census = fixture.tree().events_of(id(1))[0].id;
+    fixture.open_card(1);
+    assert!(shows(&fixture, "Other persons"));
+    let field = Field::Person(census);
+    fixture.send(input(field, "odon"));
+    // The match is listed; Enter adds it.
+    assert!(shows(&fixture, "Odon Valbrume"));
+    fixture.send(Message::Editor(EditorMessage::Submit(field)));
+    let persons = |fixture: &Fixture| {
+        fixture
+            .tree()
+            .event(census)
+            .unwrap()
+            .participants
+            .as_slice()
+            .to_vec()
+    };
+    assert_eq!(persons(&fixture), [id(1), id(2)]);
+    // A click on a match adds it too; nobody is listed twice.
+    fixture.send(input(field, "corbel"));
+    fixture.send(Message::Editor(EditorMessage::AddParticipant(
+        census,
+        id(3),
+    )));
+    assert_eq!(persons(&fixture), [id(1), id(2), id(3)]);
+    // A search left unfinished adds nobody.
+    fixture.send(input(field, "brune"));
+    fixture.send(Message::Editor(EditorMessage::Submit(Field::FirstNames)));
+    fixture.send(input(Field::Profession, "Weaver"));
+    assert_eq!(persons(&fixture).len(), 3);
+    // Odon sees the census in his own card.
+    fixture.send(Message::Editor(EditorMessage::RemoveParticipant(
+        census,
+        id(2),
+    )));
+    assert_eq!(persons(&fixture), [id(1), id(3)]);
+    assert!(fixture.tree().events_of(id(2)).is_empty());
+}

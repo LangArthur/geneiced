@@ -127,6 +127,7 @@ timeline-empty = No event has an exact date yet.
 timeline-empty-filtered = No event of the chosen types has an exact date.
 timeline-chip = { $event } · { $names }
 timeline-couple = { $first } & { $second }
+timeline-include-outside = Include outside persons
 timeline-group = { $first } and { $count } others
 timeline-card-help = Click a name to show the person in the family tree.
 
@@ -504,6 +505,9 @@ event-field-place = Place
 event-field-description = Description
 event-field-source = Source
 event-field-partner = With
+event-field-persons = Other persons
+event-add-person = Add a person…
+event-remove-person = Remove from the event
 event-source-placeholder = Where this information comes from
 event-type-other = Other…
 event-type-name-placeholder = Name of the new type, then Enter

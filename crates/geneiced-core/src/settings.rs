@@ -141,6 +141,8 @@ impl TreeViewSettings {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct TimelineSettings {
     hidden: BTreeSet<EventKind>,
+    /// Whether the events of outside persons only are shown.
+    include_outside: bool,
 }
 
 impl TimelineSettings {
@@ -154,6 +156,14 @@ impl TimelineSettings {
         } else {
             self.hidden.insert(kind);
         }
+    }
+
+    pub fn include_outside(&self) -> bool {
+        self.include_outside
+    }
+
+    pub fn set_include_outside(&mut self, included: bool) {
+        self.include_outside = included;
     }
 
     /// The hidden types, in [`EventKind`] order.

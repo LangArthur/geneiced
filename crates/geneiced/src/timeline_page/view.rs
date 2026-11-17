@@ -5,7 +5,7 @@ use geneiced_core::{Event, EventPlace, FamilyTree};
 use geneiced_i18n::{Localizer, msg};
 use iced::widget::{
     Column, button, canvas, center, checkbox, column, container, mouse_area, opaque, pin, row,
-    scrollable, space, stack, text,
+    rule, scrollable, space, stack, text,
 };
 use iced::{Alignment, Element, Length, Padding};
 
@@ -247,6 +247,10 @@ fn filter_panel<'a>(
     } else {
         Length::Shrink
     };
+    let outside = checkbox(page.settings.include_outside())
+        .label(l.text(msg::TIMELINE_INCLUDE_OUTSIDE))
+        .text_size(14)
+        .on_toggle(Message::OutsideToggled);
     let actions = row![
         button(text(l.text(msg::TIMELINE_TYPES_ALL)).size(13))
             .padding([4, 8])
@@ -261,7 +265,9 @@ fn filter_panel<'a>(
     let panel = container(
         column![
             actions,
-            scrollable(container(list).padding([4, 8])).height(height)
+            scrollable(container(list).padding([4, 8])).height(height),
+            rule::horizontal(1),
+            container(outside).padding([4, 8]),
         ]
         .spacing(6),
     )

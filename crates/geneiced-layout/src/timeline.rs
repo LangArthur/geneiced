@@ -19,7 +19,7 @@ use std::cmp::Reverse;
 use std::collections::{BinaryHeap, VecDeque};
 use std::ops::Range;
 
-use geneiced_core::{EventId, EventKind, FamilyTree};
+use geneiced_core::{Event, EventId, EventKind, FamilyTree};
 
 /// An event placed on the timeline.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -40,10 +40,12 @@ impl TimelineLayout {
     /// The events of `tree` that have an exact date and a type accepted by
     /// `shown`. Events of the same day are ordered by type (built-in types
     /// first, in life order), then by identifier.
-    pub fn build(tree: &FamilyTree, shown: impl Fn(EventKind) -> bool) -> Self {
+    /// The events of `tree` that `shown` accepts and that have an exact
+    /// date, in order.
+    pub fn build(tree: &FamilyTree, shown: impl Fn(&Event) -> bool) -> Self {
         let mut entries: Vec<(TimelineEntry, EventKind)> = tree
             .events()
-            .filter(|event| shown(event.kind))
+            .filter(|event| shown(event))
             .filter_map(|event| {
                 let day = event.date.as_exact()?.day_number();
                 Some((

@@ -165,6 +165,7 @@ fn card_panel<'a>(
         &open.record,
         &open.editor,
         info,
+        &page.index,
         &page.pictures,
         &page.pictures_dir,
         max_height,
