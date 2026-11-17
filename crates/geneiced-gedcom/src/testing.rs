@@ -50,29 +50,29 @@ pub(crate) fn sample_tree() -> FamilyTree {
         date: Date::exact(1950, 3, 14).expect("a valid date"),
         place: Some(EventPlace::Record(PlaceId::from_raw(1))),
         source: "Civil register".into(),
-        ..event(1, EventKind::Birth, Participants::Single(id(1)))
+        ..event(1, EventKind::Birth, Participants::single(id(1)))
     };
     let marriage = Event {
         date: Date::Qualified(geneiced_core::Qualifier::About, year(1945)),
         source: "Civil register".into(),
-        ..event(2, EventKind::Marriage, Participants::Couple(id(3), id(2)))
+        ..event(2, EventKind::Marriage, Participants::couple(id(3), id(2)))
     };
     let military = Event {
         place: Some(EventPlace::FreeText("at sea".into())),
         description: "@sea".into(),
-        ..event(3, EventKind::Custom(service), Participants::Single(id(2)))
+        ..event(3, EventKind::Custom(service), Participants::single(id(2)))
     };
     let death = Event {
         source: "Parish book".into(),
-        ..event(4, EventKind::Death, Participants::Single(id(3)))
+        ..event(4, EventKind::Death, Participants::single(id(3)))
     };
     let first_marriage = Event {
         date: Date::Qualified(geneiced_core::Qualifier::Before, year(1940)),
-        ..event(5, EventKind::Marriage, Participants::Single(id(2)))
+        ..event(5, EventKind::Marriage, Participants::single(id(2)))
     };
-    let baptism = event(6, EventKind::Baptism, Participants::Single(id(1)));
+    let baptism = event(6, EventKind::Baptism, Participants::single(id(1)));
 
-    FamilyTree::from_parts(TreeParts {
+    let mut parts = TreeParts {
         name: "Martin family".into(),
         root: Some(id(1)),
         persons: vec![
@@ -80,11 +80,6 @@ pub(crate) fn sample_tree() -> FamilyTree {
             person(2, "Louis", "Martin", Sex::Male),
             mother,
             Person::new(id(4)),
-        ],
-        parent_links: vec![
-            (id(1), ParentSlot::First, id(2)),
-            (id(1), ParentSlot::Second, id(3)),
-            (id(2), ParentSlot::First, id(4)),
         ],
         events: vec![birth, marriage, military, death, first_marriage, baptism],
         places: vec![Place {
@@ -95,9 +90,14 @@ pub(crate) fn sample_tree() -> FamilyTree {
             id: service,
             name: "Military service".into(),
         }],
-        distinct_pairs: Vec::new(),
-    })
-    .expect("a valid tree")
+        ..TreeParts::default()
+    };
+    parts.set_parent_links([
+        (id(1), ParentSlot::First, id(2)),
+        (id(1), ParentSlot::Second, id(3)),
+        (id(2), ParentSlot::First, id(4)),
+    ]);
+    FamilyTree::from_parts(parts).expect("a valid tree")
 }
 
 /// Checks the structure of a data stream: a byte-order mark, CRLF line

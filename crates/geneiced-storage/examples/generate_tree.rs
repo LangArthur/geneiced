@@ -16,7 +16,7 @@ use std::process::ExitCode;
 
 use futures_executor::block_on;
 use geneiced_core::generator::{GeneratorConfig, generate};
-use geneiced_core::{FamilyTree, Operation, ParentSlot, PersonId};
+use geneiced_core::{FamilyTree, ModelError, Operation, ParentSlot, PersonId};
 use geneiced_storage::Library;
 
 fn argument<T: std::str::FromStr>(args: &[String], index: usize, default: T) -> Result<T, String> {
@@ -30,7 +30,7 @@ fn argument<T: std::str::FromStr>(args: &[String], index: usize, default: T) -> 
 
 /// Links `count` persons missing their first parent to the father of
 /// another person of the same generation.
-fn collapse(tree: &FamilyTree, count: usize) -> Vec<Operation> {
+fn collapse(tree: &mut FamilyTree, count: usize) -> Result<usize, ModelError> {
     let mut by_generation: Vec<Vec<PersonId>> = vec![vec![tree.root()]];
     loop {
         let next: Vec<PersonId> = by_generation[by_generation.len() - 1]
@@ -46,9 +46,9 @@ fn collapse(tree: &FamilyTree, count: usize) -> Vec<Operation> {
         }
         by_generation.push(next);
     }
-    let mut operations = Vec::new();
+    let mut links = Vec::new();
     for generation in by_generation.iter().skip(3) {
-        if operations.len() >= count {
+        if links.len() >= count {
             break;
         }
         let orphan = generation
@@ -58,15 +58,13 @@ fn collapse(tree: &FamilyTree, count: usize) -> Vec<Operation> {
             .iter()
             .find_map(|person| tree.parents(*person).first);
         if let (Some(orphan), Some(father)) = (orphan, father) {
-            operations.push(Operation::SetParent {
-                child: *orphan,
-                slot: ParentSlot::First,
-                old: None,
-                new: Some(father),
-            });
+            links.push((*orphan, father));
         }
     }
-    operations
+    for &(orphan, father) in &links {
+        tree.link_parent(orphan, ParentSlot::First, father)?;
+    }
+    Ok(links.len())
 }
 
 fn run(args: &[String]) -> Result<(), String> {
@@ -83,10 +81,7 @@ fn run(args: &[String]) -> Result<(), String> {
         seed: 0x5EED,
     })
     .map_err(|error| error.to_string())?;
-    let links = collapse(&generated, repeated);
-    generated
-        .apply_all(&links)
-        .map_err(|error| error.to_string())?;
+    let repeated = collapse(&mut generated, repeated).map_err(|error| error.to_string())?;
 
     let library = Library::open(&library_path).map_err(|error| error.to_string())?;
     let root = generated
@@ -111,12 +106,12 @@ fn run(args: &[String]) -> Result<(), String> {
             .filter(|person| person.id != generated.root())
             .map(Operation::InsertPerson),
     );
-    operations.extend(parts.parent_links.into_iter().map(|(child, slot, parent)| {
-        Operation::SetParent {
+    operations.extend(parts.families.into_iter().map(Operation::InsertFamily));
+    operations.extend(parts.family_children.into_iter().map(|(child, family)| {
+        Operation::SetChildFamily {
             child,
-            slot,
             old: None,
-            new: Some(parent),
+            new: Some(family),
         }
     }));
     operations.extend(parts.events.into_iter().map(Operation::InsertEvent));
@@ -126,7 +121,7 @@ fn run(args: &[String]) -> Result<(), String> {
         "Created tree {} with {} persons ({} repeated lines) in {}",
         opened.id,
         generated.person_count(),
-        links.len(),
+        repeated,
         library_path.display()
     );
     Ok(())

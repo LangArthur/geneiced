@@ -1,7 +1,7 @@
 use geneiced_core::generator::{GeneratorConfig, generate};
 use geneiced_core::{
-    Command, CommandKind, CustomEventType, Date, Event, EventPlace, EventTypeId, History, Language,
-    Operation, ParentSlot, Person, Sex,
+    Command, CommandKind, CustomEventType, Date, Event, EventPlace, EventTypeId, Family, History,
+    Language, Operation, Parents, Participants, Person, Sex,
 };
 use iced_test::simulator;
 
@@ -36,38 +36,42 @@ fn tree() -> FamilyTree {
             id: mother,
             ..person(0, "Ilda", "Corbel", Sex::Female)
         }),
-        Operation::SetParent {
-            child: id(1),
-            slot: ParentSlot::First,
-            old: None,
-            new: Some(father),
-        },
-        Operation::SetParent {
-            child: id(1),
-            slot: ParentSlot::Second,
-            old: None,
-            new: Some(mother),
-        },
+        Operation::InsertFamily(Family {
+            id: tree.new_family_id(),
+            parents: Parents {
+                first: Some(father),
+                second: Some(mother),
+            },
+        }),
         Operation::InsertEventType(CustomEventType {
             id: CENSUS,
             name: "Census".into(),
         }),
     ];
+    let family = match &operations[2] {
+        Operation::InsertFamily(family) => family.id,
+        _ => unreachable!("the third operation adds the family"),
+    };
+    operations.push(Operation::SetChildFamily {
+        child: id(1),
+        old: None,
+        new: Some(family),
+    });
     let events = [
         (
             EventKind::Marriage,
-            Participants::Couple(father, mother),
+            Participants::couple(father, mother),
             "1845-06-10",
         ),
-        (EventKind::Birth, Participants::Single(father), "1820-03-02"),
-        (EventKind::Birth, Participants::Single(id(1)), "1850-11-14"),
+        (EventKind::Birth, Participants::single(father), "1820-03-02"),
+        (EventKind::Birth, Participants::single(id(1)), "1850-11-14"),
         (
             EventKind::Custom(CENSUS),
-            Participants::Single(id(1)),
+            Participants::single(id(1)),
             "1861-04-07",
         ),
-        (EventKind::Baptism, Participants::Single(id(1)), "1850-11"),
-        (EventKind::Death, Participants::Single(father), "ABT 1880"),
+        (EventKind::Baptism, Participants::single(id(1)), "1850-11"),
+        (EventKind::Death, Participants::single(father), "ABT 1880"),
     ];
     for (kind, participants, date) in events {
         let mut event = Event::new(tree.new_event_id(), kind, participants);
@@ -298,7 +302,7 @@ fn the_timeline_follows_changes_of_the_tree() {
     let mut event = Event::new(
         fixture.document.new_event_id(),
         EventKind::Death,
-        Participants::Single(id(3)),
+        Participants::single(id(3)),
     );
     event.date = Date::exact(1890, 1, 9).unwrap();
     fixture

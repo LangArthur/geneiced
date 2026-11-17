@@ -33,20 +33,6 @@ fn link<'a>(l: &Localizer, tree: &FamilyTree, person: PersonId) -> Element<'a, M
         .into()
 }
 
-/// The partners of a person: the other parents of their children.
-pub fn partners(tree: &FamilyTree, person: PersonId) -> Vec<PersonId> {
-    let mut partners = Vec::new();
-    for child in tree.children(person) {
-        if let Some(partner) = tree.parents(*child).partner_of(person)
-            && !partners.contains(&partner)
-        {
-            partners.push(partner);
-        }
-    }
-    partners.sort();
-    partners
-}
-
 /// A section listing relatives, omitted when there are none.
 fn relatives<'a>(
     l: &Localizer,
@@ -173,7 +159,7 @@ pub fn view<'a>(
     max_height: f32,
 ) -> Element<'a, Message> {
     let person = &record.person;
-    let partner_list = partners(tree, person.id);
+    let partner_list = tree.partners(person.id);
     let fields = Fields {
         editor,
         record,
@@ -304,43 +290,4 @@ fn duplicates<'a>(
         .width(Length::Fill)
         .style(theme::attention_box)
         .into()
-}
-
-#[cfg(test)]
-mod tests {
-    use geneiced_core::{Operation, ParentSlot};
-
-    use super::*;
-
-    #[test]
-    fn partners_are_the_other_parents_of_the_children() {
-        let mut tree = FamilyTree::new("Test", Person::new(PersonId::from_raw(0)));
-        let root = tree.root();
-        let (father, mother, other) = (
-            tree.new_person_id(),
-            tree.new_person_id(),
-            tree.new_person_id(),
-        );
-        let link = |child, slot, parent| Operation::SetParent {
-            child,
-            slot,
-            old: None,
-            new: Some(parent),
-        };
-        tree.apply_all(&[
-            Operation::InsertPerson(Person::new(father)),
-            Operation::InsertPerson(Person::new(mother)),
-            Operation::InsertPerson(Person::new(other)),
-            link(root, ParentSlot::First, father),
-            link(root, ParentSlot::Second, mother),
-            // The mother's own mother is `other`, her father is `father`:
-            // he has two partners.
-            link(mother, ParentSlot::First, father),
-            link(mother, ParentSlot::Second, other),
-        ])
-        .unwrap();
-        assert_eq!(partners(&tree, father), [mother, other]);
-        assert_eq!(partners(&tree, mother), [father]);
-        assert!(partners(&tree, root).is_empty());
-    }
 }

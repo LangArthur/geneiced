@@ -1,6 +1,7 @@
 use super::*;
 use crate::date::Date;
 use crate::event::{EventPlace, Place};
+use crate::relationship::{Family, ParentSlot, Parents};
 
 fn id(raw: i64) -> PersonId {
     PersonId::from_raw(raw)
@@ -14,8 +15,8 @@ fn named(raw: i64, first: &str, last: &str) -> Person {
     }
 }
 
-fn link(child: i64, slot: ParentSlot, parent: i64) -> Operation {
-    set_parent(id(child), slot, None, Some(id(parent)))
+fn link(tree: &mut FamilyTree, child: i64, slot: ParentSlot, parent: i64) {
+    tree.link_parent(id(child), slot, id(parent)).unwrap();
 }
 
 /// Root 1 with parents 2 (father) and 3 (mother). 4 is the father of 2 and 5
@@ -40,15 +41,13 @@ fn tree() -> FamilyTree {
         },
         named(6, "Rose", "Lenoir"),
     ];
-    let mut operations: Vec<Operation> = persons.into_iter().map(Operation::InsertPerson).collect();
-    operations.extend([
-        link(1, ParentSlot::First, 2),
-        link(1, ParentSlot::Second, 3),
-        link(2, ParentSlot::First, 4),
-        link(3, ParentSlot::First, 5),
-        link(5, ParentSlot::Second, 6),
-    ]);
+    let operations: Vec<Operation> = persons.into_iter().map(Operation::InsertPerson).collect();
     tree.apply_all(&operations).unwrap();
+    link(&mut tree, 1, ParentSlot::First, 2);
+    link(&mut tree, 1, ParentSlot::Second, 3);
+    link(&mut tree, 2, ParentSlot::First, 4);
+    link(&mut tree, 3, ParentSlot::First, 5);
+    link(&mut tree, 5, ParentSlot::Second, 6);
     tree
 }
 
@@ -65,17 +64,17 @@ fn merging_moves_children_parents_and_events() {
     };
     let kept_birth = Event {
         date: Date::exact(1800, 1, 2).unwrap(),
-        ..event(&mut tree, EventKind::Birth, Participants::Single(id(4)))
+        ..event(&mut tree, EventKind::Birth, Participants::single(id(4)))
     };
     let gone_birth = Event {
         place: Some(EventPlace::Record(place.id)),
         source: "Register".into(),
-        ..event(&mut tree, EventKind::Birth, Participants::Single(id(5)))
+        ..event(&mut tree, EventKind::Birth, Participants::single(id(5)))
     };
     let marriage = event(
         &mut tree,
         EventKind::Marriage,
-        Participants::Couple(id(5), id(6)),
+        Participants::couple(id(5), id(6)),
     );
     let pair = DistinctPair::new(id(5), id(2)).unwrap();
     tree.apply_all(&[
@@ -111,14 +110,15 @@ fn merging_moves_children_parents_and_events() {
     assert_eq!(birth.source, "Register");
     assert_eq!(
         tree.event(marriage.id).unwrap().participants,
-        Participants::Couple(id(4), id(6))
+        Participants::couple(id(4), id(6))
     );
     assert!(tree.is_distinct(id(4), id(2)));
 
     tree.apply_all(&command.inverse().operations).unwrap();
     let after = tree.to_parts();
     assert_eq!(after.persons, before.persons);
-    assert_eq!(after.parent_links, before.parent_links);
+    assert_eq!(after.families, before.families);
+    assert_eq!(after.family_children, before.family_children);
     assert_eq!(after.events, before.events);
     assert_eq!(after.distinct_pairs, before.distinct_pairs);
 }
@@ -127,25 +127,112 @@ fn merging_moves_children_parents_and_events() {
 fn different_parents_in_the_same_slot_are_refused() {
     let mut tree = tree();
     let other = tree.new_person_id();
-    tree.apply_all(&[
-        Operation::InsertPerson(Person::new(other)),
-        link(4, ParentSlot::Second, other.raw()),
-    ])
-    .unwrap();
+    tree.apply(&Operation::InsertPerson(Person::new(other)))
+        .unwrap();
+    link(&mut tree, 4, ParentSlot::Second, other.raw());
     assert_eq!(
         plan_merge(&tree, id(4), id(5)).err(),
         Some(EditError::ParentsDiffer)
     );
     // The same parent in both records is not a conflict.
+    let family = tree.family_of(id(4)).unwrap();
     tree.apply_all(&[
-        set_parent(id(4), ParentSlot::Second, Some(other), None),
-        link(4, ParentSlot::Second, 6),
+        Operation::SetFamilyParent {
+            family,
+            slot: ParentSlot::Second,
+            old: Some(other),
+            new: None,
+        },
+        Operation::SetFamilyParent {
+            family,
+            slot: ParentSlot::Second,
+            old: None,
+            new: Some(id(6)),
+        },
     ])
     .unwrap();
     let command = plan_merge(&tree, id(4), id(5)).unwrap();
     tree.apply_all(&command.operations).unwrap();
     assert_eq!(tree.parents(id(4)).second, Some(id(6)));
     assert_eq!(tree.children(id(6)), [id(4)]);
+    // The removed record's family is gone.
+    assert_eq!(tree.families_as_parent(id(6)), [family]);
+}
+
+#[test]
+fn the_families_of_both_records_become_one() {
+    // Root 1 is the child of 2; 3 and 4 are two records of the same
+    // person: 3 a child of 2 with sibling 5, 4 a child of 6 with sibling 7.
+    let mut tree = FamilyTree::new("Test", named(0, "Aube", "Valbrume"));
+    for raw in 2..=7 {
+        tree.apply(&Operation::InsertPerson(named(raw, "X", "Y")))
+            .unwrap();
+    }
+    let father = Family {
+        id: tree.new_family_id(),
+        parents: Parents {
+            first: Some(id(2)),
+            second: None,
+        },
+    };
+    let mother = Family {
+        id: tree.new_family_id(),
+        parents: Parents {
+            first: None,
+            second: Some(id(6)),
+        },
+    };
+    let join = |child: i64, family: &Family| Operation::SetChildFamily {
+        child: id(child),
+        old: None,
+        new: Some(family.id),
+    };
+    tree.apply_all(&[
+        Operation::InsertFamily(father),
+        Operation::InsertFamily(mother),
+        join(1, &father),
+        join(3, &father),
+        join(5, &father),
+        join(4, &mother),
+        join(7, &mother),
+    ])
+    .unwrap();
+    let before = tree.to_parts();
+    let command = plan_merge(&tree, id(3), id(4)).unwrap();
+    tree.apply_all(&command.operations).unwrap();
+    assert_eq!(tree.family_of(id(3)), Some(father.id));
+    assert!(tree.family(mother.id).is_none());
+    let parents = tree.parents(id(7));
+    assert_eq!((parents.first, parents.second), (Some(id(2)), Some(id(6))));
+    let mut siblings: Vec<PersonId> = tree.family_children(father.id).to_vec();
+    siblings.sort();
+    assert_eq!(siblings, [id(1), id(3), id(5), id(7)]);
+
+    tree.apply_all(&command.inverse().operations).unwrap();
+    let after = tree.to_parts();
+    assert_eq!(after.families, before.families);
+    assert_eq!(after.family_children, before.family_children);
+}
+
+#[test]
+fn a_parent_record_passes_its_families_to_the_survivor() {
+    // 2 and 3 are records of the same man; 2 is the root's father with 4,
+    // 3 the father of 5 with 4 too: the two couples become one family.
+    let mut tree = FamilyTree::new("Test", named(0, "Aube", "Valbrume"));
+    for raw in 2..=5 {
+        tree.apply(&Operation::InsertPerson(named(raw, "X", "Y")))
+            .unwrap();
+    }
+    link(&mut tree, 1, ParentSlot::First, 2);
+    link(&mut tree, 1, ParentSlot::Second, 4);
+    link(&mut tree, 5, ParentSlot::First, 3);
+    link(&mut tree, 5, ParentSlot::Second, 4);
+    assert_ne!(tree.family_of(id(1)), tree.family_of(id(5)));
+    let command = plan_merge(&tree, id(2), id(3)).unwrap();
+    tree.apply_all(&command.operations).unwrap();
+    assert_eq!(tree.family_of(id(1)), tree.family_of(id(5)));
+    assert_eq!(tree.families_as_parent(id(4)).len(), 1);
+    assert_eq!(tree.family_count(), 1);
 }
 
 #[test]
@@ -225,10 +312,10 @@ fn a_merge_keeps_the_man_on_the_left() {
             sex: Sex::Female,
             ..named(4, "Ilda", "Martin")
         }),
-        link(1, ParentSlot::First, 2),
-        link(1, ParentSlot::Second, 3),
     ])
     .unwrap();
+    link(&mut tree, 1, ParentSlot::First, 2);
+    link(&mut tree, 1, ParentSlot::Second, 3);
     let command = plan_merge(&tree, id(2), id(4)).unwrap();
     tree.apply_all(&command.operations).unwrap();
     assert_eq!(tree.person(id(2)).unwrap().sex, Sex::Female);

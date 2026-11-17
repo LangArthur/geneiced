@@ -740,7 +740,9 @@ impl TreeView {
             Message::CopyPerson(person) => {
                 if let Some(form) = &self.form {
                     let child = form.child;
-                    match plan_link_parent(document.tree(), child, person) {
+                    let planned =
+                        document.with_ids(|tree, ids| plan_link_parent(tree, ids, child, person));
+                    match planned {
                         Ok(command) => {
                             if self.execute(Ok(command), document, localizer, &mut outcome) {
                                 self.form = None;
@@ -949,7 +951,10 @@ impl TreeView {
                 operation,
                 Operation::InsertPerson(_)
                     | Operation::RemovePerson(_)
-                    | Operation::SetParent { .. }
+                    | Operation::InsertFamily(_)
+                    | Operation::RemoveFamily(_)
+                    | Operation::SetFamilyParent { .. }
+                    | Operation::SetChildFamily { .. }
             )
         });
         if structure_changed {
@@ -1293,7 +1298,8 @@ impl TreeView {
             form.error = Some(localizer.text(msg::PARENT_FORM_FIX_ERRORS));
             return;
         }
-        match plan_add_parent(document.tree(), form.child, &form.draft) {
+        let (child, draft) = (form.child, &form.draft);
+        match document.with_ids(|tree, ids| plan_add_parent(tree, ids, child, draft)) {
             Ok(command) => {
                 if self.execute(Ok(command), document, localizer, outcome) {
                     self.form = None;

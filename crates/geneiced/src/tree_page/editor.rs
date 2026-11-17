@@ -12,8 +12,7 @@ use geneiced_core::date_input::{self, DateInputError, DateMode};
 use geneiced_core::search::fold;
 use geneiced_core::{
     Change, CustomEventType, Date, Event, EventId, EventKind, EventPlace, EventRef, FamilyTree,
-    KindInput, LifeEntry, Participants, PersonDraft, PersonId, PersonRecord, Place, PlaceId,
-    PlaceInput, Sex,
+    KindInput, LifeEntry, PersonDraft, PersonId, PersonRecord, Place, PlaceId, PlaceInput, Sex,
 };
 use geneiced_i18n::{Localizer, msg};
 use iced::widget::{
@@ -877,9 +876,11 @@ impl<'a> Fields<'a> {
         let taken = |kind: EventKind| {
             kind.is_unique_per_person()
                 && Some(kind) != keep
-                && self.record.events.iter().any(|event| {
-                    event.kind == kind && event.participants == Participants::Single(owner)
-                })
+                && self
+                    .record
+                    .events
+                    .iter()
+                    .any(|event| event.kind == kind && event.participants.is_only(owner))
         };
         let mut choices: Vec<Choice<TypeChoice>> = [
             EventKind::Birth,
@@ -954,7 +955,7 @@ impl<'a> Fields<'a> {
             content = content.push(input);
         }
         content = content.push(self.date(target)).push(self.place(target));
-        if event.kind.allows_couple() {
+        if event.kind.allows_several() {
             content = content.push(self.partner(event));
         }
         content.push(self.details(target)).into()
@@ -963,10 +964,7 @@ impl<'a> Fields<'a> {
     fn partner(&self, event: &Event) -> Element<'a, EditorMessage> {
         let l = self.l;
         let owner = self.record.person.id;
-        let current_partner = match event.participants {
-            Participants::Couple(a, b) => Some(if a == owner { b } else { a }),
-            Participants::Single(_) => None,
-        };
+        let current_partner = event.participants.others(owner).next();
         let mut candidates: Vec<PersonId> = self.partners.clone();
         if let Some(partner) = current_partner
             && !candidates.contains(&partner)

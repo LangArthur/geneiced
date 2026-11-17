@@ -1,6 +1,7 @@
-//! Parent links and the slot rules that drive the tree layout and Sosa numbers.
+//! Families, parent slots and the slot rules that drive the tree layout and
+//! Sosa numbers.
 
-use crate::id::PersonId;
+use crate::id::{FamilyId, PersonId};
 use crate::person::Sex;
 
 /// One of the two parent positions of a person.
@@ -64,6 +65,20 @@ impl Parents {
         self.first.is_some() && self.second.is_some()
     }
 
+    /// Number of known parents.
+    pub fn count(&self) -> usize {
+        usize::from(self.first.is_some()) + usize::from(self.second.is_some())
+    }
+
+    pub fn contains(&self, person: PersonId) -> bool {
+        self.first == Some(person) || self.second == Some(person)
+    }
+
+    /// Whether both hold the same known parents, whatever their slots.
+    pub fn same_couple(&self, other: &Parents) -> bool {
+        self.count() == other.count() && self.iter().all(|(_, parent)| other.contains(parent))
+    }
+
     pub fn slot_of(&self, parent: PersonId) -> Option<ParentSlot> {
         ParentSlot::ALL
             .into_iter()
@@ -106,6 +121,28 @@ impl Parents {
         let current = self.slot_of(parent)?;
         let preferred = ParentSlot::preferred_for(new_sex)?;
         (preferred != current && self.get(preferred).is_none()).then_some(preferred)
+    }
+}
+
+/// A family: a couple of parents, each of them possibly unknown, and their
+/// children, who are full siblings. Each person is a child of at most one
+/// family; half-siblings are children of two families sharing a parent.
+///
+/// The children are not stored in the record: see
+/// [`FamilyTree::family_children`](crate::tree::FamilyTree::family_children).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Family {
+    pub id: FamilyId,
+    pub parents: Parents,
+}
+
+impl Family {
+    /// A family with no known parent.
+    pub fn new(id: FamilyId) -> Self {
+        Self {
+            id,
+            parents: Parents::default(),
+        }
     }
 }
 
@@ -185,6 +222,32 @@ mod tests {
             second: Some(id(2)),
         };
         assert_eq!(both.slot_after_sex_change(id(1), Sex::Female), None);
+    }
+
+    #[test]
+    fn couples_are_compared_whatever_the_slots() {
+        let a = Parents {
+            first: Some(id(1)),
+            second: Some(id(2)),
+        };
+        let swapped = Parents {
+            first: Some(id(2)),
+            second: Some(id(1)),
+        };
+        let alone = Parents {
+            first: None,
+            second: Some(id(1)),
+        };
+        assert!(a.same_couple(&swapped));
+        assert!(!a.same_couple(&alone));
+        assert!(alone.same_couple(&Parents {
+            first: Some(id(1)),
+            second: None
+        }));
+        assert_eq!(a.count(), 2);
+        assert_eq!(Parents::default().count(), 0);
+        assert!(alone.contains(id(1)));
+        assert!(!alone.contains(id(2)));
     }
 
     #[test]

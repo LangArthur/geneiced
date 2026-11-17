@@ -26,7 +26,7 @@ fn tree(events: &[(EventKind, &str)]) -> FamilyTree {
     .unwrap();
     for (kind, text) in events {
         let id = tree.new_event_id();
-        let mut event = Event::new(id, *kind, Participants::Single(root));
+        let mut event = Event::new(id, *kind, Participants::single(root));
         event.date = date(text);
         tree.apply(&Operation::InsertEvent(event)).unwrap();
     }

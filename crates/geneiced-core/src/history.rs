@@ -9,6 +9,8 @@ use crate::operation::{Operation, invert_all};
 pub enum CommandKind {
     RenameTree,
     AddParent,
+    AddChild,
+    AddOutsidePerson,
     DeletePersons,
     EditPerson,
     AddEvent,

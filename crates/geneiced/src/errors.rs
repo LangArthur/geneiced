@@ -44,6 +44,7 @@ pub fn edit(l: &Localizer, error: &EditError) -> String {
     match error {
         EditError::BothParentsKnown => l.text(msg::EDIT_ERROR_BOTH_PARENTS),
         EditError::AlreadyParent => l.text(msg::EDIT_ERROR_ALREADY_PARENT),
+        EditError::SameParent => l.text(msg::EDIT_ERROR_SAME_PARENT),
         EditError::Cycle | EditError::Model(ModelError::Cycle { .. }) => {
             l.text(msg::EDIT_ERROR_CYCLE)
         }

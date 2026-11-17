@@ -28,7 +28,7 @@ impl Schema {
 /// "GENT": a Geneiced tree.
 pub(crate) const TREE: Schema = Schema {
     application_id: 0x4745_4E54,
-    migrations: &[TREE_V1, TREE_V2, TREE_V3, TREE_V4],
+    migrations: &[TREE_V1, TREE_V2, TREE_V3, TREE_V4, TREE_V5],
 };
 
 /// "GENL": the library of a user (settings and last opened tree).
@@ -152,6 +152,119 @@ INSERT INTO parent_link (child_id, slot, parent_id)
     SELECT child_id, 2, woman_id FROM reversed_couple;
 
 DROP TABLE reversed_couple;
+"#;
+
+/// Families: a child belongs to at most one family, a couple of zero, one or
+/// two known parents. The parent links become families: the children of the
+/// same parents (a single known parent included) share one, whose slots
+/// follow its child with the smallest identifier.
+///
+/// The persons of an event move to their own table, so that an event can
+/// involve any number of persons; the event table is rebuilt without its
+/// person columns.
+const TREE_V5: &str = r#"
+CREATE TABLE family (
+    id INTEGER PRIMARY KEY,
+    first_parent_id INTEGER REFERENCES person (id),
+    second_parent_id INTEGER REFERENCES person (id),
+    CHECK (first_parent_id IS NULL OR second_parent_id IS NULL
+           OR first_parent_id <> second_parent_id)
+) STRICT;
+
+CREATE INDEX family_by_first_parent ON family (first_parent_id)
+    WHERE first_parent_id IS NOT NULL;
+CREATE INDEX family_by_second_parent ON family (second_parent_id)
+    WHERE second_parent_id IS NOT NULL;
+
+CREATE TABLE family_child (
+    child_id INTEGER PRIMARY KEY REFERENCES person (id),
+    family_id INTEGER NOT NULL REFERENCES family (id)
+) STRICT;
+
+CREATE INDEX family_child_by_family ON family_child (family_id);
+
+CREATE TEMP TABLE child_parents AS
+SELECT child_id, first_id, second_id,
+       CASE WHEN first_id IS NULL THEN second_id
+            WHEN second_id IS NULL OR first_id < second_id THEN first_id
+            ELSE second_id END AS low_id,
+       CASE WHEN first_id IS NULL OR second_id IS NULL THEN NULL
+            WHEN first_id < second_id THEN second_id
+            ELSE first_id END AS high_id
+FROM (SELECT child_id,
+             max(CASE WHEN slot = 1 THEN parent_id END) AS first_id,
+             max(CASE WHEN slot = 2 THEN parent_id END) AS second_id
+      FROM parent_link
+      GROUP BY child_id);
+
+CREATE TEMP TABLE couple AS
+SELECT row_number() OVER (ORDER BY min(child_id)) AS family_id,
+       low_id, high_id, min(child_id) AS first_child_id
+FROM child_parents
+GROUP BY low_id, high_id;
+
+INSERT INTO family (id, first_parent_id, second_parent_id)
+SELECT couple.family_id, child_parents.first_id, child_parents.second_id
+FROM couple
+JOIN child_parents ON child_parents.child_id = couple.first_child_id;
+
+INSERT INTO family_child (child_id, family_id)
+SELECT child_parents.child_id, couple.family_id
+FROM child_parents
+JOIN couple ON couple.low_id = child_parents.low_id
+           AND couple.high_id IS child_parents.high_id;
+
+DROP TABLE couple;
+DROP TABLE child_parents;
+DROP INDEX parent_link_by_parent;
+DROP TABLE parent_link;
+
+CREATE TEMP TABLE old_event_person AS
+SELECT id AS event_id, 0 AS position, person_id FROM event
+UNION ALL
+SELECT id, 1, partner_id FROM event WHERE partner_id IS NOT NULL;
+
+CREATE TABLE new_event (
+    id INTEGER PRIMARY KEY,
+    kind TEXT NOT NULL
+        CHECK (kind IN ('birth', 'baptism', 'marriage', 'death', 'custom')),
+    custom_type_id INTEGER REFERENCES custom_event_type (id),
+    date TEXT NOT NULL,
+    date_sort INTEGER,
+    place_id INTEGER REFERENCES place (id),
+    place_text TEXT,
+    description TEXT NOT NULL,
+    source TEXT NOT NULL,
+    CHECK ((kind = 'custom') = (custom_type_id IS NOT NULL)),
+    CHECK (place_id IS NULL OR place_text IS NULL)
+) STRICT;
+
+INSERT INTO new_event (id, kind, custom_type_id, date, date_sort, place_id, place_text,
+                       description, source)
+SELECT id, kind, custom_type_id, date, date_sort, place_id, place_text, description, source
+FROM event;
+
+DROP INDEX event_by_person;
+DROP INDEX event_by_partner;
+DROP INDEX event_by_date;
+DROP TABLE event;
+ALTER TABLE new_event RENAME TO event;
+CREATE INDEX event_by_date ON event (date_sort);
+
+CREATE TABLE event_person (
+    event_id INTEGER NOT NULL REFERENCES event (id) ON DELETE CASCADE,
+    position INTEGER NOT NULL CHECK (position >= 0),
+    person_id INTEGER NOT NULL REFERENCES person (id),
+    PRIMARY KEY (event_id, position),
+    UNIQUE (event_id, person_id)
+) STRICT, WITHOUT ROWID;
+
+CREATE INDEX event_person_by_person ON event_person (person_id);
+
+INSERT INTO event_person (event_id, position, person_id)
+SELECT event_id, position, person_id FROM old_event_person;
+
+DROP TABLE old_event_person;
 "#;
 
 const LIBRARY_V1: &str = r#"
@@ -376,6 +489,10 @@ mod tests {
         let path = dir.path().join("tree.sqlite");
         let mut connection = Connection::open(&path).unwrap();
         migrate(&mut connection, &TREE_AS_V3, &path).unwrap();
+        const TREE_AS_V4: Schema = Schema {
+            application_id: TREE.application_id,
+            migrations: &[TREE_V1, TREE_V2, TREE_V3, TREE_V4],
+        };
         // Child 1: a woman on the left of a man (swapped). Child 2: a woman
         // and a person of unknown sex (kept). Child 3: a man on the left of
         // a woman (kept).
@@ -391,8 +508,8 @@ mod tests {
             )
             .unwrap();
 
-        migrate(&mut connection, &TREE, &path).unwrap();
-        assert_eq!(version(&connection), TREE.version());
+        migrate(&mut connection, &TREE_AS_V4, &path).unwrap();
+        assert_eq!(version(&connection), 4);
         let links: Vec<(i64, i64, i64)> = connection
             .prepare("SELECT child_id, slot, parent_id FROM parent_link ORDER BY child_id, slot")
             .unwrap()
@@ -421,6 +538,79 @@ mod tests {
         assert_eq!(titles, 0);
         let backup = Connection::open(dir.path().join("tree.sqlite.v3.bak")).unwrap();
         assert_eq!(version(&backup), 3);
+    }
+
+    #[test]
+    fn version_4_trees_get_families_and_persons_of_events() {
+        const TREE_AS_V4: Schema = Schema {
+            application_id: TREE.application_id,
+            migrations: &[TREE_V1, TREE_V2, TREE_V3, TREE_V4],
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("tree.sqlite");
+        let mut connection = Connection::open(&path).unwrap();
+        migrate(&mut connection, &TREE_AS_V4, &path).unwrap();
+        // Children 1, 2 and 3 of the couple 5 and 4 (3 with the slots the
+        // other way round); children 6 and 7 of 4 alone, in either slot; 8
+        // without parents.
+        connection
+            .execute_batch(
+                "INSERT INTO person (id, last_name, sex, profession, notes)
+                     WITH RECURSIVE n(value) AS (SELECT 1 UNION ALL SELECT value + 1 FROM n WHERE value < 8)
+                     SELECT value, 'Person', 'U', '', '' FROM n;
+                 INSERT INTO tree (id, name, root_person_id) VALUES (1, 'Kept', 1);
+                 INSERT INTO parent_link (child_id, slot, parent_id) VALUES
+                     (1, 1, 5), (1, 2, 4), (2, 1, 5), (2, 2, 4), (3, 1, 4), (3, 2, 5),
+                     (6, 2, 4), (7, 1, 4);
+                 INSERT INTO event (id, kind, date, description, source, person_id, partner_id)
+                 VALUES (1, 'birth', '', '', '', 1, NULL),
+                        (2, 'marriage', '1850', 'Church', '', 5, 4);",
+            )
+            .unwrap();
+
+        migrate(&mut connection, &TREE, &path).unwrap();
+        assert_eq!(version(&connection), TREE.version());
+        let rows = |sql: &str| -> Vec<(i64, Option<i64>, Option<i64>)> {
+            connection
+                .prepare(sql)
+                .unwrap()
+                .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+                .unwrap()
+                .collect::<rusqlite::Result<_>>()
+                .unwrap()
+        };
+        assert_eq!(
+            rows("SELECT id, first_parent_id, second_parent_id FROM family ORDER BY id"),
+            [(1, Some(5), Some(4)), (2, None, Some(4))]
+        );
+        assert_eq!(
+            rows("SELECT child_id, family_id, NULL FROM family_child ORDER BY child_id"),
+            [
+                (1, Some(1), None),
+                (2, Some(1), None),
+                (3, Some(1), None),
+                (6, Some(2), None),
+                (7, Some(2), None)
+            ]
+        );
+        assert_eq!(
+            rows(
+                "SELECT event_id, position, person_id FROM event_person ORDER BY event_id, position"
+            ),
+            [
+                (1, Some(0), Some(1)),
+                (2, Some(0), Some(5)),
+                (2, Some(1), Some(4))
+            ]
+        );
+        let description: String = connection
+            .query_row("SELECT description FROM event WHERE id = 2", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(description, "Church");
+        let backup = Connection::open(dir.path().join("tree.sqlite.v4.bak")).unwrap();
+        assert_eq!(version(&backup), 4);
     }
 
     #[test]

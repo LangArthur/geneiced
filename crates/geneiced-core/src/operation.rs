@@ -5,9 +5,9 @@
 //! inverted for undo and checked against the current state before it applies.
 
 use crate::event::{CustomEventType, Event, Place};
-use crate::id::PersonId;
+use crate::id::{FamilyId, PersonId};
 use crate::person::Person;
-use crate::relationship::ParentSlot;
+use crate::relationship::{Family, ParentSlot};
 
 /// Two different persons, in a canonical order so that a pair has a single
 /// representation.
@@ -65,17 +65,28 @@ pub enum Operation {
         new: String,
     },
     InsertPerson(Person),
-    /// Removes a person that has no parent link and no event left.
+    /// Removes a person that belongs to no family and has no event left.
     RemovePerson(Person),
     UpdatePerson {
         old: Person,
         new: Person,
     },
-    SetParent {
-        child: PersonId,
+    /// Adds a family, with its parents and no child.
+    InsertFamily(Family),
+    /// Removes a family that has no child left.
+    RemoveFamily(Family),
+    /// Changes the parent in one slot of a family, for all its children.
+    SetFamilyParent {
+        family: FamilyId,
         slot: ParentSlot,
         old: Option<PersonId>,
         new: Option<PersonId>,
+    },
+    /// Changes the family a person is a child of.
+    SetChildFamily {
+        child: PersonId,
+        old: Option<FamilyId>,
+        new: Option<FamilyId>,
     },
     InsertEvent(Event),
     RemoveEvent(Event),
@@ -118,14 +129,21 @@ impl Operation {
                 old: new.clone(),
                 new: old.clone(),
             },
-            Operation::SetParent {
-                child,
+            Operation::InsertFamily(family) => Operation::RemoveFamily(*family),
+            Operation::RemoveFamily(family) => Operation::InsertFamily(*family),
+            Operation::SetFamilyParent {
+                family,
                 slot,
                 old,
                 new,
-            } => Operation::SetParent {
-                child: *child,
+            } => Operation::SetFamilyParent {
+                family: *family,
                 slot: *slot,
+                old: *new,
+                new: *old,
+            },
+            Operation::SetChildFamily { child, old, new } => Operation::SetChildFamily {
+                child: *child,
                 old: *new,
                 new: *old,
             },
@@ -184,11 +202,17 @@ mod tests {
                 old: person,
                 new: renamed,
             },
-            Operation::SetParent {
-                child: PersonId::from_raw(1),
+            Operation::InsertFamily(Family::new(FamilyId::from_raw(1))),
+            Operation::SetFamilyParent {
+                family: FamilyId::from_raw(1),
                 slot: ParentSlot::First,
                 old: None,
                 new: Some(PersonId::from_raw(2)),
+            },
+            Operation::SetChildFamily {
+                child: PersonId::from_raw(1),
+                old: None,
+                new: Some(FamilyId::from_raw(1)),
             },
         ];
         for operation in &operations {

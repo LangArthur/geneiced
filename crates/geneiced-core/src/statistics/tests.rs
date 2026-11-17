@@ -42,7 +42,7 @@ fn family() -> FamilyTree {
             ..Event::new(EventId::from_raw(next_event), kind, who)
         }
     };
-    let single = |raw| Participants::Single(id(raw));
+    let single = |raw| Participants::single(id(raw));
     let at = |event: Event, place: EventPlace| Event {
         place: Some(place),
         ..event
@@ -72,7 +72,7 @@ fn family() -> FamilyTree {
         ),
         event(
             EventKind::Marriage,
-            Participants::Couple(id(2), id(3)),
+            Participants::couple(id(2), id(3)),
             "1985-06-15",
         ),
         event(EventKind::Birth, single(4), "1899"),
@@ -83,7 +83,7 @@ fn family() -> FamilyTree {
         event(EventKind::Custom(census), single(5), "2005"),
         event(EventKind::Birth, single(6), "1990-05-02"),
     ];
-    FamilyTree::from_parts(TreeParts {
+    let mut parts = TreeParts {
         name: "Fictional".into(),
         root: Some(id(1)),
         persons: vec![
@@ -93,13 +93,6 @@ fn family() -> FamilyTree {
             person(4, &["Jorel"], "Valbrume", Sex::Male, " Boulanger "),
             person(5, &["Rosalie"], "", Sex::Female, ""),
             person(6, &["Aube"], "Valbrume", Sex::Unknown, ""),
-        ],
-        parent_links: vec![
-            (id(1), ParentSlot::First, id(2)),
-            (id(1), ParentSlot::Second, id(3)),
-            (id(2), ParentSlot::First, id(4)),
-            (id(2), ParentSlot::Second, id(5)),
-            (id(3), ParentSlot::First, id(4)),
         ],
         events,
         places: vec![
@@ -117,8 +110,16 @@ fn family() -> FamilyTree {
             name: "Census".into(),
         }],
         distinct_pairs: Vec::new(),
-    })
-    .unwrap()
+        ..TreeParts::default()
+    };
+    parts.set_parent_links([
+        (id(1), ParentSlot::First, id(2)),
+        (id(1), ParentSlot::Second, id(3)),
+        (id(2), ParentSlot::First, id(4)),
+        (id(2), ParentSlot::Second, id(5)),
+        (id(3), ParentSlot::First, id(4)),
+    ]);
+    FamilyTree::from_parts(parts).unwrap()
 }
 
 #[test]
@@ -194,16 +195,14 @@ fn generations_count_the_places_of_repeated_ancestors() {
 #[test]
 fn deep_lines_are_listed_up_to_the_limit() {
     let depth = 200;
-    let tree = FamilyTree::from_parts(TreeParts {
+    let mut parts = TreeParts {
         name: "Deep".into(),
         root: Some(id(1)),
         persons: (1..=depth).map(|raw| Person::new(id(raw))).collect(),
-        parent_links: (2..=depth)
-            .map(|raw| (id(raw - 1), ParentSlot::First, id(raw)))
-            .collect(),
         ..TreeParts::default()
-    })
-    .unwrap();
+    };
+    parts.set_parent_links((2..=depth).map(|raw| (id(raw - 1), ParentSlot::First, id(raw))));
+    let tree = FamilyTree::from_parts(parts).unwrap();
     let generations = Generations::of(&tree);
     assert_eq!(generations.rows.len(), GENERATION_ROWS as usize);
     assert_eq!(generations.deepest, 199);

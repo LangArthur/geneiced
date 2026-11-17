@@ -42,7 +42,7 @@ entity_id!(
     "event"
 );
 entity_id!(
-    /// Identifies a [`Place`](crate::place::Place).
+    /// Identifies a [`Place`](crate::event::Place).
     PlaceId,
     "place"
 );
@@ -50,6 +50,11 @@ entity_id!(
     /// Identifies a [`CustomEventType`](crate::event::CustomEventType).
     EventTypeId,
     "event type"
+);
+entity_id!(
+    /// Identifies a [`Family`](crate::relationship::Family).
+    FamilyId,
+    "family"
 );
 
 /// Hands out identifiers that were never used in the tree.
@@ -63,6 +68,7 @@ pub(crate) struct IdAllocator {
     next_event: i64,
     next_place: i64,
     next_event_type: i64,
+    next_family: i64,
 }
 
 impl IdAllocator {
@@ -72,6 +78,7 @@ impl IdAllocator {
             next_event: 1,
             next_place: 1,
             next_event_type: 1,
+            next_family: 1,
         }
     }
 
@@ -91,6 +98,10 @@ impl IdAllocator {
         EventTypeId(Self::take(&mut self.next_event_type))
     }
 
+    pub(crate) fn family(&mut self) -> FamilyId {
+        FamilyId(Self::take(&mut self.next_family))
+    }
+
     pub(crate) fn observe_person(&mut self, id: PersonId) {
         Self::observe(&mut self.next_person, id.0);
     }
@@ -105,6 +116,10 @@ impl IdAllocator {
 
     pub(crate) fn observe_event_type(&mut self, id: EventTypeId) {
         Self::observe(&mut self.next_event_type, id.0);
+    }
+
+    pub(crate) fn observe_family(&mut self, id: FamilyId) {
+        Self::observe(&mut self.next_family, id.0);
     }
 
     fn take(counter: &mut i64) -> i64 {
@@ -141,6 +156,10 @@ impl Ids<'_> {
     pub fn event_type(&mut self) -> EventTypeId {
         self.0.event_type()
     }
+
+    pub fn family(&mut self) -> FamilyId {
+        self.0.family()
+    }
 }
 
 #[cfg(test)]
@@ -155,6 +174,7 @@ mod tests {
         assert_eq!(ids.event(), EventId(1));
         assert_eq!(ids.place(), PlaceId(1));
         assert_eq!(ids.event_type(), EventTypeId(1));
+        assert_eq!(ids.family(), FamilyId(1));
     }
 
     #[test]
@@ -169,5 +189,6 @@ mod tests {
     fn display_names_the_kind_of_record() {
         assert_eq!(PersonId(3).to_string(), "person 3");
         assert_eq!(EventTypeId(9).to_string(), "event type 9");
+        assert_eq!(FamilyId(4).to_string(), "family 4");
     }
 }

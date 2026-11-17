@@ -20,10 +20,12 @@ use thiserror::Error;
 use crate::couple::couple_order_fixes;
 use crate::date::{Date, compare_chronologically};
 use crate::event::{CustomEventType, Event, EventKind, EventPlace, Participants, Place};
+use crate::families::{self, family_of_couple, with_added};
 use crate::history::{Command, CommandKind};
 use crate::id::{EventId, EventTypeId, Ids, PersonId, PlaceId};
 use crate::operation::Operation;
 use crate::person::{Person, PictureFile, Sex};
+use crate::relationship::{Family, Parents};
 use crate::search::fold;
 use crate::tree::{FamilyTree, ModelError};
 
@@ -36,6 +38,8 @@ pub enum EditError {
     BothParentsKnown,
     #[error("this person is already a parent of the child")]
     AlreadyParent,
+    #[error("the two parents are the same person")]
+    SameParent,
     #[error("a person can never be their own ancestor")]
     Cycle,
     #[error("the person already has a {0:?} event")]
@@ -107,8 +111,13 @@ pub enum Change {
     Description(EventRef, String),
     Source(EventRef, String),
     Kind(EventId, KindInput),
-    /// The partner sharing the event, or `None` for the person alone.
+    /// The partner sharing the event, or `None` for the person alone. Any
+    /// other person of the event leaves it.
     Partner(EventId, Option<PersonId>),
+    /// Adds a person to an event whose kind allows several.
+    AddParticipant(EventId, PersonId),
+    /// Removes a person from an event, unless they are the last one.
+    RemoveParticipant(EventId, PersonId),
     AddEvent(KindInput),
     RemoveEvent(EventRef),
     /// Renames a place record, for every event that takes place there.
@@ -133,9 +142,9 @@ impl PersonRecord {
 
     /// The person's own birth or death event.
     pub fn unique_event(&self, kind: EventKind) -> Option<&Event> {
-        self.events.iter().find(|event| {
-            event.kind == kind && event.participants == Participants::Single(self.person.id)
-        })
+        self.events
+            .iter()
+            .find(|event| event.kind == kind && event.participants.is_only(self.person.id))
     }
 
     pub fn event(&self, event: EventRef) -> Option<&Event> {
@@ -152,8 +161,7 @@ impl PersonRecord {
             .events
             .iter()
             .filter(|event| {
-                !(event.kind.is_unique_per_person()
-                    && event.participants == Participants::Single(owner))
+                !(event.kind.is_unique_per_person() && event.participants.is_only(owner))
             })
             .collect();
         others.sort_by(|a, b| compare_chronologically(&a.date, &b.date).then(a.id.cmp(&b.id)));
@@ -177,12 +185,10 @@ impl PersonRecord {
         let person = self.person.id;
         self.events.iter().position(|candidate| match event {
             EventRef::Birth => {
-                candidate.kind == EventKind::Birth
-                    && candidate.participants == Participants::Single(person)
+                candidate.kind == EventKind::Birth && candidate.participants.is_only(person)
             }
             EventRef::Death => {
-                candidate.kind == EventKind::Death
-                    && candidate.participants == Participants::Single(person)
+                candidate.kind == EventKind::Death && candidate.participants.is_only(person)
             }
             EventRef::Event(id) => candidate.id == id,
         })
@@ -307,7 +313,9 @@ fn command_kind(change: &Change) -> CommandKind {
         | Change::Description(..)
         | Change::Source(..)
         | Change::Kind(..)
-        | Change::Partner(..) => CommandKind::EditEvent,
+        | Change::Partner(..)
+        | Change::AddParticipant(..)
+        | Change::RemoveParticipant(..) => CommandKind::EditEvent,
     }
 }
 
@@ -336,27 +344,29 @@ fn plan_rename_place(
 }
 
 /// Moves `parent` to the slot matching their new sex in each of their
-/// children, when that slot is free.
+/// families, when that slot is free.
 fn slot_moves(tree: &FamilyTree, parent: PersonId, sex: Sex) -> Vec<Operation> {
-    let mut children = tree.children(parent).to_vec();
-    children.sort();
+    let mut families = tree.families_as_parent(parent).to_vec();
+    families.sort();
     let mut operations = Vec::new();
-    for child in children {
-        let parents = tree.parents(child);
+    for family in families {
+        let Some(parents) = tree.family(family).map(|family| family.parents) else {
+            continue;
+        };
         let (Some(current), Some(target)) = (
             parents.slot_of(parent),
             parents.slot_after_sex_change(parent, sex),
         ) else {
             continue;
         };
-        operations.push(Operation::SetParent {
-            child,
+        operations.push(Operation::SetFamilyParent {
+            family,
             slot: current,
             old: Some(parent),
             new: None,
         });
-        operations.push(Operation::SetParent {
-            child,
+        operations.push(Operation::SetFamilyParent {
+            family,
             slot: target,
             old: None,
             new: Some(parent),
@@ -510,25 +520,17 @@ impl PersonDraft {
     }
 }
 
-/// Plans adding the person of `draft` as a parent of `child`. The slot
-/// follows the draft person's sex; a man joining a woman in the first slot
-/// takes it and she moves to the second.
-pub fn plan_add_parent(
+/// The operations inserting the person of `draft`, with the place records
+/// and event types it created, but not its events: they may involve persons
+/// linked by the operations that follow.
+fn draft_person_operations(
     tree: &FamilyTree,
-    child: PersonId,
     draft: &PersonDraft,
-) -> Result<Command, EditError> {
+) -> Result<Vec<Operation>, EditError> {
     let person = &draft.record.person;
     if tree.person(person.id).is_some() {
         return Err(ModelError::PersonExists(person.id).into());
     }
-    if tree.person(child).is_none() {
-        return Err(ModelError::PersonNotFound(child).into());
-    }
-    let slot = tree
-        .parents(child)
-        .slot_for_new_parent(person.sex)
-        .ok_or(EditError::BothParentsKnown)?;
     let mut operations: Vec<Operation> = draft
         .new_event_types()
         .cloned()
@@ -536,59 +538,231 @@ pub fn plan_add_parent(
         .collect();
     operations.extend(draft.new_places().cloned().map(Operation::InsertPlace));
     operations.push(Operation::InsertPerson(person.clone().normalized()));
-    operations.push(Operation::SetParent {
-        child,
-        slot,
-        old: None,
-        new: Some(person.id),
-    });
-    let fixes = couple_order_fixes(tree, &operations);
-    operations.extend(fixes);
-    operations.extend(
-        draft
-            .record
-            .events
-            .iter()
-            .cloned()
-            .map(Operation::InsertEvent),
-    );
-    Ok(Command::new(CommandKind::AddParent, operations))
+    Ok(operations)
 }
 
-/// Plans making the existing person `parent` a parent of `child` (a copy of
-/// that person merged with the original): they then appear in the tree as a
-/// repeated node.
-pub fn plan_link_parent(
+fn draft_event_operations(draft: &PersonDraft) -> impl Iterator<Item = Operation> + '_ {
+    draft
+        .record
+        .events
+        .iter()
+        .cloned()
+        .map(Operation::InsertEvent)
+}
+
+/// Plans adding the person of `draft` as a parent of `child`, and so of the
+/// child's full siblings. The slot follows the draft person's sex; a man
+/// joining a woman in the first slot takes it and she moves to the second.
+pub fn plan_add_parent(
     tree: &FamilyTree,
+    ids: &mut Ids<'_>,
     child: PersonId,
-    parent: PersonId,
+    draft: &PersonDraft,
 ) -> Result<Command, EditError> {
     if tree.person(child).is_none() {
         return Err(ModelError::PersonNotFound(child).into());
     }
-    let sex = tree
-        .person(parent)
-        .ok_or(ModelError::PersonNotFound(parent))?
-        .sex;
-    let parents = tree.parents(child);
-    if parents.slot_of(parent).is_some() {
-        return Err(EditError::AlreadyParent);
-    }
-    let slot = parents
-        .slot_for_new_parent(sex)
+    let person = &draft.record.person;
+    let slot = tree
+        .parents(child)
+        .slot_for_new_parent(person.sex)
         .ok_or(EditError::BothParentsKnown)?;
-    if parent == child || tree.is_ancestor(child, parent) {
-        return Err(EditError::Cycle);
-    }
-    let mut operations = vec![Operation::SetParent {
-        child,
-        slot,
-        old: None,
-        new: Some(parent),
-    }];
+    let mut operations = draft_person_operations(tree, draft)?;
+    operations.extend(families::link_parent(tree, ids, child, slot, person.id));
     let fixes = couple_order_fixes(tree, &operations);
     operations.extend(fixes);
+    operations.extend(draft_event_operations(draft));
     Ok(Command::new(CommandKind::AddParent, operations))
+}
+
+/// Plans making the existing person `parent` a parent of `child` (and of
+/// their full siblings): they may then appear in the tree as a repeated
+/// node, or join it when they were an outside person.
+pub fn plan_link_parent(
+    tree: &FamilyTree,
+    ids: &mut Ids<'_>,
+    child: PersonId,
+    parent: PersonId,
+) -> Result<Command, EditError> {
+    for person in [child, parent] {
+        if tree.person(person).is_none() {
+            return Err(ModelError::PersonNotFound(person).into());
+        }
+    }
+    if tree.parents(child).contains(parent) {
+        return Err(EditError::AlreadyParent);
+    }
+    let operations = join_parents(tree, ids, child, &[parent], false)?;
+    Ok(Command::new(CommandKind::AddParent, operations))
+}
+
+/// Plans adding the person of `draft` as a child of `parent` and, when
+/// given, of `other_parent`: in the family of that couple (so as a full
+/// sibling of its children), or in a new family.
+pub fn plan_add_child(
+    tree: &FamilyTree,
+    ids: &mut Ids<'_>,
+    parent: PersonId,
+    other_parent: Option<PersonId>,
+    draft: &PersonDraft,
+) -> Result<Command, EditError> {
+    let couple = couple(tree, parent, other_parent)?;
+    let child = draft.record.person.id;
+    let mut operations = draft_person_operations(tree, draft)?;
+    let family = match family_of_couple(tree, &couple) {
+        Some(family) => family,
+        None => {
+            let family = Family {
+                id: ids.family(),
+                parents: couple,
+            };
+            operations.push(Operation::InsertFamily(family));
+            family.id
+        }
+    };
+    operations.push(Operation::SetChildFamily {
+        child,
+        old: None,
+        new: Some(family),
+    });
+    let fixes = couple_order_fixes(tree, &operations);
+    operations.extend(fixes);
+    operations.extend(draft_event_operations(draft));
+    Ok(Command::new(CommandKind::AddChild, operations))
+}
+
+/// Plans making the existing person `child` a child of `parent` and, when
+/// given, of `other_parent`. A child without a family joins the family of
+/// that couple (or a new one); a child with a family gets the missing
+/// parents in it, so that their full siblings get them too.
+pub fn plan_link_child(
+    tree: &FamilyTree,
+    ids: &mut Ids<'_>,
+    parent: PersonId,
+    other_parent: Option<PersonId>,
+    child: PersonId,
+) -> Result<Command, EditError> {
+    couple(tree, parent, other_parent)?;
+    if tree.person(child).is_none() {
+        return Err(ModelError::PersonNotFound(child).into());
+    }
+    if tree.parents(child).contains(parent) {
+        return Err(EditError::AlreadyParent);
+    }
+    let wanted: Vec<PersonId> = std::iter::once(parent).chain(other_parent).collect();
+    let operations = join_parents(tree, ids, child, &wanted, true)?;
+    Ok(Command::new(CommandKind::AddChild, operations))
+}
+
+/// Plans adding the person of `draft` as an outside person, linked to
+/// nobody.
+pub fn plan_add_outside_person(
+    tree: &FamilyTree,
+    draft: &PersonDraft,
+) -> Result<Command, EditError> {
+    let mut operations = draft_person_operations(tree, draft)?;
+    operations.extend(draft_event_operations(draft));
+    Ok(Command::new(CommandKind::AddOutsidePerson, operations))
+}
+
+/// The parents of a new family of `parent` and `other_parent`, each in the
+/// slot of their sex.
+fn couple(
+    tree: &FamilyTree,
+    parent: PersonId,
+    other_parent: Option<PersonId>,
+) -> Result<Parents, EditError> {
+    if other_parent == Some(parent) {
+        return Err(EditError::SameParent);
+    }
+    let couple: Vec<PersonId> = std::iter::once(parent).chain(other_parent).collect();
+    for &person in &couple {
+        if tree.person(person).is_none() {
+            return Err(ModelError::PersonNotFound(person).into());
+        }
+    }
+    with_added(tree, Parents::default(), &couple)
+        .map(|(parents, _)| parents)
+        .ok_or(EditError::BothParentsKnown)
+}
+
+/// The operations making every person of `wanted` a parent of `child`.
+///
+/// A child with a family gets them in its free slots, and their full
+/// siblings with them; when the family then holds the same couple as
+/// another family, its children move to that family. A child without a
+/// family joins the family of the couple when `join_couple` is set and it
+/// exists, else a new family.
+fn join_parents(
+    tree: &FamilyTree,
+    ids: &mut Ids<'_>,
+    child: PersonId,
+    wanted: &[PersonId],
+    join_couple: bool,
+) -> Result<Vec<Operation>, EditError> {
+    let family = tree.family_of(child);
+    let siblings: Vec<PersonId> = match family {
+        Some(family) => tree.family_children(family).to_vec(),
+        None => vec![child],
+    };
+    for &parent in wanted {
+        if siblings
+            .iter()
+            .any(|sibling| *sibling == parent || tree.is_ancestor(*sibling, parent))
+        {
+            return Err(EditError::Cycle);
+        }
+    }
+    let mut operations = Vec::new();
+    match family {
+        Some(family) => {
+            let record = *tree
+                .family(family)
+                .ok_or(ModelError::FamilyNotFound(family))?;
+            let (parents, placed) =
+                with_added(tree, record.parents, wanted).ok_or(EditError::BothParentsKnown)?;
+            let existing = family_of_couple(tree, &parents).filter(|other| *other != family);
+            match existing {
+                Some(other) if parents.is_full() => {
+                    operations.extend(families::absorb(tree, record, other, &[]));
+                }
+                _ => operations.extend(placed.into_iter().map(|(slot, parent)| {
+                    Operation::SetFamilyParent {
+                        family,
+                        slot,
+                        old: None,
+                        new: Some(parent),
+                    }
+                })),
+            }
+        }
+        None => {
+            let (parents, _) =
+                with_added(tree, Parents::default(), wanted).ok_or(EditError::BothParentsKnown)?;
+            let existing = join_couple
+                .then(|| family_of_couple(tree, &parents))
+                .flatten();
+            let family = match existing {
+                Some(family) => family,
+                None => {
+                    let family = Family {
+                        id: ids.family(),
+                        parents,
+                    };
+                    operations.push(Operation::InsertFamily(family));
+                    family.id
+                }
+            };
+            operations.push(Operation::SetChildFamily {
+                child,
+                old: None,
+                new: Some(family),
+            });
+        }
+    }
+    let fixes = couple_order_fixes(tree, &operations);
+    operations.extend(fixes);
+    Ok(operations)
 }
 
 /// The sex suggested for a new parent of `child`: the opposite of the
@@ -674,8 +848,15 @@ fn apply_change(
                 .ok_or(ModelError::EventNotFound(id))?;
             let event = &mut record.events[index];
             event.kind = kind;
-            if !kind.allows_couple() {
-                event.participants = Participants::Single(owner);
+            if !kind.allows_participants(event.participants.len()) {
+                // The owner first, then the others while the kind allows.
+                let max = kind.max_participants().unwrap_or(usize::MAX);
+                let kept: Vec<PersonId> = std::iter::once(owner)
+                    .chain(event.participants.others(owner))
+                    .take(max)
+                    .collect();
+                event.participants =
+                    Participants::new(kept).unwrap_or_else(|| Participants::single(owner));
             }
         }
         Change::Partner(id, partner) => {
@@ -685,17 +866,40 @@ fn apply_change(
                 .ok_or(ModelError::EventNotFound(id))?;
             let event = &mut record.events[index];
             event.participants = match partner {
-                None => Participants::Single(owner),
+                None => Participants::single(owner),
                 Some(partner) => {
-                    if !event.kind.allows_couple() || partner == owner {
+                    if !event.kind.allows_several() || partner == owner {
                         return Err(EditError::PartnerNotAllowed);
                     }
                     if tree.person(partner).is_none() {
                         return Err(ModelError::PersonNotFound(partner).into());
                     }
-                    Participants::Couple(owner, partner)
+                    Participants::couple(owner, partner)
                 }
             };
+        }
+        Change::AddParticipant(id, person) => {
+            if tree.person(person).is_none() {
+                return Err(ModelError::PersonNotFound(person).into());
+            }
+            let index = record
+                .index(EventRef::Event(id))
+                .ok_or(ModelError::EventNotFound(id))?;
+            let event = &mut record.events[index];
+            let participants = event.participants.with(person);
+            if !event.kind.allows_participants(participants.len()) {
+                return Err(EditError::PartnerNotAllowed);
+            }
+            event.participants = participants;
+        }
+        Change::RemoveParticipant(id, person) => {
+            let index = record
+                .index(EventRef::Event(id))
+                .ok_or(ModelError::EventNotFound(id))?;
+            let event = &mut record.events[index];
+            if let Some(participants) = event.participants.without(|id| id == person) {
+                event.participants = participants;
+            }
         }
         Change::AddEvent(input) => {
             let kind = resolve_kind(tree, ids, created, input)?;
@@ -703,7 +907,7 @@ fn apply_change(
             if kind.is_unique_per_person() && record.unique_event(kind).is_some() {
                 return Err(EditError::UniqueEvent(kind));
             }
-            let event = Event::new(ids.event(), kind, Participants::Single(owner));
+            let event = Event::new(ids.event(), kind, Participants::single(owner));
             effect.added_event = Some(event.id);
             record.events.push(event);
         }
@@ -740,7 +944,7 @@ fn event_mut<'a>(
     let owner = record.person.id;
     record
         .events
-        .push(Event::new(ids.event(), kind, Participants::Single(owner)));
+        .push(Event::new(ids.event(), kind, Participants::single(owner)));
     Ok(record.events.last_mut())
 }
 

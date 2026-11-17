@@ -125,6 +125,7 @@ timeline-empty = No event has an exact date yet.
 timeline-empty-filtered = No event of the chosen types has an exact date.
 timeline-chip = { $event } · { $names }
 timeline-couple = { $first } & { $second }
+timeline-group = { $first } and { $count } others
 timeline-card-help = Click a name to show the person in the family tree.
 
 ## Statistics page
@@ -525,6 +526,7 @@ delete-kept = Ancestors still linked to the root person through another line are
 delete-confirm = Delete
 edit-error-both-parents = This person already has two parents.
 edit-error-already-parent = This person is already a parent of the child.
+edit-error-same-parent = The two parents must be different persons.
 edit-error-cycle = A person can never be their own ancestor.
 edit-error-unique-event = This person already has an event of type “{ $event }”.
 edit-error-empty-type = Give the new event type a name.
@@ -603,6 +605,8 @@ tree-unavailable-unreadable = the file cannot be read
 
 command-rename-tree = tree rename
 command-add-parent = parent addition
+command-add-child = child addition
+command-add-outside-person = outside person addition
 command-delete-persons = deletion
 command-edit-person = person update
 command-add-event = event addition

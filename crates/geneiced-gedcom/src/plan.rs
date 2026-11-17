@@ -6,8 +6,9 @@ use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 
 use geneiced_core::date::compare_chronologically;
+use geneiced_core::families::family_of_couple;
 use geneiced_core::{
-    Date, Event, EventKind, FamilyTree, Participants, Person, PersonId, PictureFile, Sex,
+    Date, Event, EventKind, FamilyId, FamilyTree, Parents, Person, PersonId, PictureFile, Sex,
 };
 
 /// Where an event is written.
@@ -23,19 +24,30 @@ pub(crate) enum Placement {
 }
 
 impl Placement {
-    pub(crate) fn of(event: &Event) -> Self {
-        // The tree only shares events whose kind allows a couple, between
-        // two different persons.
-        match event.participants {
-            Participants::Couple(a, b) if event.kind.allows_couple() => Placement::Couple(a, b),
-            Participants::Single(person) | Participants::Couple(person, _)
-                if event.kind == EventKind::Marriage =>
-            {
-                Placement::Alone(person)
+    /// Marriages go in the family of their two partners (or a family of
+    /// their own when the other spouse is not in the tree); a custom event
+    /// of exactly the two parents of a family goes in that family; any other
+    /// event is written in the record of each person taking part.
+    pub(crate) fn of(tree: &FamilyTree, event: &Event) -> Self {
+        let persons = event.participants.as_slice();
+        match (event.kind, persons) {
+            (EventKind::Marriage, [a, b]) => Placement::Couple(*a, *b),
+            (EventKind::Marriage, [person, ..]) => Placement::Alone(*person),
+            (EventKind::Custom(_), [a, b]) if are_parents_together(tree, *a, *b) => {
+                Placement::Couple(*a, *b)
             }
             _ => Placement::Individual,
         }
     }
+}
+
+/// Whether `a` and `b` are the two parents of a family of the tree.
+fn are_parents_together(tree: &FamilyTree, a: PersonId, b: PersonId) -> bool {
+    let couple = Parents {
+        first: Some(a),
+        second: Some(b),
+    };
+    family_of_couple(tree, &couple).is_some()
 }
 
 /// A GEDCOM family: one or two partners, their children and their events.
@@ -89,13 +101,12 @@ impl<'t> Plan<'t> {
         persons.sort_by_key(|person| record_key(tree, person.id));
 
         let mut builder = FamilyBuilder::default();
-        // A person's two parents are a family: the parent in the first slot
-        // as `HUSB` and the one in the second slot as `WIFE`. Children with
-        // the same parents share one family, even if their parents' slots
-        // differ (the first child in record order decides).
+        // The families of the tree, in the order of their first child in
+        // the file: the parent in the first slot as `HUSB` and the one in
+        // the second slot as `WIFE`.
         for person in &persons {
-            let parents = tree.parents(person.id);
-            if let Some(index) = builder.parents(parents.first, parents.second) {
+            if let Some(family) = tree.family_of(person.id) {
+                let index = builder.family(tree, family);
                 builder.families[index].children.push(person.id);
             }
         }
@@ -103,7 +114,7 @@ impl<'t> Plan<'t> {
         let mut events: Vec<&Event> = tree.events().collect();
         events.sort_by_key(|event| event.id);
         for event in events {
-            let index = match Placement::of(event) {
+            let index = match Placement::of(tree, event) {
                 Placement::Individual => continue,
                 Placement::Couple(a, b) => builder.partners(tree, a, b),
                 Placement::Alone(person) => builder.alone(tree, person),
@@ -146,7 +157,7 @@ impl<'t> Plan<'t> {
     /// The events written in a person's record, in chronological order.
     pub(crate) fn individual_events(&self, person: PersonId) -> Vec<&'t Event> {
         let mut events = self.tree.events_of(person);
-        events.retain(|event| Placement::of(event) == Placement::Individual);
+        events.retain(|event| Placement::of(self.tree, event) == Placement::Individual);
         events
     }
 
@@ -194,28 +205,41 @@ pub(crate) fn chronological(a: &Event, b: &Event) -> Ordering {
 #[derive(Debug, Default)]
 struct FamilyBuilder<'t> {
     families: Vec<Family<'t>>,
-    /// The family of two persons, by the smallest identifier first; the
-    /// family of a single parent has `None` as the second.
-    couples: HashMap<(PersonId, Option<PersonId>), usize>,
+    /// The exported family of each family of the tree.
+    records: HashMap<FamilyId, usize>,
+    /// The family of two persons, by the smallest identifier first.
+    couples: HashMap<(PersonId, PersonId), usize>,
 }
 
 impl<'t> FamilyBuilder<'t> {
-    /// The family of a person's parents, given in their slots; `None` for a
-    /// person without parents.
-    fn parents(&mut self, first: Option<PersonId>, second: Option<PersonId>) -> Option<usize> {
-        let key = match (first, second) {
-            (Some(a), Some(b)) => (a.min(b), Some(a.max(b))),
-            (Some(parent), None) | (None, Some(parent)) => (parent, None),
-            (None, None) => return None,
+    /// The exported family of a family of the tree.
+    fn family(&mut self, tree: &FamilyTree, id: FamilyId) -> usize {
+        if let Some(index) = self.records.get(&id) {
+            return *index;
+        }
+        let parents = tree
+            .family(id)
+            .map(|family| family.parents)
+            .unwrap_or_default();
+        let index = match (parents.first, parents.second) {
+            (Some(a), Some(b)) => self.find_or_add((a.min(b), a.max(b)), || {
+                Family::new(parents.first, parents.second)
+            }),
+            _ => {
+                self.families
+                    .push(Family::new(parents.first, parents.second));
+                self.families.len() - 1
+            }
         };
-        Some(self.find_or_add(key, || Family::new(first, second)))
+        self.records.insert(id, index);
+        index
     }
 
     /// The family of two partners of a shared event. When they have no
     /// child together, a male partner is `HUSB` and a female partner `WIFE`;
     /// otherwise they keep the order of the event.
     fn partners(&mut self, tree: &FamilyTree, a: PersonId, b: PersonId) -> usize {
-        let key = (a.min(b), Some(a.max(b)));
+        let key = (a.min(b), a.max(b));
         self.find_or_add(key, || {
             let sex = |person| tree.person(person).map_or(Sex::Unknown, |p| p.sex);
             let swap = (sex(b) == Sex::Male && sex(a) != Sex::Male)
@@ -244,7 +268,7 @@ impl<'t> FamilyBuilder<'t> {
 
     fn find_or_add(
         &mut self,
-        key: (PersonId, Option<PersonId>),
+        key: (PersonId, PersonId),
         family: impl FnOnce() -> Family<'t>,
     ) -> usize {
         *self.couples.entry(key).or_insert_with(|| {

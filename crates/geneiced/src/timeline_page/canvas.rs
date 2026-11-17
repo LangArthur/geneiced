@@ -6,7 +6,7 @@
 
 use std::collections::HashMap;
 
-use geneiced_core::{Date, EventId, FamilyTree, Participants, Sex};
+use geneiced_core::{Date, EventId, FamilyTree, Sex};
 use geneiced_i18n::Localizer;
 use geneiced_layout::timeline::axis::ticks;
 use geneiced_layout::{Stacking, TickSpacing, TimeCamera, TimelineLayout};
@@ -103,19 +103,22 @@ impl TimelineCanvas<'_> {
         Some(Action::publish(Message::Hover(hovered)))
     }
 
-    /// Sex colours of the persons of an event: one, or one per partner.
+    /// Sex colours of the persons of an event: the first one, and the
+    /// second one when several persons take part.
     fn colors_of(&self, event: EventId, colors: &TreeColors) -> (Color, Option<Color>) {
         let sex = |person| {
             self.tree
                 .person(person)
                 .map_or(Sex::Unknown, |person| person.sex)
         };
-        match self.tree.event(event).map(|event| event.participants) {
-            Some(Participants::Single(person)) => (colors.sex(sex(person)), None),
-            Some(Participants::Couple(first, second)) => {
-                (colors.sex(sex(first)), Some(colors.sex(sex(second))))
-            }
-            None => (colors.unknown, None),
+        match self
+            .tree
+            .event(event)
+            .map(|event| event.participants.as_slice())
+        {
+            Some([first, second, ..]) => (colors.sex(sex(*first)), Some(colors.sex(sex(*second)))),
+            Some([only]) => (colors.sex(sex(*only)), None),
+            _ => (colors.unknown, None),
         }
     }
 }

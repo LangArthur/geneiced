@@ -21,19 +21,12 @@ fn document() -> Document {
         },
     );
     let father = tree.new_person_id();
-    tree.apply_all(&[
-        Operation::InsertPerson(Person {
-            sex: Sex::Male,
-            ..Person::new(father)
-        }),
-        Operation::SetParent {
-            child: id(1),
-            slot: ParentSlot::First,
-            old: None,
-            new: Some(father),
-        },
-    ])
+    tree.apply(&Operation::InsertPerson(Person {
+        sex: Sex::Male,
+        ..Person::new(father)
+    }))
     .unwrap();
+    tree.link_parent(id(1), ParentSlot::First, father).unwrap();
     Document::new(tree, History::DEFAULT_CAPACITY)
 }
 
@@ -289,7 +282,7 @@ fn shared_events_have_a_partner() {
     edit(&mut document, 2, Change::Partner(marriage, Some(id(1))));
     assert_eq!(
         document.tree().event(marriage).unwrap().participants,
-        Participants::Couple(id(2), id(1))
+        Participants::couple(id(2), id(1))
     );
     // Editing it from the partner's card updates it for both.
     edit(
@@ -305,7 +298,7 @@ fn shared_events_have_a_partner() {
     );
     assert_eq!(
         document.tree().event(marriage).unwrap().participants,
-        Participants::Single(id(1))
+        Participants::single(id(1))
     );
     assert_eq!(
         document
@@ -364,7 +357,9 @@ fn the_draft_of_a_new_parent_is_saved_as_one_command() {
     assert_eq!(draft.new_places().count(), 1, "Nantes is no longer used");
     assert!(document.tree().person(new).is_none());
 
-    let command = plan_add_parent(document.tree(), id(1), &draft).unwrap();
+    let command = document
+        .with_ids(|tree, ids| plan_add_parent(tree, ids, id(1), &draft))
+        .unwrap();
     assert_eq!(command.kind, CommandKind::AddParent);
     document.execute(command).unwrap();
     let tree = document.tree();
@@ -389,12 +384,16 @@ fn a_third_parent_is_refused() {
     let mother = document.new_person_id();
     let draft = PersonDraft::new(mother, Sex::Male);
     // Two fathers are allowed: the second takes the free slot.
-    let command = plan_add_parent(document.tree(), id(1), &draft).unwrap();
+    let command = document
+        .with_ids(|tree, ids| plan_add_parent(tree, ids, id(1), &draft))
+        .unwrap();
     document.execute(command).unwrap();
     assert_eq!(document.tree().parents(id(1)).second, Some(mother));
     let another = PersonDraft::new(document.new_person_id(), Sex::Female);
     assert_eq!(
-        plan_add_parent(document.tree(), id(1), &another).err(),
+        document
+            .with_ids(|tree, ids| plan_add_parent(tree, ids, id(1), &another))
+            .err(),
         Some(EditError::BothParentsKnown)
     );
 }
@@ -404,25 +403,34 @@ fn an_existing_person_can_become_a_parent_again() {
     let mut document = document();
     let grandmother = document.new_person_id();
     let draft = PersonDraft::new(grandmother, Sex::Female);
-    document
-        .execute(plan_add_parent(document.tree(), id(2), &draft).unwrap())
+    let command = document
+        .with_ids(|tree, ids| plan_add_parent(tree, ids, id(2), &draft))
         .unwrap();
+    document.execute(command).unwrap();
     // The grandmother becomes the mother of the root too (pedigree collapse).
-    let command = plan_link_parent(document.tree(), id(1), grandmother).unwrap();
+    let command = document
+        .with_ids(|tree, ids| plan_link_parent(tree, ids, id(1), grandmother))
+        .unwrap();
     assert_eq!(command.kind, CommandKind::AddParent);
     document.execute(command).unwrap();
     assert_eq!(document.tree().parents(id(1)).second, Some(grandmother));
 
     assert_eq!(
-        plan_link_parent(document.tree(), id(2), id(1)).err(),
+        document
+            .with_ids(|tree, ids| plan_link_parent(tree, ids, id(2), id(1)))
+            .err(),
         Some(EditError::Cycle)
     );
     assert_eq!(
-        plan_link_parent(document.tree(), id(1), id(2)).err(),
+        document
+            .with_ids(|tree, ids| plan_link_parent(tree, ids, id(1), id(2)))
+            .err(),
         Some(EditError::AlreadyParent)
     );
     assert_eq!(
-        plan_link_parent(document.tree(), grandmother, grandmother).err(),
+        document
+            .with_ids(|tree, ids| plan_link_parent(tree, ids, grandmother, grandmother))
+            .err(),
         Some(EditError::Cycle)
     );
 }
@@ -458,7 +466,9 @@ fn the_noble_status_carries_a_title() {
 fn add_mother(document: &mut Document) -> PersonId {
     let mother = document.new_person_id();
     let draft = PersonDraft::new(mother, Sex::Female);
-    let command = plan_add_parent(document.tree(), id(1), &draft).unwrap();
+    let command = document
+        .with_ids(|tree, ids| plan_add_parent(tree, ids, id(1), &draft))
+        .unwrap();
     document.execute(command).unwrap();
     mother
 }
@@ -494,24 +504,25 @@ fn a_man_added_beside_a_woman_on_the_left_takes_her_slot() {
     let mother = add_mother(&mut document);
     // The father leaves and the mother is alone on the left, as an older
     // version could leave her.
+    let family = document.tree().family_of(id(1)).unwrap();
     document
         .execute(Command::new(
             CommandKind::EditPerson,
             vec![
-                Operation::SetParent {
-                    child: id(1),
+                Operation::SetFamilyParent {
+                    family,
                     slot: ParentSlot::First,
                     old: Some(id(2)),
                     new: None,
                 },
-                Operation::SetParent {
-                    child: id(1),
+                Operation::SetFamilyParent {
+                    family,
                     slot: ParentSlot::Second,
                     old: Some(mother),
                     new: None,
                 },
-                Operation::SetParent {
-                    child: id(1),
+                Operation::SetFamilyParent {
+                    family,
                     slot: ParentSlot::First,
                     old: None,
                     new: Some(mother),
@@ -522,9 +533,10 @@ fn a_man_added_beside_a_woman_on_the_left_takes_her_slot() {
 
     let father = document.new_person_id();
     let draft = PersonDraft::new(father, Sex::Male);
-    document
-        .execute(plan_add_parent(document.tree(), id(1), &draft).unwrap())
+    let command = document
+        .with_ids(|tree, ids| plan_add_parent(tree, ids, id(1), &draft))
         .unwrap();
+    document.execute(command).unwrap();
     let parents = document.tree().parents(id(1));
     assert_eq!(
         (parents.first, parents.second),
@@ -533,7 +545,9 @@ fn a_man_added_beside_a_woman_on_the_left_takes_her_slot() {
 
     // The same when an existing man becomes the parent.
     document.undo().unwrap();
-    let command = plan_link_parent(document.tree(), id(1), id(2)).unwrap();
+    let command = document
+        .with_ids(|tree, ids| plan_link_parent(tree, ids, id(1), id(2)))
+        .unwrap();
     document.execute(command).unwrap();
     let parents = document.tree().parents(id(1));
     assert_eq!((parents.first, parents.second), (Some(id(2)), Some(mother)));
@@ -548,7 +562,7 @@ fn the_life_lists_events_between_the_birth_and_the_death() {
         } else {
             date(text)
         },
-        ..Event::new(EventId::from_raw(raw), kind, Participants::Single(owner))
+        ..Event::new(EventId::from_raw(raw), kind, Participants::single(owner))
     };
     let custom = EventKind::Custom(EventTypeId::from_raw(1));
     let burial = dated(1, custom, "1901-03-16");
@@ -594,5 +608,208 @@ fn the_life_lists_events_between_the_birth_and_the_death() {
             LifeEntry::Event(&undated),
             LifeEntry::Death,
         ]
+    );
+}
+
+#[test]
+fn a_new_child_of_a_couple_joins_their_family() {
+    let mut document = document();
+    let mother = add_mother(&mut document);
+    let family = document.tree().family_of(id(1)).unwrap();
+    let child = document.new_person_id();
+    let draft = PersonDraft::new(child, Sex::Male);
+    let command = document
+        .with_ids(|tree, ids| plan_add_child(tree, ids, mother, Some(id(2)), &draft))
+        .unwrap();
+    assert_eq!(command.kind, CommandKind::AddChild);
+    document.execute(command).unwrap();
+    let tree = document.tree();
+    assert_eq!(tree.family_of(child), Some(family));
+    assert_eq!(tree.siblings(id(1)).len(), 1);
+    assert!(tree.siblings(id(1))[0].full);
+    document.undo().unwrap();
+    assert!(document.tree().person(child).is_none());
+}
+
+#[test]
+fn a_child_with_an_unknown_other_parent_gets_a_family_of_their_own() {
+    let mut document = document();
+    add_mother(&mut document);
+    let families = document.tree().family_count();
+    let first = document.new_person_id();
+    let draft = PersonDraft::new(first, Sex::Female);
+    let command = document
+        .with_ids(|tree, ids| plan_add_child(tree, ids, id(2), None, &draft))
+        .unwrap();
+    document.execute(command).unwrap();
+    let tree = document.tree();
+    assert_eq!(tree.family_count(), families + 1);
+    let new_family = tree.family_of(first).unwrap();
+    assert_eq!(tree.family(new_family).unwrap().parents.first, Some(id(2)));
+    assert_eq!(tree.family(new_family).unwrap().parents.second, None);
+    // A half-sibling of the root person.
+    assert_eq!(
+        tree.siblings(id(1)),
+        [crate::tree::Sibling {
+            person: first,
+            full: false
+        }]
+    );
+    // A second child with an unknown other parent joins the same family.
+    let second = document.new_person_id();
+    let draft = PersonDraft::new(second, Sex::Female);
+    let command = document
+        .with_ids(|tree, ids| plan_add_child(tree, ids, id(2), None, &draft))
+        .unwrap();
+    document.execute(command).unwrap();
+    assert_eq!(document.tree().family_of(second), Some(new_family));
+    assert_eq!(
+        document
+            .with_ids(|tree, ids| plan_add_child(tree, ids, id(2), Some(id(2)), &draft))
+            .err(),
+        Some(EditError::SameParent)
+    );
+}
+
+#[test]
+fn a_new_parent_is_the_parent_of_every_full_sibling() {
+    let mut document = document();
+    let sibling = document.new_person_id();
+    let draft = PersonDraft::new(sibling, Sex::Unknown);
+    let command = document
+        .with_ids(|tree, ids| plan_add_child(tree, ids, id(2), None, &draft))
+        .unwrap();
+    document.execute(command).unwrap();
+    // The root person and the sibling are both children of 2 alone: one
+    // family.
+    assert_eq!(
+        document.tree().family_of(sibling),
+        document.tree().family_of(id(1))
+    );
+    let mother = add_mother(&mut document);
+    assert_eq!(document.tree().parents(sibling).second, Some(mother));
+}
+
+#[test]
+fn existing_persons_become_children() {
+    let mut document = document();
+    let mother = add_mother(&mut document);
+    // An outside person, linked as a child of the couple.
+    let outside = document.new_person_id();
+    let draft = PersonDraft::new(outside, Sex::Male);
+    let command = plan_add_outside_person(document.tree(), &draft).unwrap();
+    assert_eq!(command.kind, CommandKind::AddOutsidePerson);
+    document.execute(command).unwrap();
+    assert!(!crate::membership::Membership::new(document.tree()).in_tree(outside));
+    let command = document
+        .with_ids(|tree, ids| plan_link_child(tree, ids, id(2), Some(mother), outside))
+        .unwrap();
+    document.execute(command).unwrap();
+    assert_eq!(
+        document.tree().family_of(outside),
+        document.tree().family_of(id(1))
+    );
+    assert!(crate::membership::Membership::new(document.tree()).in_tree(outside));
+    assert_eq!(
+        document
+            .with_ids(|tree, ids| plan_link_child(tree, ids, id(2), None, outside))
+            .err(),
+        Some(EditError::AlreadyParent)
+    );
+    // An ancestor cannot become a child of their descendant.
+    assert_eq!(
+        document
+            .with_ids(|tree, ids| plan_link_child(tree, ids, id(1), None, id(2)))
+            .err(),
+        Some(EditError::Cycle)
+    );
+}
+
+#[test]
+fn a_child_with_one_parent_gets_the_other_one_in_their_family() {
+    let mut document = document();
+    let mother = add_mother(&mut document);
+    // A child of the mother alone.
+    let child = document.new_person_id();
+    let draft = PersonDraft::new(child, Sex::Unknown);
+    let command = document
+        .with_ids(|tree, ids| plan_add_child(tree, ids, mother, None, &draft))
+        .unwrap();
+    document.execute(command).unwrap();
+    let alone = document.tree().family_of(child).unwrap();
+    // Linking them to the father too: the couple already has a family,
+    // which the child joins.
+    let command = document
+        .with_ids(|tree, ids| plan_link_child(tree, ids, id(2), None, child))
+        .unwrap();
+    document.execute(command).unwrap();
+    let tree = document.tree();
+    assert_eq!(tree.family_of(child), tree.family_of(id(1)));
+    assert!(tree.family(alone).is_none());
+    document.undo().unwrap();
+    assert_eq!(document.tree().family_of(child), Some(alone));
+}
+
+#[test]
+fn custom_events_take_any_number_of_persons() {
+    let mut document = document();
+    let mother = add_mother(&mut document);
+    let applied = edit(
+        &mut document,
+        1,
+        Change::AddEvent(KindInput::NewCustom("Census".into())),
+    )
+    .unwrap();
+    let event = match &applied.operations[..] {
+        [.., Operation::InsertEvent(event)] => event.id,
+        other => panic!("unexpected operations {other:?}"),
+    };
+    edit(&mut document, 1, Change::AddParticipant(event, id(2))).unwrap();
+    edit(&mut document, 1, Change::AddParticipant(event, mother)).unwrap();
+    let participants = |document: &Document| {
+        document
+            .tree()
+            .event(event)
+            .unwrap()
+            .participants
+            .as_slice()
+            .to_vec()
+    };
+    assert_eq!(participants(&document), [id(1), id(2), mother]);
+    // Adding someone twice changes nothing.
+    assert!(edit(&mut document, 1, Change::AddParticipant(event, id(2))).is_none());
+    edit(&mut document, 1, Change::RemoveParticipant(event, id(2))).unwrap();
+    assert_eq!(participants(&document), [id(1), mother]);
+    // A marriage keeps two persons: the others leave it.
+    edit(&mut document, 1, Change::AddParticipant(event, id(2))).unwrap();
+    edit(
+        &mut document,
+        1,
+        Change::Kind(event, KindInput::Existing(EventKind::Marriage)),
+    )
+    .unwrap();
+    assert_eq!(participants(&document), [id(1), mother]);
+    assert_eq!(
+        document
+            .edit(id(1), Change::AddParticipant(event, id(2)))
+            .err(),
+        Some(EditError::PartnerNotAllowed)
+    );
+    // A birth has a single person.
+    let birth = edit(
+        &mut document,
+        2,
+        Change::Date(EventRef::Birth, date("1850")),
+    )
+    .unwrap();
+    let birth = match &birth.operations[..] {
+        [Operation::InsertEvent(event)] => event.id,
+        other => panic!("unexpected operations {other:?}"),
+    };
+    assert_eq!(
+        document
+            .edit(id(2), Change::AddParticipant(birth, id(1)))
+            .err(),
+        Some(EditError::PartnerNotAllowed)
     );
 }

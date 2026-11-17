@@ -183,7 +183,7 @@ mod tests {
             ..Event::new(
                 tree.new_event_id(),
                 EventKind::Birth,
-                Participants::Single(id(2)),
+                Participants::single(id(2)),
             )
         };
         let insert = vec![Operation::InsertEvent(birth.clone())];

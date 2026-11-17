@@ -238,6 +238,8 @@ impl Localizer {
         self.text(match kind {
             CommandKind::RenameTree => msg::COMMAND_RENAME_TREE,
             CommandKind::AddParent => msg::COMMAND_ADD_PARENT,
+            CommandKind::AddChild => msg::COMMAND_ADD_CHILD,
+            CommandKind::AddOutsidePerson => msg::COMMAND_ADD_OUTSIDE_PERSON,
             CommandKind::DeletePersons => msg::COMMAND_DELETE_PERSONS,
             CommandKind::EditPerson => msg::COMMAND_EDIT_PERSON,
             CommandKind::AddEvent => msg::COMMAND_ADD_EVENT,

@@ -1,7 +1,7 @@
 //! Layout of the timeline page: toolbar, timeline, event card and the list
 //! of event types.
 
-use geneiced_core::{Event, EventPlace, FamilyTree, Participants};
+use geneiced_core::{Event, EventPlace, FamilyTree};
 use geneiced_i18n::{Localizer, msg};
 use iced::widget::{
     Column, button, canvas, center, checkbox, column, container, mouse_area, opaque, pin, row,
@@ -172,12 +172,9 @@ fn card_content<'a>(event: &Event, tree: &FamilyTree, l: &Localizer) -> Element<
     ]
     .spacing(6);
 
-    let persons = match event.participants {
-        Participants::Single(person) => vec![person],
-        Participants::Couple(first, second) => vec![first, second],
-    };
-    let links = persons
-        .into_iter()
+    let links = event
+        .participants
+        .iter()
         .fold(Column::new().spacing(4), |links, person| {
             let name = tree
                 .person(person)

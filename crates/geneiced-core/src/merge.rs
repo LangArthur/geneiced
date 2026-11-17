@@ -3,22 +3,24 @@
 //!
 //! The person the merge is started from has priority: their information is
 //! kept, and fields they leave empty are filled from the other record. The
-//! other record's children, events and parents move to the kept person. When
-//! both records have a different parent in the same slot, the merge is
-//! refused: those parents must be merged first, from the oldest generation
-//! down. The root person always keeps their record, so that the tree keeps
-//! its root.
+//! other record's children, events and parents move to the kept person: the
+//! two families they are children of become one (their children are then
+//! full siblings), and the families they are parents in pass to the kept
+//! person. When both records have a different parent in the same slot, the
+//! merge is refused: those parents must be merged first, from the oldest
+//! generation down. The root person always keeps their
+//! record, so that the tree keeps its root.
 
 use std::collections::HashSet;
 
 use crate::couple::couple_order_fixes;
 use crate::edit::{EditError, orphan_removals};
 use crate::event::{Event, EventKind, Participants};
+use crate::families::{absorb, family_of_couple, is_useful};
 use crate::history::{Command, CommandKind};
 use crate::id::PersonId;
 use crate::operation::{DistinctPair, Operation};
 use crate::person::{Person, Sex};
-use crate::relationship::ParentSlot;
 use crate::tree::{FamilyTree, ModelError};
 
 /// Plans marking `a` and `b` as two different persons.
@@ -66,29 +68,14 @@ pub fn plan_merge(
     } else {
         (chosen, other)
     };
-    let survivor_parents = tree.parents(survivor);
-    let removed_parents = tree.parents(removed);
-
-    let mut children = tree.children(removed).to_vec();
-    children.sort();
-    let mut relinked = Vec::new();
-    for child in children {
-        let parents = tree.parents(child);
-        if parents.slot_of(survivor).is_some() {
+    let mut parent_families = tree.families_as_parent(removed).to_vec();
+    parent_families.sort();
+    for family in &parent_families {
+        if tree
+            .family(*family)
+            .is_some_and(|family| family.parents.contains(survivor))
+        {
             return Err(EditError::SharedChild);
-        }
-        if let Some(slot) = parents.slot_of(removed) {
-            relinked.push((child, slot));
-        }
-    }
-    let mut moved_parents = Vec::new();
-    for (slot, parent) in removed_parents.iter() {
-        if survivor_parents.slot_of(parent).is_some() {
-            continue;
-        }
-        match survivor_parents.get(slot) {
-            None => moved_parents.push((slot, parent)),
-            Some(_) => return Err(EditError::ParentsDiffer),
         }
     }
 
@@ -104,14 +91,30 @@ pub fn plan_merge(
         .collect();
     operations.extend(pairs.into_iter().map(Operation::UnmarkDistinct));
     operations.extend(transferred.into_iter().map(Operation::MarkDistinct));
-    for (slot, parent) in removed_parents.iter() {
-        operations.push(set_parent(removed, slot, Some(parent), None));
-    }
-    for (child, slot) in relinked {
-        operations.push(set_parent(child, slot, Some(removed), Some(survivor)));
-    }
-    for (slot, parent) in moved_parents {
-        operations.push(set_parent(survivor, slot, None, Some(parent)));
+    operations.extend(child_family_operations(tree, survivor, removed)?);
+
+    // The families of the removed record as a parent pass to the survivor.
+    for family in parent_families {
+        let Some(record) = tree.family(family).copied() else {
+            continue;
+        };
+        let Some(slot) = record.parents.slot_of(removed) else {
+            continue;
+        };
+        operations.push(Operation::SetFamilyParent {
+            family,
+            slot,
+            old: Some(removed),
+            new: Some(survivor),
+        });
+        let mut moved = record;
+        moved.parents.set(slot, Some(survivor));
+        // The survivor and the same partner may already have a family.
+        if moved.parents.is_full()
+            && let Some(existing) = family_of_couple(tree, &moved.parents)
+        {
+            operations.extend(absorb(tree, moved, existing, &[]));
+        }
     }
 
     let (old_events, new_events, event_operations) =
@@ -138,18 +141,83 @@ pub fn plan_merge(
     Ok(Command::new(CommandKind::MergePersons, operations))
 }
 
-fn set_parent(
-    child: PersonId,
-    slot: ParentSlot,
-    old: Option<PersonId>,
-    new: Option<PersonId>,
-) -> Operation {
-    Operation::SetParent {
-        child,
-        slot,
-        old,
-        new,
+/// The operations giving the survivor the family the removed record is a
+/// child of: the two families become one, with the parents of both.
+fn child_family_operations(
+    tree: &FamilyTree,
+    survivor: PersonId,
+    removed: PersonId,
+) -> Result<Vec<Operation>, EditError> {
+    let Some(gone) = tree.family_of(removed) else {
+        return Ok(Vec::new());
+    };
+    let gone_record = *tree.family(gone).ok_or(ModelError::FamilyNotFound(gone))?;
+    let leave = Operation::SetChildFamily {
+        child: removed,
+        old: Some(gone),
+        new: None,
+    };
+    let Some(kept) = tree.family_of(survivor) else {
+        return Ok(vec![
+            leave,
+            Operation::SetChildFamily {
+                child: survivor,
+                old: None,
+                new: Some(gone),
+            },
+        ]);
+    };
+    let kept_record = *tree.family(kept).ok_or(ModelError::FamilyNotFound(kept))?;
+    if kept == gone {
+        // Two siblings were the same person.
+        let mut operations = vec![leave];
+        let children = tree.family_children(kept).len() - 1;
+        if !is_useful(kept_record.parents.count(), children) {
+            operations.push(Operation::SetChildFamily {
+                child: survivor,
+                old: Some(kept),
+                new: None,
+            });
+            operations.push(Operation::RemoveFamily(kept_record));
+        }
+        return Ok(operations);
     }
+    // Each parent of the removed record keeps their slot, which must be free
+    // or hold the same person.
+    let mut parents = kept_record.parents;
+    let mut placed = Vec::new();
+    for (slot, parent) in gone_record.parents.iter() {
+        if parents.contains(parent) {
+            continue;
+        }
+        if parents.get(slot).is_some() {
+            return Err(EditError::ParentsDiffer);
+        }
+        parents.set(slot, Some(parent));
+        placed.push((slot, parent));
+    }
+    let mut operations = vec![leave];
+    operations.extend(absorb(tree, gone_record, kept, &[removed]));
+    operations.extend(
+        placed
+            .into_iter()
+            .map(|(slot, parent)| Operation::SetFamilyParent {
+                family: kept,
+                slot,
+                old: None,
+                new: Some(parent),
+            }),
+    );
+    // The couple may now be the one of a third family.
+    if parents.is_full()
+        && let Some(third) = family_of_couple(tree, &parents)
+        && third != kept
+        && third != gone
+        && let Some(third_record) = tree.family(third).copied()
+    {
+        operations.extend(absorb(tree, third_record, kept, &[]));
+    }
+    Ok(operations)
 }
 
 /// The operations moving the removed person's events to the survivor, with
@@ -174,7 +242,7 @@ fn merge_events(
         match kept {
             None => {
                 let moved = Event {
-                    participants: Participants::Single(survivor),
+                    participants: Participants::single(survivor),
                     ..gone.clone()
                 };
                 old_events.push(gone.clone());
@@ -192,7 +260,7 @@ fn merge_events(
                 };
                 let combined = Event {
                     id: kept.id,
-                    participants: Participants::Single(survivor),
+                    participants: Participants::single(survivor),
                     ..combined_event(priority, fallback)
                 };
                 old_events.push(gone.clone());
@@ -212,28 +280,21 @@ fn merge_events(
         if handled.contains(&event.id) {
             continue;
         }
-        let swap = |id: PersonId| if id == removed { survivor } else { id };
-        let participants = match event.participants {
-            Participants::Single(id) => Participants::Single(swap(id)),
-            Participants::Couple(a, b) => Participants::Couple(swap(a), swap(b)),
-        };
+        let participants = event.participants.replaced(removed, survivor);
         old_events.push(event.clone());
-        match participants {
-            // An event shared by the two records of the same person.
-            Participants::Couple(a, b) if a == b => {
-                operations.push(Operation::RemoveEvent(event.clone()));
-            }
-            participants => {
-                let moved = Event {
-                    participants,
-                    ..event.clone()
-                };
-                new_events.push(moved.clone());
-                operations.push(Operation::UpdateEvent {
-                    old: event.clone(),
-                    new: moved,
-                });
-            }
+        // An event shared by the two records of the same person alone.
+        if event.participants.contains(survivor) && participants.len() == 1 {
+            operations.push(Operation::RemoveEvent(event.clone()));
+        } else {
+            let moved = Event {
+                participants,
+                ..event.clone()
+            };
+            new_events.push(moved.clone());
+            operations.push(Operation::UpdateEvent {
+                old: event.clone(),
+                new: moved,
+            });
         }
     }
     (old_events, new_events, operations)

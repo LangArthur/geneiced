@@ -5,11 +5,11 @@ use std::collections::{HashMap, HashSet};
 use thiserror::Error;
 
 use crate::date::compare_chronologically;
-use crate::event::{CustomEventType, Event, EventKind, EventPlace, Participants, Place};
-use crate::id::{EventId, EventTypeId, IdAllocator, Ids, PersonId, PlaceId};
+use crate::event::{CustomEventType, Event, EventKind, EventPlace, Place};
+use crate::id::{EventId, EventTypeId, FamilyId, IdAllocator, Ids, PersonId, PlaceId};
 use crate::operation::{DistinctPair, Operation};
 use crate::person::Person;
-use crate::relationship::{ParentSlot, Parents};
+use crate::relationship::{Family, ParentSlot, Parents};
 
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum ModelError {
@@ -21,6 +21,8 @@ pub enum ModelError {
     PlaceNotFound(PlaceId),
     #[error("{0} does not exist")]
     EventTypeNotFound(EventTypeId),
+    #[error("{0} does not exist")]
+    FamilyNotFound(FamilyId),
     #[error("{0} already exists")]
     PersonExists(PersonId),
     #[error("{0} already exists")]
@@ -29,20 +31,24 @@ pub enum ModelError {
     PlaceExists(PlaceId),
     #[error("{0} already exists")]
     EventTypeExists(EventTypeId),
+    #[error("{0} already exists")]
+    FamilyExists(FamilyId),
     #[error("the tree has no root person")]
     MissingRoot,
     #[error("the root person cannot be removed")]
     RootPersonRemoval,
-    #[error("{0} still has parent links, events or distinct marks")]
+    #[error("{0} still belongs to a family, or has events or distinct marks")]
     PersonStillLinked(PersonId),
+    #[error("{0} still has children")]
+    FamilyStillLinked(FamilyId),
     #[error("{0} is still used by an event")]
     PlaceInUse(PlaceId),
     #[error("{0} is still used by an event")]
     EventTypeInUse(EventTypeId),
     #[error("{parent} cannot be a parent of {child}: a person can never be their own ancestor")]
     Cycle { child: PersonId, parent: PersonId },
-    #[error("{parent} is already a parent of {child}")]
-    DuplicateParent { child: PersonId, parent: PersonId },
+    #[error("{parent} is already a parent of {family}")]
+    DuplicateParent { family: FamilyId, parent: PersonId },
     #[error("{person} already has a {kind:?} event")]
     DuplicateUniqueEvent { person: PersonId, kind: EventKind },
     #[error("{0} has invalid participants for its kind")]
@@ -57,8 +63,9 @@ pub struct TreeParts {
     pub name: String,
     pub root: Option<PersonId>,
     pub persons: Vec<Person>,
-    /// `(child, slot, parent)` triples.
-    pub parent_links: Vec<(PersonId, ParentSlot, PersonId)>,
+    pub families: Vec<Family>,
+    /// `(child, family)` pairs.
+    pub family_children: Vec<(PersonId, FamilyId)>,
     pub events: Vec<Event>,
     pub places: Vec<Place>,
     pub event_types: Vec<CustomEventType>,
@@ -66,22 +73,81 @@ pub struct TreeParts {
     pub distinct_pairs: Vec<DistinctPair>,
 }
 
-/// A family tree: the root person and their ancestors, with events, places
-/// and custom event types.
+impl TreeParts {
+    /// Replaces the families with the ones `(child, slot, parent)` links
+    /// describe: the children of the same known parents, a single known
+    /// parent included, share a family, whose slots follow its first child
+    /// in link order. Families are numbered from 1.
+    pub fn set_parent_links(
+        &mut self,
+        links: impl IntoIterator<Item = (PersonId, ParentSlot, PersonId)>,
+    ) {
+        let mut order: Vec<PersonId> = Vec::new();
+        let mut parents: HashMap<PersonId, Parents> = HashMap::new();
+        for (child, slot, parent) in links {
+            parents
+                .entry(child)
+                .or_insert_with(|| {
+                    order.push(child);
+                    Parents::default()
+                })
+                .set(slot, Some(parent));
+        }
+        let mut families: Vec<Family> = Vec::new();
+        let mut by_couple: HashMap<[Option<PersonId>; 2], FamilyId> = HashMap::new();
+        let mut family_children = Vec::with_capacity(order.len());
+        for child in order {
+            let couple = parents.get(&child).copied().unwrap_or_default();
+            let mut key = [couple.first, couple.second];
+            key.sort();
+            let family = *by_couple.entry(key).or_insert_with(|| {
+                let id = FamilyId::from_raw(i64::try_from(families.len() + 1).unwrap_or(i64::MAX));
+                families.push(Family {
+                    id,
+                    parents: couple,
+                });
+                id
+            });
+            family_children.push((child, family));
+        }
+        self.families = families;
+        self.family_children = family_children;
+    }
+}
+
+/// A sibling of a person: a child of the same family (full) or of another
+/// family of one of their parents (half).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Sibling {
+    pub person: PersonId,
+    pub full: bool,
+}
+
+/// A family tree: the root person, the persons linked to them as parents and
+/// children through families, and outside persons, with events, places and
+/// custom event types.
 ///
 /// The tree only changes through [`Operation`]s, which are validated before
 /// they apply. It guarantees that:
 /// - every reference points to an existing record;
 /// - nobody is their own ancestor;
-/// - a person has at most two distinct parents, and at most one birth and one
-///   death event;
+/// - a person is a child of at most one family, whose two parents are
+///   distinct;
+/// - a person has at most one birth and one death event, and each event
+///   involves distinct persons, as many as its kind allows;
 /// - the root person always exists.
 #[derive(Debug, Clone)]
 pub struct FamilyTree {
     name: String,
     root: PersonId,
     persons: HashMap<PersonId, Person>,
-    parents: HashMap<PersonId, Parents>,
+    families: HashMap<FamilyId, Family>,
+    /// The family each person is a child of.
+    family_of: HashMap<PersonId, FamilyId>,
+    family_children: HashMap<FamilyId, Vec<PersonId>>,
+    /// The families each person is a parent in, in the order they joined.
+    parent_families: HashMap<PersonId, Vec<FamilyId>>,
+    /// Children of each parent, through all their families.
     children: HashMap<PersonId, Vec<PersonId>>,
     events: HashMap<EventId, Event>,
     events_by_person: HashMap<PersonId, Vec<EventId>>,
@@ -104,7 +170,10 @@ impl FamilyTree {
             name: name.into(),
             root: root_id,
             persons: HashMap::from([(root_id, root)]),
-            parents: HashMap::new(),
+            families: HashMap::new(),
+            family_of: HashMap::new(),
+            family_children: HashMap::new(),
+            parent_families: HashMap::new(),
             children: HashMap::new(),
             events: HashMap::new(),
             events_by_person: HashMap::new(),
@@ -122,8 +191,11 @@ impl FamilyTree {
             name: parts.name,
             root,
             persons: HashMap::with_capacity(parts.persons.len()),
-            parents: HashMap::with_capacity(parts.parent_links.len() / 2 + 1),
-            children: HashMap::with_capacity(parts.parent_links.len()),
+            families: HashMap::with_capacity(parts.families.len()),
+            family_of: HashMap::with_capacity(parts.family_children.len()),
+            family_children: HashMap::with_capacity(parts.families.len()),
+            parent_families: HashMap::with_capacity(parts.families.len()),
+            children: HashMap::with_capacity(parts.families.len()),
             events: HashMap::with_capacity(parts.events.len()),
             events_by_person: HashMap::with_capacity(parts.persons.len()),
             places: HashMap::with_capacity(parts.places.len()),
@@ -143,10 +215,13 @@ impl FamilyTree {
         if !tree.persons.contains_key(&root) {
             return Err(ModelError::PersonNotFound(root));
         }
-        // Links are checked for cycles once all of them are known: checking
-        // each link on insertion would be quadratic on large trees.
-        for (child, slot, parent) in parts.parent_links {
-            tree.link_parent_unchecked(child, slot, parent)?;
+        for family in parts.families {
+            tree.insert_family(family)?;
+        }
+        // Children are checked for cycles once all of them are known:
+        // checking each link on insertion would be quadratic on large trees.
+        for (child, family) in parts.family_children {
+            tree.add_child_unchecked(child, family)?;
         }
         tree.check_acyclic()?;
         for event in parts.events {
@@ -154,10 +229,6 @@ impl FamilyTree {
         }
         for pair in parts.distinct_pairs {
             tree.mark_distinct(pair)?;
-        }
-        let orphans = tree.persons.len() - tree.ancestors_and_self(root).len();
-        if orphans > 0 {
-            tracing::warn!(orphans, "some persons are not ancestors of the root person");
         }
         Ok(tree)
     }
@@ -182,22 +253,107 @@ impl FamilyTree {
         self.persons.len()
     }
 
+    /// The parents of `child`: those of the family they are a child of.
     pub fn parents(&self, child: PersonId) -> Parents {
-        self.parents.get(&child).copied().unwrap_or_default()
+        self.family_of
+            .get(&child)
+            .and_then(|family| self.families.get(family))
+            .map(|family| family.parents)
+            .unwrap_or_default()
     }
 
     /// Every `(child, slot, parent)` link of the tree.
     pub fn parent_links(&self) -> impl Iterator<Item = (PersonId, ParentSlot, PersonId)> + '_ {
-        self.parents.iter().flat_map(|(child, parents)| {
-            parents
-                .iter()
-                .map(move |(slot, parent)| (*child, slot, parent))
+        self.family_of.iter().flat_map(|(child, family)| {
+            let parents = self
+                .families
+                .get(family)
+                .map(|family| family.parents)
+                .unwrap_or_default();
+            ParentSlot::ALL
+                .into_iter()
+                .filter_map(move |slot| parents.get(slot).map(|parent| (*child, slot, parent)))
         })
     }
 
-    /// Children of `parent` present in the tree.
+    /// Children of `parent`, through all their families.
     pub fn children(&self, parent: PersonId) -> &[PersonId] {
         self.children.get(&parent).map_or(&[], Vec::as_slice)
+    }
+
+    pub fn family(&self, id: FamilyId) -> Option<&Family> {
+        self.families.get(&id)
+    }
+
+    pub fn families(&self) -> impl Iterator<Item = &Family> {
+        self.families.values()
+    }
+
+    pub fn family_count(&self) -> usize {
+        self.families.len()
+    }
+
+    /// The family `child` is a child of.
+    pub fn family_of(&self, child: PersonId) -> Option<FamilyId> {
+        self.family_of.get(&child).copied()
+    }
+
+    /// The children of a family.
+    pub fn family_children(&self, family: FamilyId) -> &[PersonId] {
+        self.family_children.get(&family).map_or(&[], Vec::as_slice)
+    }
+
+    /// The families `person` is a parent in, in the order they joined them.
+    pub fn families_as_parent(&self, person: PersonId) -> &[FamilyId] {
+        self.parent_families.get(&person).map_or(&[], Vec::as_slice)
+    }
+
+    /// The other parents of `person`'s children, each once, by identifier.
+    pub fn partners(&self, person: PersonId) -> Vec<PersonId> {
+        let mut partners: Vec<PersonId> = self
+            .families_as_parent(person)
+            .iter()
+            .filter_map(|family| self.families.get(family))
+            .filter_map(|family| family.parents.partner_of(person))
+            .collect();
+        partners.sort();
+        partners.dedup();
+        partners
+    }
+
+    /// The siblings of `person`, by identifier: the other children of their
+    /// family (full) and the children of their parents' other families
+    /// (half).
+    pub fn siblings(&self, person: PersonId) -> Vec<Sibling> {
+        let Some(own) = self.family_of(person) else {
+            return Vec::new();
+        };
+        let mut siblings: Vec<Sibling> = self
+            .family_children(own)
+            .iter()
+            .filter(|child| **child != person)
+            .map(|child| Sibling {
+                person: *child,
+                full: true,
+            })
+            .collect();
+        for (_, parent) in self.parents(person).iter() {
+            for family in self.families_as_parent(parent) {
+                if *family == own {
+                    continue;
+                }
+                for child in self.family_children(*family) {
+                    if !siblings.iter().any(|sibling| sibling.person == *child) {
+                        siblings.push(Sibling {
+                            person: *child,
+                            full: false,
+                        });
+                    }
+                }
+            }
+        }
+        siblings.sort_by_key(|sibling| sibling.person);
+        siblings
     }
 
     pub fn event(&self, id: EventId) -> Option<&Event> {
@@ -227,7 +383,7 @@ impl FamilyTree {
             .get(&person)?
             .iter()
             .filter_map(|id| self.events.get(id))
-            .find(|event| event.kind == kind && event.participants == Participants::Single(person))
+            .find(|event| event.kind == kind && event.participants.is_only(person))
     }
 
     pub fn place(&self, id: PlaceId) -> Option<&Place> {
@@ -307,6 +463,25 @@ impl FamilyTree {
         self.ids.event_type()
     }
 
+    pub fn new_family_id(&mut self) -> FamilyId {
+        self.ids.family()
+    }
+
+    /// Makes `parent` the parent of `child` in `slot`, in the child's family
+    /// (so of their full siblings too), or in a new family when the child
+    /// has none. A shortcut for tests and generated trees.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn link_parent(
+        &mut self,
+        child: PersonId,
+        slot: ParentSlot,
+        parent: PersonId,
+    ) -> Result<(), ModelError> {
+        let operations =
+            self.with_ids(|tree, ids| crate::families::link_parent(tree, ids, child, slot, parent));
+        self.apply_all(&operations)
+    }
+
     /// Whether `ancestor` is a (direct or indirect) ancestor of `person`.
     pub fn is_ancestor(&self, ancestor: PersonId, person: PersonId) -> bool {
         let mut stack: Vec<PersonId> = self.parents(person).iter().map(|(_, id)| id).collect();
@@ -364,12 +539,17 @@ impl FamilyTree {
             Operation::InsertPerson(person) => self.insert_person(person.clone()),
             Operation::RemovePerson(person) => self.remove_person(person),
             Operation::UpdatePerson { old, new } => self.update_person(old, new),
-            Operation::SetParent {
-                child,
+            Operation::InsertFamily(family) => self.insert_family(*family),
+            Operation::RemoveFamily(family) => self.remove_family(family),
+            Operation::SetFamilyParent {
+                family,
                 slot,
                 old,
                 new,
-            } => self.set_parent(*child, *slot, *old, *new),
+            } => self.set_family_parent(*family, *slot, *old, *new),
+            Operation::SetChildFamily { child, old, new } => {
+                self.set_child_family(*child, *old, *new)
+            }
             Operation::InsertEvent(event) => self.insert_event(event.clone()),
             Operation::RemoveEvent(event) => self.remove_event(event),
             Operation::UpdateEvent { old, new } => self.update_event(old, new),
@@ -449,8 +629,8 @@ impl FamilyTree {
                 false => Err(ModelError::PersonNotFound(id)),
             };
         }
-        let linked = !self.parents(id).is_empty()
-            || !self.children(id).is_empty()
+        let linked = self.family_of.contains_key(&id)
+            || !self.families_as_parent(id).is_empty()
             || self
                 .events_by_person
                 .get(&id)
@@ -460,8 +640,6 @@ impl FamilyTree {
             return Err(ModelError::PersonStillLinked(id));
         }
         self.persons.remove(&id);
-        self.parents.remove(&id);
-        self.children.remove(&id);
         self.events_by_person.remove(&id);
         Ok(())
     }
@@ -481,69 +659,181 @@ impl FamilyTree {
         Ok(())
     }
 
-    fn set_parent(
+    /// Adds a family with no child. Its parents cannot form a cycle yet.
+    fn insert_family(&mut self, family: Family) -> Result<(), ModelError> {
+        if self.families.contains_key(&family.id) {
+            return Err(ModelError::FamilyExists(family.id));
+        }
+        for (_, parent) in family.parents.iter() {
+            if !self.persons.contains_key(&parent) {
+                return Err(ModelError::PersonNotFound(parent));
+            }
+        }
+        if let (Some(first), Some(second)) = (family.parents.first, family.parents.second)
+            && first == second
+        {
+            return Err(ModelError::DuplicateParent {
+                family: family.id,
+                parent: first,
+            });
+        }
+        self.ids.observe_family(family.id);
+        for (_, parent) in family.parents.iter() {
+            self.parent_families
+                .entry(parent)
+                .or_default()
+                .push(family.id);
+        }
+        self.families.insert(family.id, family);
+        Ok(())
+    }
+
+    fn remove_family(&mut self, family: &Family) -> Result<(), ModelError> {
+        match self.families.get(&family.id) {
+            None => return Err(ModelError::FamilyNotFound(family.id)),
+            Some(current) if current != family => return Err(ModelError::Stale("family")),
+            Some(_) => {}
+        }
+        if !self.family_children(family.id).is_empty() {
+            return Err(ModelError::FamilyStillLinked(family.id));
+        }
+        for (_, parent) in family.parents.iter() {
+            self.unindex_parent_family(parent, family.id);
+        }
+        self.families.remove(&family.id);
+        self.family_children.remove(&family.id);
+        Ok(())
+    }
+
+    fn set_family_parent(
         &mut self,
-        child: PersonId,
+        family: FamilyId,
         slot: ParentSlot,
         old: Option<PersonId>,
         new: Option<PersonId>,
     ) -> Result<(), ModelError> {
-        if !self.persons.contains_key(&child) {
-            return Err(ModelError::PersonNotFound(child));
-        }
-        let parents = self.parents(child);
-        if parents.get(slot) != old {
-            return Err(ModelError::Stale("parent link"));
+        let current = *self
+            .families
+            .get(&family)
+            .ok_or(ModelError::FamilyNotFound(family))?;
+        if current.parents.get(slot) != old {
+            return Err(ModelError::Stale("family parent"));
         }
         if let Some(parent) = new {
             if !self.persons.contains_key(&parent) {
                 return Err(ModelError::PersonNotFound(parent));
             }
-            if parents.get(slot.other()) == Some(parent) {
-                return Err(ModelError::DuplicateParent { child, parent });
+            if current.parents.get(slot.other()) == Some(parent) {
+                return Err(ModelError::DuplicateParent { family, parent });
             }
-            if parent == child || self.is_ancestor(child, parent) {
-                return Err(ModelError::Cycle { child, parent });
+            for &child in self.family_children(family) {
+                if parent == child || self.is_ancestor(child, parent) {
+                    return Err(ModelError::Cycle { child, parent });
+                }
             }
         }
+        let children = self.family_children(family).to_vec();
         if let Some(previous) = old {
-            self.unlink_child(previous, child);
+            self.unindex_parent_family(previous, family);
+            for &child in &children {
+                self.unlink_child(previous, child);
+            }
         }
-        let entry = self.parents.entry(child).or_default();
-        entry.set(slot, new);
-        if entry.is_empty() {
-            self.parents.remove(&child);
+        if let Some(entry) = self.families.get_mut(&family) {
+            entry.parents.set(slot, new);
         }
         if let Some(parent) = new {
-            self.children.entry(parent).or_default().push(child);
+            self.parent_families.entry(parent).or_default().push(family);
+            self.children.entry(parent).or_default().extend(children);
         }
         Ok(())
     }
 
-    fn link_parent_unchecked(
+    fn set_child_family(
         &mut self,
         child: PersonId,
-        slot: ParentSlot,
-        parent: PersonId,
+        old: Option<FamilyId>,
+        new: Option<FamilyId>,
     ) -> Result<(), ModelError> {
-        for id in [child, parent] {
-            if !self.persons.contains_key(&id) {
-                return Err(ModelError::PersonNotFound(id));
+        if !self.persons.contains_key(&child) {
+            return Err(ModelError::PersonNotFound(child));
+        }
+        if self.family_of(child) != old {
+            return Err(ModelError::Stale("child family"));
+        }
+        if let Some(family) = new {
+            let target = self
+                .families
+                .get(&family)
+                .ok_or(ModelError::FamilyNotFound(family))?;
+            for (_, parent) in target.parents.iter() {
+                if parent == child || self.is_ancestor(child, parent) {
+                    return Err(ModelError::Cycle { child, parent });
+                }
             }
         }
-        if parent == child {
-            return Err(ModelError::Cycle { child, parent });
+        if let Some(previous) = old {
+            self.remove_from_family(child, previous);
         }
-        let entry = self.parents.entry(child).or_default();
-        if entry.get(slot).is_some() {
-            return Err(ModelError::Stale("parent slot linked twice"));
+        if let Some(family) = new {
+            self.add_to_family(child, family);
         }
-        if entry.get(slot.other()) == Some(parent) {
-            return Err(ModelError::DuplicateParent { child, parent });
-        }
-        entry.set(slot, Some(parent));
-        self.children.entry(parent).or_default().push(child);
         Ok(())
+    }
+
+    /// Adds `child` to `family` while loading, before the cycle check.
+    fn add_child_unchecked(&mut self, child: PersonId, family: FamilyId) -> Result<(), ModelError> {
+        if !self.persons.contains_key(&child) {
+            return Err(ModelError::PersonNotFound(child));
+        }
+        let parents = self
+            .families
+            .get(&family)
+            .ok_or(ModelError::FamilyNotFound(family))?
+            .parents;
+        if parents.contains(child) {
+            return Err(ModelError::Cycle {
+                child,
+                parent: child,
+            });
+        }
+        if self.family_of.contains_key(&child) {
+            return Err(ModelError::Stale("person in two families"));
+        }
+        self.add_to_family(child, family);
+        Ok(())
+    }
+
+    fn add_to_family(&mut self, child: PersonId, family: FamilyId) {
+        self.family_of.insert(child, family);
+        self.family_children.entry(family).or_default().push(child);
+        let parents = self.families.get(&family).map(|f| f.parents);
+        for (_, parent) in parents.unwrap_or_default().iter() {
+            self.children.entry(parent).or_default().push(child);
+        }
+    }
+
+    fn remove_from_family(&mut self, child: PersonId, family: FamilyId) {
+        self.family_of.remove(&child);
+        if let Some(children) = self.family_children.get_mut(&family) {
+            children.retain(|id| *id != child);
+            if children.is_empty() {
+                self.family_children.remove(&family);
+            }
+        }
+        let parents = self.families.get(&family).map(|f| f.parents);
+        for (_, parent) in parents.unwrap_or_default().iter() {
+            self.unlink_child(parent, child);
+        }
+    }
+
+    fn unindex_parent_family(&mut self, parent: PersonId, family: FamilyId) {
+        if let Some(families) = self.parent_families.get_mut(&parent) {
+            families.retain(|id| *id != family);
+            if families.is_empty() {
+                self.parent_families.remove(&parent);
+            }
+        }
     }
 
     fn unlink_child(&mut self, parent: PersonId, child: PersonId) {
@@ -566,7 +856,7 @@ impl FamilyTree {
             Done,
         }
         let mut marks: HashMap<PersonId, Mark> = HashMap::with_capacity(self.persons.len());
-        for &start in self.parents.keys() {
+        for &start in self.family_of.keys() {
             if marks.contains_key(&start) {
                 continue;
             }
@@ -611,11 +901,10 @@ impl FamilyTree {
         {
             return Err(ModelError::PlaceNotFound(place_id));
         }
-        match event.participants {
-            Participants::Couple(a, b) if a == b || !event.kind.allows_couple() => {
-                return Err(ModelError::InvalidParticipants(event.id));
-            }
-            _ => {}
+        if !event.kind.allows_participants(event.participants.len())
+            || event.participants.has_duplicates()
+        {
+            return Err(ModelError::InvalidParticipants(event.id));
         }
         for person in event.participants.iter() {
             if !self.persons.contains_key(&person) {
@@ -748,8 +1037,14 @@ impl FamilyTree {
     pub fn to_parts(&self) -> TreeParts {
         let mut persons: Vec<Person> = self.persons.values().cloned().collect();
         persons.sort_by_key(|person| person.id);
-        let mut parent_links: Vec<_> = self.parent_links().collect();
-        parent_links.sort();
+        let mut families: Vec<Family> = self.families.values().copied().collect();
+        families.sort_by_key(|family| family.id);
+        let mut family_children: Vec<(PersonId, FamilyId)> = self
+            .family_of
+            .iter()
+            .map(|(child, family)| (*child, *family))
+            .collect();
+        family_children.sort();
         let mut events: Vec<Event> = self.events.values().cloned().collect();
         events.sort_by_key(|event| event.id);
         let mut places: Vec<Place> = self.places.values().cloned().collect();
@@ -762,7 +1057,8 @@ impl FamilyTree {
             name: self.name.clone(),
             root: Some(self.root),
             persons,
-            parent_links,
+            families,
+            family_children,
             events,
             places,
             event_types,
@@ -772,414 +1068,4 @@ impl FamilyTree {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::date::Date;
-    use crate::person::Sex;
-
-    fn named(id: PersonId, first: &str, last: &str, sex: Sex) -> Person {
-        Person {
-            first_names: vec![first.to_owned()],
-            last_name: last.to_owned(),
-            sex,
-            ..Person::new(id)
-        }
-    }
-
-    /// Root person 1 with parents 2 (first slot) and 3 (second slot).
-    fn small_tree() -> FamilyTree {
-        let mut tree = FamilyTree::new(
-            "Test",
-            named(PersonId::from_raw(0), "Léa", "Durand", Sex::Female),
-        );
-        let root = tree.root();
-        let father = tree.new_person_id();
-        let mother = tree.new_person_id();
-        tree.apply_all(&[
-            Operation::InsertPerson(named(father, "Paul", "Durand", Sex::Male)),
-            Operation::SetParent {
-                child: root,
-                slot: ParentSlot::First,
-                old: None,
-                new: Some(father),
-            },
-            Operation::InsertPerson(named(mother, "Anne", "Morel", Sex::Female)),
-            Operation::SetParent {
-                child: root,
-                slot: ParentSlot::Second,
-                old: None,
-                new: Some(mother),
-            },
-        ])
-        .unwrap();
-        tree
-    }
-
-    fn id(raw: i64) -> PersonId {
-        PersonId::from_raw(raw)
-    }
-
-    #[test]
-    fn new_tree_holds_its_root_person() {
-        let tree = small_tree();
-        assert_eq!(tree.root(), id(1));
-        assert_eq!(tree.person_count(), 3);
-        assert_eq!(tree.parents(id(1)).first, Some(id(2)));
-        assert_eq!(tree.parents(id(1)).second, Some(id(3)));
-        assert_eq!(tree.children(id(2)), [id(1)]);
-        assert!(tree.is_ancestor(id(3), id(1)));
-        assert!(!tree.is_ancestor(id(1), id(3)));
-    }
-
-    #[test]
-    fn refuses_cycles() {
-        let mut tree = small_tree();
-        let result = tree.apply(&Operation::SetParent {
-            child: id(2),
-            slot: ParentSlot::First,
-            old: None,
-            new: Some(id(1)),
-        });
-        assert_eq!(
-            result,
-            Err(ModelError::Cycle {
-                child: id(2),
-                parent: id(1)
-            })
-        );
-        let result = tree.apply(&Operation::SetParent {
-            child: id(2),
-            slot: ParentSlot::First,
-            old: None,
-            new: Some(id(2)),
-        });
-        assert!(matches!(result, Err(ModelError::Cycle { .. })));
-    }
-
-    #[test]
-    fn refuses_the_same_parent_twice() {
-        let mut tree = small_tree();
-        let result = tree.apply(&Operation::SetParent {
-            child: id(1),
-            slot: ParentSlot::Second,
-            old: Some(id(3)),
-            new: Some(id(2)),
-        });
-        assert_eq!(
-            result,
-            Err(ModelError::DuplicateParent {
-                child: id(1),
-                parent: id(2)
-            })
-        );
-    }
-
-    #[test]
-    fn refuses_stale_operations() {
-        let mut tree = small_tree();
-        let result = tree.apply(&Operation::SetParent {
-            child: id(1),
-            slot: ParentSlot::First,
-            old: None,
-            new: Some(id(3)),
-        });
-        assert_eq!(result, Err(ModelError::Stale("parent link")));
-
-        let wrong_old = named(id(2), "Pierre", "Durand", Sex::Male);
-        let result = tree.apply(&Operation::UpdatePerson {
-            old: wrong_old.clone(),
-            new: wrong_old,
-        });
-        assert_eq!(result, Err(ModelError::Stale("person")));
-    }
-
-    #[test]
-    fn a_shared_ancestor_has_several_children() {
-        let mut tree = small_tree();
-        // Person 2 also becomes the father of person 3 (pedigree collapse is
-        // allowed as long as nobody is their own ancestor).
-        tree.apply(&Operation::SetParent {
-            child: id(3),
-            slot: ParentSlot::First,
-            old: None,
-            new: Some(id(2)),
-        })
-        .unwrap();
-        let mut children = tree.children(id(2)).to_vec();
-        children.sort();
-        assert_eq!(children, [id(1), id(3)]);
-    }
-
-    #[test]
-    fn linked_persons_and_the_root_cannot_be_removed() {
-        let mut tree = small_tree();
-        let root = tree.person(id(1)).unwrap().clone();
-        assert_eq!(
-            tree.apply(&Operation::RemovePerson(root)),
-            Err(ModelError::RootPersonRemoval)
-        );
-        let father = tree.person(id(2)).unwrap().clone();
-        assert_eq!(
-            tree.apply(&Operation::RemovePerson(father.clone())),
-            Err(ModelError::PersonStillLinked(id(2)))
-        );
-        tree.apply_all(&[
-            Operation::SetParent {
-                child: id(1),
-                slot: ParentSlot::First,
-                old: Some(id(2)),
-                new: None,
-            },
-            Operation::RemovePerson(father),
-        ])
-        .unwrap();
-        assert!(tree.person(id(2)).is_none());
-        assert!(tree.children(id(2)).is_empty());
-    }
-
-    #[test]
-    fn apply_all_rolls_back_on_failure() {
-        let mut tree = small_tree();
-        let before = tree.to_parts();
-        let new_id = tree.new_person_id();
-        let result = tree.apply_all(&[
-            Operation::InsertPerson(named(new_id, "Jules", "Morel", Sex::Male)),
-            Operation::SetParent {
-                child: id(3),
-                slot: ParentSlot::First,
-                old: None,
-                new: Some(new_id),
-            },
-            // Fails: person 1 is a descendant of person 3.
-            Operation::SetParent {
-                child: id(3),
-                slot: ParentSlot::Second,
-                old: None,
-                new: Some(id(1)),
-            },
-        ]);
-        assert!(matches!(result, Err(ModelError::Cycle { .. })));
-        let after = tree.to_parts();
-        assert_eq!(after.persons, before.persons);
-        assert_eq!(after.parent_links, before.parent_links);
-        assert!(tree.children(new_id).is_empty());
-    }
-
-    #[test]
-    fn a_person_has_at_most_one_birth() {
-        let mut tree = small_tree();
-        let first = tree.new_event_id();
-        let second = tree.new_event_id();
-        let birth = |event_id| Event {
-            date: Date::exact(1990, 5, 2).unwrap(),
-            ..Event::new(event_id, EventKind::Birth, Participants::Single(id(1)))
-        };
-        tree.apply(&Operation::InsertEvent(birth(first))).unwrap();
-        assert_eq!(
-            tree.apply(&Operation::InsertEvent(birth(second))),
-            Err(ModelError::DuplicateUniqueEvent {
-                person: id(1),
-                kind: EventKind::Birth
-            })
-        );
-        // Updating the existing birth is fine.
-        let updated = Event {
-            description: "At home".into(),
-            ..birth(first)
-        };
-        tree.apply(&Operation::UpdateEvent {
-            old: birth(first),
-            new: updated,
-        })
-        .unwrap();
-        assert_eq!(
-            tree.unique_event(id(1), EventKind::Birth).map(|e| e.id),
-            Some(first)
-        );
-    }
-
-    #[test]
-    fn shared_events_are_stored_once_for_both_partners() {
-        let mut tree = small_tree();
-        let marriage = Event::new(
-            tree.new_event_id(),
-            EventKind::Marriage,
-            Participants::Couple(id(2), id(3)),
-        );
-        tree.apply(&Operation::InsertEvent(marriage.clone()))
-            .unwrap();
-        assert_eq!(tree.events_of(id(2)), [&marriage]);
-        assert_eq!(tree.events_of(id(3)), [&marriage]);
-
-        let invalid = Event::new(
-            tree.new_event_id(),
-            EventKind::Birth,
-            Participants::Couple(id(2), id(3)),
-        );
-        assert!(matches!(
-            tree.apply(&Operation::InsertEvent(invalid)),
-            Err(ModelError::InvalidParticipants(_))
-        ));
-        let person = tree.person(id(2)).unwrap().clone();
-        assert_eq!(
-            tree.apply(&Operation::RemovePerson(person)),
-            Err(ModelError::PersonStillLinked(id(2)))
-        );
-    }
-
-    #[test]
-    fn places_and_event_types_in_use_are_kept() {
-        let mut tree = small_tree();
-        let place = Place {
-            id: tree.new_place_id(),
-            name: "Lyon".into(),
-        };
-        let event_type = CustomEventType {
-            id: tree.new_event_type_id(),
-            name: "Military service".into(),
-        };
-        let event = Event {
-            place: Some(EventPlace::Record(place.id)),
-            ..Event::new(
-                tree.new_event_id(),
-                EventKind::Custom(event_type.id),
-                Participants::Single(id(2)),
-            )
-        };
-        tree.apply_all(&[
-            Operation::InsertPlace(place.clone()),
-            Operation::InsertEventType(event_type.clone()),
-            Operation::InsertEvent(event.clone()),
-        ])
-        .unwrap();
-        assert_eq!(
-            tree.apply(&Operation::RemovePlace(place.clone())),
-            Err(ModelError::PlaceInUse(place.id))
-        );
-        assert_eq!(
-            tree.apply(&Operation::RemoveEventType(event_type.clone())),
-            Err(ModelError::EventTypeInUse(event_type.id))
-        );
-        tree.apply_all(&[
-            Operation::RemoveEvent(event),
-            Operation::RemovePlace(place),
-            Operation::RemoveEventType(event_type),
-        ])
-        .unwrap();
-        assert_eq!(tree.places().count(), 0);
-        assert_eq!(tree.event_types().count(), 0);
-    }
-
-    #[test]
-    fn distinct_marks_link_existing_persons() {
-        let mut tree = small_tree();
-        let pair = DistinctPair::new(id(2), id(3)).unwrap();
-        tree.apply(&Operation::MarkDistinct(pair)).unwrap();
-        assert!(tree.is_distinct(id(3), id(2)));
-        assert_eq!(tree.distinct_pairs_of(id(2)), [pair]);
-        assert_eq!(
-            tree.apply(&Operation::MarkDistinct(pair)),
-            Err(ModelError::Stale("distinct pair"))
-        );
-        let missing = DistinctPair::new(id(2), id(99)).unwrap();
-        assert_eq!(
-            tree.apply(&Operation::MarkDistinct(missing)),
-            Err(ModelError::PersonNotFound(id(99)))
-        );
-        // A marked person cannot be removed until the mark is.
-        tree.apply_all(&[Operation::SetParent {
-            child: id(1),
-            slot: ParentSlot::Second,
-            old: Some(id(3)),
-            new: None,
-        }])
-        .unwrap();
-        let mother = tree.person(id(3)).unwrap().clone();
-        assert_eq!(
-            tree.apply(&Operation::RemovePerson(mother.clone())),
-            Err(ModelError::PersonStillLinked(id(3)))
-        );
-        tree.apply_all(&[
-            Operation::UnmarkDistinct(pair),
-            Operation::RemovePerson(mother),
-        ])
-        .unwrap();
-        assert!(!tree.is_distinct(id(2), id(3)));
-        assert_eq!(
-            tree.apply(&Operation::UnmarkDistinct(pair)),
-            Err(ModelError::Stale("distinct pair"))
-        );
-    }
-
-    #[test]
-    fn parts_round_trip() {
-        let tree = small_tree();
-        let rebuilt = FamilyTree::from_parts(tree.to_parts()).unwrap();
-        assert_eq!(rebuilt.to_parts().persons, tree.to_parts().persons);
-        assert_eq!(
-            rebuilt.to_parts().parent_links,
-            tree.to_parts().parent_links
-        );
-        assert_eq!(rebuilt.name(), "Test");
-        let mut marked = small_tree();
-        let pair = DistinctPair::new(id(2), id(3)).unwrap();
-        marked.apply(&Operation::MarkDistinct(pair)).unwrap();
-        let rebuilt_marked = FamilyTree::from_parts(marked.to_parts()).unwrap();
-        assert_eq!(rebuilt_marked.to_parts().distinct_pairs, [pair]);
-        // New identifiers never collide with loaded ones.
-        let mut rebuilt = rebuilt;
-        assert_eq!(rebuilt.new_person_id(), id(4));
-    }
-
-    #[test]
-    fn from_parts_rejects_cycles_and_dangling_links() {
-        let mut parts = small_tree().to_parts();
-        parts.parent_links.push((id(2), ParentSlot::First, id(1)));
-        assert!(matches!(
-            FamilyTree::from_parts(parts),
-            Err(ModelError::Cycle { .. })
-        ));
-
-        let mut parts = small_tree().to_parts();
-        parts.parent_links.push((id(2), ParentSlot::First, id(99)));
-        assert_eq!(
-            FamilyTree::from_parts(parts).err(),
-            Some(ModelError::PersonNotFound(id(99)))
-        );
-
-        let mut parts = small_tree().to_parts();
-        parts.root = Some(id(99));
-        assert_eq!(
-            FamilyTree::from_parts(parts).err(),
-            Some(ModelError::PersonNotFound(id(99)))
-        );
-    }
-
-    #[test]
-    fn cycle_detection_handles_very_deep_trees() {
-        let mut parts = TreeParts {
-            name: "Deep".into(),
-            root: Some(id(1)),
-            ..TreeParts::default()
-        };
-        let depth = 100_000;
-        for raw in 1..=depth {
-            parts.persons.push(Person::new(id(raw)));
-            if raw > 1 {
-                parts
-                    .parent_links
-                    .push((id(raw - 1), ParentSlot::First, id(raw)));
-            }
-        }
-        let tree = FamilyTree::from_parts(parts.clone()).unwrap();
-        assert!(tree.is_ancestor(id(depth), id(1)));
-
-        parts
-            .parent_links
-            .push((id(depth), ParentSlot::First, id(1)));
-        assert!(matches!(
-            FamilyTree::from_parts(parts),
-            Err(ModelError::Cycle { .. })
-        ));
-    }
-}
+mod tests;

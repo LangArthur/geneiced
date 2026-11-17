@@ -50,15 +50,10 @@ fn document() -> Document {
         (6, ParentSlot::First, 8),
         (6, ParentSlot::Second, 9),
     ];
-    for (child, slot, parent) in links {
-        operations.push(Operation::SetParent {
-            child: id(child),
-            slot,
-            old: None,
-            new: Some(id(parent)),
-        });
-    }
     tree.apply_all(&operations).unwrap();
+    for (child, slot, parent) in links {
+        tree.link_parent(id(child), slot, id(parent)).unwrap();
+    }
     Document::new(tree, History::DEFAULT_CAPACITY)
 }
 
@@ -196,8 +191,8 @@ fn the_calculator_follows_the_tree() {
         .execute(Command::new(
             CommandKind::DeletePersons,
             vec![
-                Operation::SetParent {
-                    child: id(3),
+                Operation::SetFamilyParent {
+                    family: fixture.document.tree().family_of(id(3)).unwrap(),
                     slot: ParentSlot::Second,
                     old: Some(id(7)),
                     new: None,

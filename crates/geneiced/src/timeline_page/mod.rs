@@ -17,9 +17,7 @@ use std::collections::HashMap;
 use std::ops::{Range, RangeInclusive};
 use std::time::{Duration, Instant};
 
-use geneiced_core::{
-    Document, EventId, EventKind, FamilyTree, Participants, PersonId, TimelineSettings,
-};
+use geneiced_core::{Document, EventId, EventKind, FamilyTree, PersonId, TimelineSettings};
 use geneiced_i18n::{Localizer, msg};
 use geneiced_layout::{Stacking, TimeCamera, TimeTransition, TimelineLayout};
 use iced::{Font, Rectangle, Size, Subscription, Vector, time, window};
@@ -652,15 +650,25 @@ fn chip_label(tree: &FamilyTree, event: EventId, localizer: &Localizer) -> Optio
             |person| localizer.person_name(person),
         )
     };
-    let names = match event.participants {
-        Participants::Single(person) => name(person),
-        Participants::Couple(first, second) => localizer.format(
+    let names = match event.participants.as_slice() {
+        [first, second] => localizer.format(
             msg::TIMELINE_COUPLE,
             &[
-                ("first", name(first).into()),
-                ("second", name(second).into()),
+                ("first", name(*first).into()),
+                ("second", name(*second).into()),
             ],
         ),
+        [first, others @ ..] if !others.is_empty() => localizer.format(
+            msg::TIMELINE_GROUP,
+            &[
+                ("first", name(*first).into()),
+                ("count", others.len().into()),
+            ],
+        ),
+        persons => persons
+            .first()
+            .map(|person| name(*person))
+            .unwrap_or_default(),
     };
     let label = localizer.format(
         msg::TIMELINE_CHIP,

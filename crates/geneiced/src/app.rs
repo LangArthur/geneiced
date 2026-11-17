@@ -1049,6 +1049,7 @@ fn list_trees(library: Library) -> Task<Message> {
 mod tests {
     use std::path::Path;
 
+    use geneiced_core::families::parent_link_operations;
     use geneiced_core::{
         Command, CommandKind, Date, Event, EventKind, Operation, ParentSlot, Participants, Person,
         PersonId, Sex,
@@ -1294,24 +1295,22 @@ mod tests {
         let mut birth = Event::new(
             workspace.document.new_event_id(),
             EventKind::Birth,
-            Participants::Single(parent),
+            Participants::single(parent),
         );
         birth.date = Date::exact(1820, 3, 2).unwrap();
-        let operations = vec![
+        let mut operations = vec![
             Operation::InsertPerson(Person {
                 first_names: vec!["Odon".into()],
                 last_name: "Valbrume".into(),
                 sex: Sex::Male,
                 ..Person::new(parent)
             }),
-            Operation::SetParent {
-                child: root,
-                slot: ParentSlot::First,
-                old: None,
-                new: Some(parent),
-            },
             Operation::InsertEvent(birth),
         ];
+        let links = workspace.document.with_ids(|tree, ids| {
+            parent_link_operations(tree, ids, &[(root, ParentSlot::First, parent)])
+        });
+        operations.splice(1..1, links);
         workspace
             .document
             .execute(Command::new(CommandKind::AddParent, operations.clone()))
@@ -1345,20 +1344,15 @@ mod tests {
         };
         let root = workspace.document.tree().root();
         let father = workspace.document.new_person_id();
-        let operations = vec![
-            Operation::InsertPerson(Person {
-                first_names: vec!["Odon".into()],
-                last_name: "Valbrume".into(),
-                sex: Sex::Male,
-                ..Person::new(father)
-            }),
-            Operation::SetParent {
-                child: root,
-                slot: ParentSlot::First,
-                old: None,
-                new: Some(father),
-            },
-        ];
+        let mut operations = vec![Operation::InsertPerson(Person {
+            first_names: vec!["Odon".into()],
+            last_name: "Valbrume".into(),
+            sex: Sex::Male,
+            ..Person::new(father)
+        })];
+        operations.extend(workspace.document.with_ids(|tree, ids| {
+            parent_link_operations(tree, ids, &[(root, ParentSlot::First, father)])
+        }));
         workspace
             .document
             .execute(Command::new(CommandKind::AddParent, operations.clone()))

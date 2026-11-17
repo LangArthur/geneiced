@@ -1,6 +1,7 @@
 use geneiced_core::generator::{GeneratorConfig, generate};
 use geneiced_core::{
-    CustomEventType, Date, EventTypeId, FamilyTree, ParentSlot, Participants, Qualifier, TreeParts,
+    CustomEventType, Date, EventTypeId, Family, FamilyId, FamilyTree, ParentSlot, Participants,
+    Qualifier, TreeParts,
 };
 
 use super::*;
@@ -136,18 +137,29 @@ fn names_cover_unknown_parts_and_slashes() {
     ));
 }
 
-/// Two siblings (persons 2 and 3) are both parents of the root person: their
-/// own parents form one family, whatever the slots, with the elder child
-/// first. A shared custom event of two persons without a child together
-/// gets a family of its own, the male partner as `HUSB`.
+/// The record of `person` (for example `@I5@`) in a readable stream.
+fn record<'a>(stream: &'a str, person: &str) -> &'a str {
+    let start = stream
+        .find(&format!("0 {person} INDI\n"))
+        .expect("the record");
+    let end = stream[start + 1..]
+        .find("\n0 ")
+        .map_or(stream.len(), |end| start + 2 + end);
+    &stream[start..end]
+}
+
+/// Two siblings (persons 2 and 3) are both parents of the root person:
+/// they are children of one family, with the elder child first. A custom
+/// event of two persons who are not parents together is written in the
+/// record of each of them.
 #[test]
 fn families_follow_parents_and_shared_events() {
     let custom = EventTypeId::from_raw(1);
     let born = |raw, person, y| Event {
         date: Date::On(year(y)),
-        ..event(raw, EventKind::Birth, Participants::Single(id(person)))
+        ..event(raw, EventKind::Birth, Participants::single(id(person)))
     };
-    let tree = FamilyTree::from_parts(TreeParts {
+    let mut parts = TreeParts {
         name: "Collapse".into(),
         root: Some(id(1)),
         persons: vec![
@@ -158,15 +170,6 @@ fn families_follow_parents_and_shared_events() {
             person(5, "Mother", "B", Sex::Female),
             person(6, "Friend", "C", Sex::Male),
         ],
-        parent_links: vec![
-            (id(1), ParentSlot::First, id(2)),
-            (id(1), ParentSlot::Second, id(3)),
-            (id(2), ParentSlot::First, id(4)),
-            (id(2), ParentSlot::Second, id(5)),
-            (id(3), ParentSlot::First, id(5)),
-            (id(3), ParentSlot::Second, id(4)),
-            (id(4), ParentSlot::First, id(6)),
-        ],
         events: vec![
             born(1, 2, 1902),
             born(2, 3, 1900),
@@ -175,7 +178,7 @@ fn families_follow_parents_and_shared_events() {
                 ..event(
                     3,
                     EventKind::Custom(custom),
-                    Participants::Couple(id(5), id(6)),
+                    Participants::couple(id(5), id(6)),
                 )
             },
         ],
@@ -185,16 +188,71 @@ fn families_follow_parents_and_shared_events() {
             name: "Business".into(),
         }],
         distinct_pairs: Vec::new(),
-    })
-    .expect("a valid tree");
+        ..TreeParts::default()
+    };
+    parts.set_parent_links([
+        (id(1), ParentSlot::First, id(2)),
+        (id(1), ParentSlot::Second, id(3)),
+        (id(2), ParentSlot::First, id(4)),
+        (id(2), ParentSlot::Second, id(5)),
+        (id(3), ParentSlot::First, id(5)),
+        (id(3), ParentSlot::Second, id(4)),
+        (id(4), ParentSlot::First, id(6)),
+    ]);
+    let tree = FamilyTree::from_parts(parts).expect("a valid tree");
 
     let stream = write(&Plan::new(&tree), None, &[]);
-    assert_eq!(check_structure(&stream), [6, 4, 0, 0]);
+    assert_eq!(check_structure(&stream), [6, 3, 0, 0]);
     let stream = readable(&stream);
     assert!(stream.contains("0 @F2@ FAM\n1 HUSB @I4@\n1 WIFE @I5@\n1 CHIL @I3@\n1 CHIL @I2@\n"));
-    assert!(stream.contains(
-        "0 @F4@ FAM\n1 HUSB @I6@\n1 WIFE @I5@\n1 EVEN\n2 TYPE Business\n2 DATE AFT 1950\n"
-    ));
+    for person in ["@I5@", "@I6@"] {
+        assert!(
+            record(&stream, person).contains("1 EVEN\n2 TYPE Business\n2 DATE AFT 1950\n"),
+            "{person}"
+        );
+    }
+}
+
+/// Siblings whose parents are unknown are the children of a family
+/// without partners; a custom event of three persons is in each record.
+#[test]
+fn siblings_without_parents_and_group_events_are_exported() {
+    let custom = EventTypeId::from_raw(1);
+    let parts = TreeParts {
+        name: "Siblings".into(),
+        root: Some(id(1)),
+        persons: vec![
+            person(1, "Root", "A", Sex::Female),
+            person(2, "Brother", "A", Sex::Male),
+            person(3, "Friend", "B", Sex::Unknown),
+        ],
+        families: vec![Family::new(FamilyId::from_raw(1))],
+        family_children: vec![
+            (id(1), FamilyId::from_raw(1)),
+            (id(2), FamilyId::from_raw(1)),
+        ],
+        events: vec![event(
+            1,
+            EventKind::Custom(custom),
+            Participants::new(vec![id(1), id(2), id(3)]).expect("persons"),
+        )],
+        event_types: vec![CustomEventType {
+            id: custom,
+            name: "Census".into(),
+        }],
+        ..TreeParts::default()
+    };
+    let tree = FamilyTree::from_parts(parts).expect("a valid tree");
+    let stream = write(&Plan::new(&tree), None, &[]);
+    assert_eq!(check_structure(&stream), [3, 1, 0, 0]);
+    let stream = readable(&stream);
+    assert!(stream.contains("0 @F1@ FAM\n1 CHIL @I1@\n1 CHIL @I2@\n"));
+    for person in ["@I1@", "@I2@", "@I3@"] {
+        assert!(
+            record(&stream, person).contains("1 EVEN\n2 TYPE Census\n"),
+            "{person}"
+        );
+    }
 }
 
 #[test]

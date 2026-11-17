@@ -8,7 +8,7 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use crate::id::PersonId;
+use crate::id::{FamilyId, PersonId};
 use crate::operation::Operation;
 use crate::person::Sex;
 use crate::relationship::{ParentSlot, Parents};
@@ -22,24 +22,24 @@ fn reversed(parents: Parents, sex_of: impl Fn(PersonId) -> Sex) -> bool {
     }
 }
 
-/// The operations swapping the two parents of `child`: no intermediate state
-/// has the same parent twice.
-fn swap(child: PersonId, first: PersonId, second: PersonId) -> [Operation; 3] {
+/// The operations swapping the two parents of `family`: no intermediate
+/// state has the same parent twice.
+fn swap(family: FamilyId, first: PersonId, second: PersonId) -> [Operation; 3] {
     [
-        Operation::SetParent {
-            child,
+        Operation::SetFamilyParent {
+            family,
             slot: ParentSlot::First,
             old: Some(first),
             new: None,
         },
-        Operation::SetParent {
-            child,
+        Operation::SetFamilyParent {
+            family,
             slot: ParentSlot::Second,
             old: Some(second),
             new: Some(first),
         },
-        Operation::SetParent {
-            child,
+        Operation::SetFamilyParent {
+            family,
             slot: ParentSlot::First,
             old: None,
             new: Some(second),
@@ -48,35 +48,42 @@ fn swap(child: PersonId, first: PersonId, second: PersonId) -> [Operation; 3] {
 }
 
 /// The operations to run after `operations` (planned on `tree`) so that
-/// every couple of parents they touch has the man on the left: the children
-/// whose parent links they change, and the children of persons whose sex
-/// they change.
+/// every couple they touch has the man on the left: the families whose
+/// parents they change, and the families of persons whose sex they change.
 pub(crate) fn couple_order_fixes(tree: &FamilyTree, operations: &[Operation]) -> Vec<Operation> {
     let mut sexes: HashMap<PersonId, Sex> = HashMap::new();
-    let mut parents: HashMap<PersonId, Parents> = HashMap::new();
-    let mut removed: HashSet<PersonId> = HashSet::new();
-    let mut children: BTreeSet<PersonId> = BTreeSet::new();
+    let mut parents: HashMap<FamilyId, Parents> = HashMap::new();
+    let mut removed: HashSet<FamilyId> = HashSet::new();
+    let mut families: BTreeSet<FamilyId> = BTreeSet::new();
     for operation in operations {
         match operation {
             Operation::InsertPerson(person) => {
                 sexes.insert(person.id, person.sex);
-                removed.remove(&person.id);
-            }
-            Operation::RemovePerson(person) => {
-                removed.insert(person.id);
             }
             Operation::UpdatePerson { old, new } if old.sex != new.sex => {
                 sexes.insert(new.id, new.sex);
-                children.extend(tree.children(new.id));
+                families.extend(tree.families_as_parent(new.id));
             }
-            Operation::SetParent {
-                child, slot, new, ..
+            Operation::InsertFamily(family) => {
+                parents.insert(family.id, family.parents);
+                removed.remove(&family.id);
+                families.insert(family.id);
+            }
+            Operation::RemoveFamily(family) => {
+                removed.insert(family.id);
+            }
+            Operation::SetFamilyParent {
+                family, slot, new, ..
             } => {
                 parents
-                    .entry(*child)
-                    .or_insert_with(|| tree.parents(*child))
+                    .entry(*family)
+                    .or_insert_with(|| {
+                        tree.family(*family)
+                            .map(|family| family.parents)
+                            .unwrap_or_default()
+                    })
                     .set(*slot, *new);
-                children.insert(*child);
+                families.insert(*family);
             }
             _ => {}
         }
@@ -89,18 +96,19 @@ pub(crate) fn couple_order_fixes(tree: &FamilyTree, operations: &[Operation]) ->
             .unwrap_or_default()
     };
     let mut fixes = Vec::new();
-    for child in children {
-        if removed.contains(&child) {
+    for family in families {
+        if removed.contains(&family) {
             continue;
         }
-        let final_parents = parents
-            .get(&child)
-            .copied()
-            .unwrap_or_else(|| tree.parents(child));
+        let final_parents = parents.get(&family).copied().unwrap_or_else(|| {
+            tree.family(family)
+                .map(|family| family.parents)
+                .unwrap_or_default()
+        });
         if reversed(final_parents, sex_of)
             && let (Some(first), Some(second)) = (final_parents.first, final_parents.second)
         {
-            fixes.extend(swap(child, first, second));
+            fixes.extend(swap(family, first, second));
         }
     }
     fixes
@@ -110,6 +118,7 @@ pub(crate) fn couple_order_fixes(tree: &FamilyTree, operations: &[Operation]) ->
 mod tests {
     use super::*;
     use crate::person::Person;
+    use crate::relationship::Family;
 
     fn id(raw: i64) -> PersonId {
         PersonId::from_raw(raw)
@@ -122,25 +131,24 @@ mod tests {
         }
     }
 
-    fn link(child: i64, slot: ParentSlot, parent: i64) -> Operation {
-        Operation::SetParent {
-            child: id(child),
-            slot,
-            old: None,
-            new: Some(id(parent)),
-        }
-    }
-
     /// Root 1 with a woman (2) in the first slot and a person of unknown sex
-    /// (3) in the second.
+    /// (3) in the second, in family 1; person 4 is their other child.
     fn tree() -> FamilyTree {
         let mut tree = FamilyTree::new("Test", Person::new(id(0)));
         tree.apply_all(&[
             Operation::InsertPerson(person(2, Sex::Female)),
             Operation::InsertPerson(person(3, Sex::Unknown)),
-            link(1, ParentSlot::First, 2),
-            link(1, ParentSlot::Second, 3),
+            Operation::InsertPerson(person(4, Sex::Unknown)),
         ])
+        .unwrap();
+        tree.link_parent(id(1), ParentSlot::First, id(2)).unwrap();
+        tree.link_parent(id(1), ParentSlot::Second, id(3)).unwrap();
+        let family = tree.family_of(id(1));
+        tree.apply(&Operation::SetChildFamily {
+            child: id(4),
+            old: None,
+            new: family,
+        })
         .unwrap();
         tree
     }
@@ -157,8 +165,11 @@ mod tests {
         assert_eq!(fixes.len(), 3);
         operations.extend(fixes);
         tree.apply_all(&operations).unwrap();
-        let parents = tree.parents(id(1));
-        assert_eq!((parents.first, parents.second), (Some(id(3)), Some(id(2))));
+        // The whole family follows, the other child included.
+        for child in [1, 4] {
+            let parents = tree.parents(id(child));
+            assert_eq!((parents.first, parents.second), (Some(id(3)), Some(id(2))));
+        }
     }
 
     #[test]
@@ -189,13 +200,24 @@ mod tests {
     }
 
     #[test]
-    fn a_new_parent_link_is_checked_with_the_final_sexes() {
+    fn a_new_family_is_checked_with_the_final_sexes() {
         let tree = FamilyTree::new("Test", Person::new(id(0)));
+        let family = Family {
+            id: FamilyId::from_raw(1),
+            parents: Parents {
+                first: Some(id(2)),
+                second: Some(id(3)),
+            },
+        };
         let operations = [
             Operation::InsertPerson(person(2, Sex::Female)),
             Operation::InsertPerson(person(3, Sex::Male)),
-            link(1, ParentSlot::First, 2),
-            link(1, ParentSlot::Second, 3),
+            Operation::InsertFamily(family),
+            Operation::SetChildFamily {
+                child: id(1),
+                old: None,
+                new: Some(family.id),
+            },
         ];
         let fixes = couple_order_fixes(&tree, &operations);
         let mut tree = tree;
@@ -203,5 +225,19 @@ mod tests {
         tree.apply_all(&fixes).unwrap();
         let parents = tree.parents(id(1));
         assert_eq!((parents.first, parents.second), (Some(id(3)), Some(id(2))));
+    }
+
+    #[test]
+    fn removed_families_are_not_fixed() {
+        let tree = tree();
+        let record = *tree.family(FamilyId::from_raw(1)).unwrap();
+        let operations = [
+            Operation::UpdatePerson {
+                old: person(3, Sex::Unknown),
+                new: person(3, Sex::Male),
+            },
+            Operation::RemoveFamily(record),
+        ];
+        assert!(couple_order_fixes(&tree, &operations).is_empty());
     }
 }

@@ -148,7 +148,7 @@ pub fn generate(config: GeneratorConfig) -> Result<FamilyTree, ModelError> {
                 ..Event::new(
                     EventId::from_raw(next_event),
                     EventKind::Birth,
-                    Participants::Single(id),
+                    Participants::single(id),
                 )
             });
             next_event += 1;
@@ -162,6 +162,7 @@ pub fn generate(config: GeneratorConfig) -> Result<FamilyTree, ModelError> {
     );
     next_person += 1;
 
+    let mut links = Vec::new();
     for _ in 1..config.generations {
         let mut next_generation = Vec::with_capacity(generation.len() * 2);
         for (child, _, child_year) in generation {
@@ -177,12 +178,13 @@ pub fn generate(config: GeneratorConfig) -> Result<FamilyTree, ModelError> {
                 let gap = i32::try_from(rng.below(20)).unwrap_or(0) + 20;
                 let year = child_year - gap;
                 add_person(&mut parts, &mut rng, id, sex, year);
-                parts.parent_links.push((child, slot, id));
+                links.push((child, slot, id));
                 next_generation.push((id, sex, year));
             }
         }
         generation = next_generation;
     }
+    parts.set_parent_links(links);
     FamilyTree::from_parts(parts)
 }
 

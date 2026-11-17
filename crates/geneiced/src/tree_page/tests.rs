@@ -23,12 +23,6 @@ fn tree() -> FamilyTree {
         tree.new_person_id(),
         tree.new_person_id(),
     );
-    let link = |child, slot, parent| Operation::SetParent {
-        child,
-        slot,
-        old: None,
-        new: Some(parent),
-    };
     tree.apply_all(&[
         Operation::InsertPerson(Person {
             id: father,
@@ -42,12 +36,16 @@ fn tree() -> FamilyTree {
             id: grandmother,
             ..person("Brune", "Corbel", Sex::Female)
         }),
-        link(root, ParentSlot::First, father),
-        link(root, ParentSlot::Second, mother),
-        link(mother, ParentSlot::Second, grandmother),
-        link(father, ParentSlot::Second, grandmother),
     ])
     .unwrap();
+    for (child, slot, parent) in [
+        (root, ParentSlot::First, father),
+        (root, ParentSlot::Second, mother),
+        (mother, ParentSlot::Second, grandmother),
+        (father, ParentSlot::Second, grandmother),
+    ] {
+        tree.link_parent(child, slot, parent).unwrap();
+    }
     tree
 }
 
@@ -376,8 +374,8 @@ fn tree_changes_update_the_view() {
     assert_eq!(fixture.view.search.results, [id(4)]);
 
     // The mother loses her parent: the layout follows.
-    let unlink = [Operation::SetParent {
-        child: id(3),
+    let unlink = [Operation::SetFamilyParent {
+        family: fixture.tree().family_of(id(3)).unwrap(),
         slot: ParentSlot::Second,
         old: Some(id(4)),
         new: None,
@@ -410,8 +408,8 @@ fn a_broken_line_falls_back_to_the_smallest_number() {
         .find(|node| fixture.layout().node(*node).unwrap().sosa == Sosa::new(7))
         .unwrap();
     fixture.send(Message::SelectNode(through_mother));
-    let unlink = [Operation::SetParent {
-        child: id(3),
+    let unlink = [Operation::SetFamilyParent {
+        family: fixture.tree().family_of(id(3)).unwrap(),
         slot: ParentSlot::Second,
         old: Some(id(4)),
         new: None,
@@ -661,10 +659,11 @@ fn warnings_and_duplicates_are_flagged() {
         sex: Sex::Female,
         ..Person::new(id(5))
     };
+    let family = fixture.tree().family_of(id(2)).unwrap();
     fixture.apply(&[
         Operation::InsertPerson(duplicate),
-        Operation::SetParent {
-            child: id(2),
+        Operation::SetFamilyParent {
+            family,
             slot: ParentSlot::First,
             old: None,
             new: Some(id(5)),
@@ -1109,10 +1108,11 @@ fn the_generation_limit_and_tree_changes_rebuild_the_fan() {
 
     // A new parent of the mother fills her empty cell.
     let parent = fixture.document.new_person_id();
+    let family = fixture.tree().family_of(id(3)).unwrap();
     fixture.apply(&[
         Operation::InsertPerson(Person::new(parent)),
-        Operation::SetParent {
-            child: id(3),
+        Operation::SetFamilyParent {
+            family,
             slot: ParentSlot::First,
             old: None,
             new: Some(parent),

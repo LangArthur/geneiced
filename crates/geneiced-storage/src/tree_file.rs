@@ -2,10 +2,12 @@
 
 use std::path::Path;
 
+use std::collections::HashMap;
+
 use geneiced_core::{
     CustomEventType, Date, DistinctPair, Event, EventId, EventKind, EventPlace, EventTypeId,
-    FamilyTree, Operation, ParentSlot, Participants, Person, PersonId, PictureFile, Place, PlaceId,
-    Sex, TreeParts, TreeSettings,
+    Family, FamilyId, FamilyTree, Operation, ParentSlot, Parents, Participants, Person, PersonId,
+    PictureFile, Place, PlaceId, Sex, TreeParts, TreeSettings,
 };
 use rusqlite::{Connection, OpenFlags, OptionalExtension, Transaction, params};
 
@@ -162,8 +164,11 @@ pub(crate) fn write_new(connection: &mut Connection, tree: &FamilyTree) -> Resul
     for person in &parts.persons {
         insert_person(&transaction, person)?;
     }
-    for (child, slot, parent) in &parts.parent_links {
-        set_parent(&transaction, *child, *slot, Some(*parent))?;
+    for family in &parts.families {
+        insert_family(&transaction, family)?;
+    }
+    for (child, family) in &parts.family_children {
+        set_child_family(&transaction, *child, Some(*family))?;
     }
     for event in &parts.events {
         insert_event(&transaction, event)?;
@@ -201,9 +206,24 @@ fn apply_one(tx: &Transaction<'_>, operation: &Operation) -> Result<()> {
             "remove person",
         ),
         Operation::UpdatePerson { new, .. } => update_person(tx, new),
-        Operation::SetParent {
-            child, slot, new, ..
-        } => set_parent(tx, *child, *slot, *new),
+        Operation::InsertFamily(family) => insert_family(tx, family),
+        Operation::RemoveFamily(family) => expect_one(
+            tx.execute("DELETE FROM family WHERE id = ?1", [family.id.raw()])?,
+            "remove family",
+        ),
+        Operation::SetFamilyParent {
+            family, slot, new, ..
+        } => {
+            let sql = match slot {
+                ParentSlot::First => "UPDATE family SET first_parent_id = ?2 WHERE id = ?1",
+                ParentSlot::Second => "UPDATE family SET second_parent_id = ?2 WHERE id = ?1",
+            };
+            expect_one(
+                tx.execute(sql, params![family.raw(), new.map(PersonId::raw)])?,
+                "set family parent",
+            )
+        }
+        Operation::SetChildFamily { child, new, .. } => set_child_family(tx, *child, *new),
         Operation::InsertEvent(event) => insert_event(tx, event),
         Operation::RemoveEvent(event) => expect_one(
             tx.execute("DELETE FROM event WHERE id = ?1", [event.id.raw()])?,
@@ -336,24 +356,36 @@ fn insert_names(tx: &Transaction<'_>, person: &Person) -> Result<()> {
     Ok(())
 }
 
-fn set_parent(
-    tx: &Transaction<'_>,
-    child: PersonId,
-    slot: ParentSlot,
-    parent: Option<PersonId>,
-) -> Result<()> {
-    match parent {
-        Some(parent) => tx.execute(
-            "INSERT INTO parent_link (child_id, slot, parent_id) VALUES (?1, ?2, ?3)
-             ON CONFLICT (child_id, slot) DO UPDATE SET parent_id = excluded.parent_id",
-            params![child.raw(), slot_code(slot), parent.raw()],
-        )?,
-        None => tx.execute(
-            "DELETE FROM parent_link WHERE child_id = ?1 AND slot = ?2",
-            params![child.raw(), slot_code(slot)],
-        )?,
-    };
+fn insert_family(tx: &Transaction<'_>, family: &Family) -> Result<()> {
+    tx.execute(
+        "INSERT INTO family (id, first_parent_id, second_parent_id) VALUES (?1, ?2, ?3)",
+        params![
+            family.id.raw(),
+            family.parents.first.map(PersonId::raw),
+            family.parents.second.map(PersonId::raw),
+        ],
+    )?;
     Ok(())
+}
+
+fn set_child_family(tx: &Transaction<'_>, child: PersonId, family: Option<FamilyId>) -> Result<()> {
+    match family {
+        Some(family) => {
+            tx.execute(
+                "INSERT INTO family_child (child_id, family_id) VALUES (?1, ?2)
+                 ON CONFLICT (child_id) DO UPDATE SET family_id = excluded.family_id",
+                params![child.raw(), family.raw()],
+            )?;
+            Ok(())
+        }
+        None => expect_one(
+            tx.execute(
+                "DELETE FROM family_child WHERE child_id = ?1",
+                [child.raw()],
+            )?,
+            "leave family",
+        ),
+    }
 }
 
 fn insert_event(tx: &Transaction<'_>, event: &Event) -> Result<()> {
@@ -363,14 +395,10 @@ fn insert_event(tx: &Transaction<'_>, event: &Event) -> Result<()> {
         Some(EventPlace::Record(id)) => (Some(id.raw()), None),
         Some(EventPlace::FreeText(text)) => (None, Some(text.as_str())),
     };
-    let (person, partner) = match event.participants {
-        Participants::Single(person) => (person, None),
-        Participants::Couple(person, partner) => (person, Some(partner.raw())),
-    };
     tx.prepare_cached(
         "INSERT INTO event (id, kind, custom_type_id, date, date_sort, place_id, place_text,
-                            description, source, person_id, partner_id)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+                            description, source)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
     )?
     .execute(params![
         event.id.raw(),
@@ -382,9 +410,15 @@ fn insert_event(tx: &Transaction<'_>, event: &Event) -> Result<()> {
         place_text,
         event.description,
         event.source,
-        person.raw(),
-        partner,
     ])?;
+    let mut statement = tx.prepare_cached(
+        "INSERT INTO event_person (event_id, position, person_id) VALUES (?1, ?2, ?3)",
+    )?;
+    for (position, person) in event.participants.iter().enumerate() {
+        let position = i64::try_from(position)
+            .map_err(|_| StorageError::Corrupted("too many persons in an event".into()))?;
+        statement.execute(params![event.id.raw(), position, person.raw()])?;
+    }
     Ok(())
 }
 
@@ -442,16 +476,27 @@ pub(crate) fn load(connection: &Connection) -> Result<FamilyTree> {
 
     parts.persons = load_persons(connection)?;
 
-    let mut statement = connection.prepare("SELECT child_id, slot, parent_id FROM parent_link")?;
-    let mut rows = statement.query([])?;
-    while let Some(row) = rows.next()? {
-        let slot: i64 = row.get(1)?;
-        parts.parent_links.push((
-            PersonId::from_raw(row.get(0)?),
-            parse_slot(slot)?,
-            PersonId::from_raw(row.get(2)?),
-        ));
-    }
+    parts.families = connection
+        .prepare("SELECT id, first_parent_id, second_parent_id FROM family")?
+        .query_map([], |row| {
+            Ok(Family {
+                id: FamilyId::from_raw(row.get(0)?),
+                parents: Parents {
+                    first: row.get::<_, Option<i64>>(1)?.map(PersonId::from_raw),
+                    second: row.get::<_, Option<i64>>(2)?.map(PersonId::from_raw),
+                },
+            })
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    parts.family_children = connection
+        .prepare("SELECT child_id, family_id FROM family_child")?
+        .query_map([], |row| {
+            Ok((
+                PersonId::from_raw(row.get(0)?),
+                FamilyId::from_raw(row.get(1)?),
+            ))
+        })?
+        .collect::<rusqlite::Result<_>>()?;
 
     parts.events = load_events(connection)?;
 
@@ -471,7 +516,7 @@ pub(crate) fn load(connection: &Connection) -> Result<FamilyTree> {
 }
 
 fn load_persons(connection: &Connection) -> Result<Vec<Person>> {
-    let mut persons = std::collections::HashMap::new();
+    let mut persons = HashMap::new();
     let mut statement = connection.prepare(
         "SELECT id, last_name, married_name, sex, profession, picture, notes, noble_title
          FROM person",
@@ -525,10 +570,20 @@ fn load_persons(connection: &Connection) -> Result<Vec<Person>> {
 }
 
 fn load_events(connection: &Connection) -> Result<Vec<Event>> {
+    let mut persons: HashMap<EventId, Vec<PersonId>> = HashMap::new();
+    let mut statement = connection
+        .prepare("SELECT event_id, person_id FROM event_person ORDER BY event_id, position")?;
+    let mut rows = statement.query([])?;
+    while let Some(row) = rows.next()? {
+        persons
+            .entry(EventId::from_raw(row.get(0)?))
+            .or_default()
+            .push(PersonId::from_raw(row.get(1)?));
+    }
+
     let mut events = Vec::new();
     let mut statement = connection.prepare(
-        "SELECT id, kind, custom_type_id, date, place_id, place_text, description, source,
-                person_id, partner_id
+        "SELECT id, kind, custom_type_id, date, place_id, place_text, description, source
          FROM event",
     )?;
     let mut rows = statement.query([])?;
@@ -539,8 +594,10 @@ fn load_events(connection: &Connection) -> Result<Vec<Event>> {
         let date: String = row.get(3)?;
         let place_id: Option<i64> = row.get(4)?;
         let place_text: Option<String> = row.get(5)?;
-        let person = PersonId::from_raw(row.get(8)?);
-        let partner: Option<i64> = row.get(9)?;
+        let participants = persons
+            .remove(&id)
+            .and_then(Participants::new)
+            .ok_or_else(|| StorageError::Corrupted(format!("{id} involves nobody")))?;
         events.push(Event {
             id,
             kind: parse_event_kind(&kind, custom_type)?,
@@ -557,10 +614,7 @@ fn load_events(connection: &Connection) -> Result<Vec<Event>> {
             },
             description: row.get(6)?,
             source: row.get(7)?,
-            participants: match partner {
-                Some(partner) => Participants::Couple(person, PersonId::from_raw(partner)),
-                None => Participants::Single(person),
-            },
+            participants,
         });
     }
     Ok(events)
@@ -580,23 +634,6 @@ fn parse_sex(code: &str) -> Result<Sex> {
         "F" => Ok(Sex::Female),
         "U" => Ok(Sex::Unknown),
         other => Err(StorageError::Corrupted(format!("unknown sex {other:?}"))),
-    }
-}
-
-fn slot_code(slot: ParentSlot) -> i64 {
-    match slot {
-        ParentSlot::First => 1,
-        ParentSlot::Second => 2,
-    }
-}
-
-fn parse_slot(code: i64) -> Result<ParentSlot> {
-    match code {
-        1 => Ok(ParentSlot::First),
-        2 => Ok(ParentSlot::Second),
-        other => Err(StorageError::Corrupted(format!(
-            "unknown parent slot {other}"
-        ))),
     }
 }
 

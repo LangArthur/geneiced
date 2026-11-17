@@ -29,9 +29,24 @@ impl EventKind {
         matches!(self, EventKind::Birth | EventKind::Death)
     }
 
-    /// Whether an event of this kind can be shared by two partners.
-    pub fn allows_couple(self) -> bool {
-        matches!(self, EventKind::Marriage | EventKind::Custom(_))
+    /// The largest number of persons an event of this kind can involve, or
+    /// `None` when there is no limit.
+    pub fn max_participants(self) -> Option<usize> {
+        match self {
+            EventKind::Birth | EventKind::Baptism | EventKind::Death => Some(1),
+            EventKind::Marriage => Some(2),
+            EventKind::Custom(_) => None,
+        }
+    }
+
+    /// Whether an event of this kind can involve another person.
+    pub fn allows_several(self) -> bool {
+        self.max_participants() != Some(1)
+    }
+
+    /// Whether an event of this kind can involve `count` persons.
+    pub fn allows_participants(self, count: usize) -> bool {
+        count >= 1 && self.max_participants().is_none_or(|max| count <= max)
     }
 }
 
@@ -58,28 +73,95 @@ pub enum EventPlace {
     FreeText(String),
 }
 
-/// The persons an event is about.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Participants {
-    Single(PersonId),
-    /// Two partners. A shared event is stored once for both.
-    Couple(PersonId, PersonId),
-}
+/// The persons an event is about, in order: the person it was created
+/// from comes first. Never empty, and each person appears once (checked by
+/// the tree).
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Participants(Vec<PersonId>);
 
 impl Participants {
-    pub fn contains(self, person: PersonId) -> bool {
-        match self {
-            Participants::Single(id) => id == person,
-            Participants::Couple(a, b) => a == person || b == person,
-        }
+    pub fn single(person: PersonId) -> Self {
+        Self(vec![person])
     }
 
-    pub fn iter(self) -> impl Iterator<Item = PersonId> {
-        let (first, second) = match self {
-            Participants::Single(id) => (id, None),
-            Participants::Couple(a, b) => (a, Some(b)),
-        };
-        std::iter::once(first).chain(second)
+    pub fn couple(first: PersonId, second: PersonId) -> Self {
+        Self(vec![first, second])
+    }
+
+    /// The given persons, in order, or `None` when there is none.
+    pub fn new(persons: Vec<PersonId>) -> Option<Self> {
+        (!persons.is_empty()).then_some(Self(persons))
+    }
+
+    /// The first person, the one the event was created from.
+    pub fn first(&self) -> PersonId {
+        self.0[0]
+    }
+
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    /// Always `false`: an event involves at least one person.
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    pub fn as_slice(&self) -> &[PersonId] {
+        &self.0
+    }
+
+    pub fn contains(&self, person: PersonId) -> bool {
+        self.0.contains(&person)
+    }
+
+    /// Whether `person` is the only person involved.
+    pub fn is_only(&self, person: PersonId) -> bool {
+        self.0 == [person]
+    }
+
+    /// Whether some person appears twice.
+    pub fn has_duplicates(&self) -> bool {
+        self.0
+            .iter()
+            .enumerate()
+            .any(|(index, person)| self.0[..index].contains(person))
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = PersonId> + '_ {
+        self.0.iter().copied()
+    }
+
+    /// The persons other than `person`, in order.
+    pub fn others(&self, person: PersonId) -> impl Iterator<Item = PersonId> + '_ {
+        self.iter().filter(move |id| *id != person)
+    }
+
+    /// The participants with `from` replaced by `to`, each person kept once
+    /// (at their first place).
+    pub fn replaced(&self, from: PersonId, to: PersonId) -> Self {
+        let mut persons: Vec<PersonId> = Vec::with_capacity(self.0.len());
+        for id in self.iter().map(|id| if id == from { to } else { id }) {
+            if !persons.contains(&id) {
+                persons.push(id);
+            }
+        }
+        Self(persons)
+    }
+
+    /// The participants without the persons `removed` matches, or `None`
+    /// when nobody is left.
+    pub fn without(&self, removed: impl Fn(PersonId) -> bool) -> Option<Self> {
+        Self::new(self.iter().filter(|id| !removed(*id)).collect())
+    }
+
+    /// The participants with `person` added at the end, unless already there.
+    pub fn with(&self, person: PersonId) -> Self {
+        let mut persons = self.0.clone();
+        if !persons.contains(&person) {
+            persons.push(person);
+        }
+        Self(persons)
     }
 }
 
@@ -117,25 +199,52 @@ mod tests {
     fn participants_list_every_person_once() {
         let a = PersonId::from_raw(1);
         let b = PersonId::from_raw(2);
-        assert_eq!(Participants::Single(a).iter().collect::<Vec<_>>(), [a]);
-        assert_eq!(
-            Participants::Couple(a, b).iter().collect::<Vec<_>>(),
-            [a, b]
-        );
-        assert!(Participants::Couple(a, b).contains(b));
-        assert!(!Participants::Single(a).contains(b));
+        assert_eq!(Participants::single(a).iter().collect::<Vec<_>>(), [a]);
+        let couple = Participants::couple(a, b);
+        assert_eq!(couple.iter().collect::<Vec<_>>(), [a, b]);
+        assert!(couple.contains(b));
+        assert!(!Participants::single(a).contains(b));
+        assert!(Participants::single(a).is_only(a));
+        assert!(!couple.is_only(a));
+        assert_eq!(couple.first(), a);
+        assert_eq!(couple.others(a).collect::<Vec<_>>(), [b]);
+        assert_eq!(Participants::new(Vec::new()), None);
+        assert!(Participants::couple(a, a).has_duplicates());
+        assert!(!couple.has_duplicates());
     }
 
     #[test]
-    fn only_some_kinds_are_unique_or_shared() {
+    fn participants_are_replaced_added_and_removed() {
+        let (a, b, c) = (
+            PersonId::from_raw(1),
+            PersonId::from_raw(2),
+            PersonId::from_raw(3),
+        );
+        let group = Participants::new(vec![a, b, c]).unwrap();
+        assert_eq!(group.replaced(b, c).as_slice(), [a, c]);
+        assert_eq!(group.replaced(b, PersonId::from_raw(9)).len(), 3);
+        assert_eq!(group.without(|id| id == a).unwrap().as_slice(), [b, c]);
+        assert_eq!(group.without(|_| true), None);
+        assert_eq!(Participants::single(a).with(b).as_slice(), [a, b]);
+        assert_eq!(group.with(b), group);
+    }
+
+    #[test]
+    fn kinds_limit_their_persons() {
         let custom = EventKind::Custom(EventTypeId::from_raw(1));
         assert!(EventKind::Birth.is_unique_per_person());
         assert!(EventKind::Death.is_unique_per_person());
         assert!(!EventKind::Marriage.is_unique_per_person());
         assert!(!custom.is_unique_per_person());
-        assert!(EventKind::Marriage.allows_couple());
-        assert!(custom.allows_couple());
-        assert!(!EventKind::Birth.allows_couple());
-        assert!(!EventKind::Baptism.allows_couple());
+        for kind in [EventKind::Birth, EventKind::Baptism, EventKind::Death] {
+            assert!(kind.allows_participants(1));
+            assert!(!kind.allows_participants(2));
+            assert!(!kind.allows_several());
+        }
+        assert!(EventKind::Marriage.allows_participants(2));
+        assert!(!EventKind::Marriage.allows_participants(3));
+        assert!(custom.allows_participants(12));
+        assert!(!custom.allows_participants(0));
+        assert!(custom.allows_several());
     }
 }

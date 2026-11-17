@@ -7,13 +7,15 @@ use std::path::Path;
 
 use futures_executor::block_on;
 use geneiced_core::delete::plan_delete;
-use geneiced_core::edit::{plan_add_parent, plan_link_parent};
+use geneiced_core::edit::{
+    plan_add_child, plan_add_outside_person, plan_add_parent, plan_link_parent,
+};
 use geneiced_core::generator::{GeneratorConfig, generate};
 use geneiced_core::merge::{plan_mark_distinct, plan_merge};
 use geneiced_core::{
-    Change, Date, Document, Event, EventKind, EventPlace, EventRef, EventTypeId, FamilyTree,
-    History, KindInput, Language, Operation, ParentSlot, Participants, Person, PersonDraft,
-    PersonId, Place, PlaceInput, Settings, Sex, ThemePreference, TreeSettings,
+    Change, Date, Document, Event, EventKind, EventPlace, EventRef, EventTypeId, Family,
+    FamilyTree, History, KindInput, Language, Operation, ParentSlot, Participants, Person,
+    PersonDraft, PersonId, Place, PlaceInput, Settings, Sex, ThemePreference, TreeSettings,
 };
 use geneiced_storage::{Library, StorageError, TreeState, UnavailableReason, pictures};
 
@@ -36,11 +38,32 @@ fn assert_same_tree(a: &FamilyTree, b: &FamilyTree) {
     assert_eq!(a.name, b.name);
     assert_eq!(a.root, b.root);
     assert_eq!(a.persons, b.persons);
-    assert_eq!(a.parent_links, b.parent_links);
+    assert_eq!(a.families, b.families);
+    assert_eq!(a.family_children, b.family_children);
     assert_eq!(a.events, b.events);
     assert_eq!(a.places, b.places);
     assert_eq!(a.event_types, b.event_types);
     assert_eq!(a.distinct_pairs, b.distinct_pairs);
+}
+
+/// The operations giving `child`, who has no family yet, a new family with
+/// `parent` in `slot`.
+fn new_family(
+    tree: &mut FamilyTree,
+    child: PersonId,
+    slot: ParentSlot,
+    parent: PersonId,
+) -> [Operation; 2] {
+    let mut family = Family::new(tree.new_family_id());
+    family.parents.set(slot, Some(parent));
+    [
+        Operation::InsertFamily(family),
+        Operation::SetChildFamily {
+            child,
+            old: None,
+            new: Some(family.id),
+        },
+    ]
 }
 
 /// Every record of `tree`, except its root person, as insert operations.
@@ -55,12 +78,12 @@ fn insert_operations(tree: &FamilyTree) -> Vec<Operation> {
             .filter(|person| person.id != tree.root())
             .map(Operation::InsertPerson),
     );
-    operations.extend(parts.parent_links.into_iter().map(|(child, slot, parent)| {
-        Operation::SetParent {
+    operations.extend(parts.families.into_iter().map(Operation::InsertFamily));
+    operations.extend(parts.family_children.into_iter().map(|(child, family)| {
+        Operation::SetChildFamily {
             child,
-            slot,
             old: None,
-            new: Some(parent),
+            new: Some(family),
         }
     }));
     operations.extend(parts.events.into_iter().map(Operation::InsertEvent));
@@ -129,7 +152,7 @@ fn autosaved_changes_survive_reopening() {
         ..Event::new(
             tree.new_event_id(),
             EventKind::Birth,
-            Participants::Single(father),
+            Participants::single(father),
         )
     };
     let marriage = Event {
@@ -138,23 +161,17 @@ fn autosaved_changes_survive_reopening() {
         ..Event::new(
             tree.new_event_id(),
             EventKind::Marriage,
-            Participants::Single(father),
+            Participants::single(father),
         )
     };
+    let mut first_batch = vec![Operation::InsertPerson(Person {
+        // Noble with an unknown title.
+        noble_title: Some(String::new()),
+        ..person(father, "Odon", "Corbel", Sex::Male)
+    })];
+    first_batch.extend(new_family(tree, root, ParentSlot::First, father));
     let batches = vec![
-        vec![
-            Operation::InsertPerson(Person {
-                // Noble with an unknown title.
-                noble_title: Some(String::new()),
-                ..person(father, "Odon", "Corbel", Sex::Male)
-            }),
-            Operation::SetParent {
-                child: root,
-                slot: ParentSlot::First,
-                old: None,
-                new: Some(father),
-            },
-        ],
+        first_batch,
         vec![
             Operation::InsertPlace(place),
             Operation::InsertEvent(birth),
@@ -216,7 +233,9 @@ fn edits_merges_and_deletions_are_saved() {
             .with_ids(|tree, ids| draft.apply(tree, ids, change))
             .unwrap();
     }
-    let command = plan_add_parent(document.tree(), root, &draft).unwrap();
+    let command = document
+        .with_ids(|tree, ids| plan_add_parent(tree, ids, root, &draft))
+        .unwrap();
     save(document.execute(command).unwrap());
     let grandfather = |document: &mut Document, child: PersonId| {
         let id = document.new_person_id();
@@ -224,12 +243,16 @@ fn edits_merges_and_deletions_are_saved() {
         document
             .with_ids(|tree, ids| draft.apply(tree, ids, Change::LastName("Ardal".into())))
             .unwrap();
-        let command = plan_add_parent(document.tree(), child, &draft).unwrap();
+        let command = document
+            .with_ids(|tree, ids| plan_add_parent(tree, ids, child, &draft))
+            .unwrap();
         (id, document.execute(command).unwrap())
     };
     let mother_id = document.new_person_id();
     let mother = PersonDraft::new(mother_id, Sex::Female);
-    let command = plan_add_parent(document.tree(), root, &mother).unwrap();
+    let command = document
+        .with_ids(|tree, ids| plan_add_parent(tree, ids, root, &mother))
+        .unwrap();
     save(document.execute(command).unwrap());
     let (first, applied) = grandfather(&mut document, father);
     save(applied);
@@ -248,7 +271,11 @@ fn edits_merges_and_deletions_are_saved() {
     save(document.execute(command).unwrap());
     // The merged grandfather is an ancestor through both parents now.
     assert_eq!(document.tree().children(first).len(), 2);
-    assert!(plan_link_parent(document.tree(), first, root).is_err());
+    assert!(
+        document
+            .with_ids(|tree, ids| plan_link_parent(tree, ids, first, root))
+            .is_err()
+    );
 
     let place = document.tree().places().next().unwrap().id;
     let (applied, _) = document
@@ -286,15 +313,19 @@ fn undoing_changes_is_persisted() {
         .unwrap();
     let original = opened.tree.clone();
     let mother = opened.tree.new_person_id();
-    let operations = vec![
-        Operation::InsertPerson(person(mother, "Rozenn", "Ardal", Sex::Female)),
-        Operation::SetParent {
-            child: opened.tree.root(),
-            slot: ParentSlot::Second,
-            old: None,
-            new: Some(mother),
-        },
-    ];
+    let root = opened.tree.root();
+    let mut operations = vec![Operation::InsertPerson(person(
+        mother,
+        "Rozenn",
+        "Ardal",
+        Sex::Female,
+    ))];
+    operations.extend(new_family(
+        &mut opened.tree,
+        root,
+        ParentSlot::Second,
+        mother,
+    ));
     opened.tree.apply_all(&operations).unwrap();
     // Not awaited: the undo is queued behind it and must apply after it.
     let first = opened.autosaver.persist(operations.clone());
@@ -313,7 +344,7 @@ fn undoing_changes_is_persisted() {
 fn a_failed_write_changes_nothing_and_blocks_later_writes() {
     let dir = tempfile::tempdir().unwrap();
     let library = library(dir.path());
-    let opened = library
+    let mut opened = library
         .create_tree(
             "Test",
             person(PersonId::from_raw(0), "Ilda", "Corbel", Sex::Female),
@@ -322,15 +353,18 @@ fn a_failed_write_changes_nothing_and_blocks_later_writes() {
     let original = opened.tree.clone();
     let ghost = PersonId::from_raw(99);
     // The parent does not exist in the database: the foreign key fails.
-    let broken = vec![
-        Operation::InsertPerson(person(PersonId::from_raw(2), "Odon", "Corbel", Sex::Male)),
-        Operation::SetParent {
-            child: original.root(),
-            slot: ParentSlot::First,
-            old: None,
-            new: Some(ghost),
-        },
-    ];
+    let mut broken = vec![Operation::InsertPerson(person(
+        PersonId::from_raw(2),
+        "Odon",
+        "Corbel",
+        Sex::Male,
+    ))];
+    broken.extend(new_family(
+        &mut opened.tree,
+        original.root(),
+        ParentSlot::First,
+        ghost,
+    ));
     let error = block_on(opened.autosaver.persist(broken)).unwrap_err();
     assert!(matches!(error, StorageError::Sqlite(_)), "{error}");
 
@@ -498,20 +532,18 @@ fn crash_child() {
     let mut child = opened.tree.root();
     for index in 0..CRASH_BATCHES {
         let parent = opened.tree.new_person_id();
-        let batch = vec![
-            Operation::InsertPerson(person(
-                parent,
-                "Odon",
-                &format!("Corbel {index}"),
-                Sex::Male,
-            )),
-            Operation::SetParent {
-                child,
-                slot: ParentSlot::First,
-                old: None,
-                new: Some(parent),
-            },
-        ];
+        let mut batch = vec![Operation::InsertPerson(person(
+            parent,
+            "Odon",
+            &format!("Corbel {index}"),
+            Sex::Male,
+        ))];
+        batch.extend(new_family(
+            &mut opened.tree,
+            child,
+            ParentSlot::First,
+            parent,
+        ));
         opened.tree.apply_all(&batch).unwrap();
         let pending = opened.autosaver.persist(batch);
         if index == CRASH_BATCHES / 2 {
@@ -551,5 +583,73 @@ fn a_crash_never_corrupts_a_tree() {
     assert_eq!(
         tree.ancestors_and_self(tree.root()).len(),
         tree.person_count()
+    );
+}
+
+#[test]
+fn siblings_outside_persons_and_shared_events_are_saved() {
+    let dir = tempfile::tempdir().unwrap();
+    let library = library(dir.path());
+    let opened = library
+        .create_tree(
+            "Test",
+            person(PersonId::from_raw(0), "Ilda", "Corbel", Sex::Female),
+        )
+        .unwrap();
+    let id = opened.id.clone();
+    let autosaver = opened.autosaver;
+    let mut document = Document::new(opened.tree, History::DEFAULT_CAPACITY);
+    let root = document.tree().root();
+    let save = |applied: geneiced_core::Applied| {
+        block_on(autosaver.persist(applied.operations)).unwrap();
+    };
+
+    let father = document.new_person_id();
+    let draft = PersonDraft::new(father, Sex::Male);
+    let command = document
+        .with_ids(|tree, ids| plan_add_parent(tree, ids, root, &draft))
+        .unwrap();
+    save(document.execute(command).unwrap());
+    // A sibling of the root person, and an outside person.
+    let sibling = document.new_person_id();
+    let draft = PersonDraft::new(sibling, Sex::Female);
+    let command = document
+        .with_ids(|tree, ids| plan_add_child(tree, ids, father, None, &draft))
+        .unwrap();
+    save(document.execute(command).unwrap());
+    let outside = document.new_person_id();
+    let draft = PersonDraft::new(outside, Sex::Unknown);
+    let command = plan_add_outside_person(document.tree(), &draft).unwrap();
+    save(document.execute(command).unwrap());
+    // A census with the three of them.
+    let (applied, effect) = document
+        .edit(
+            root,
+            Change::AddEvent(KindInput::NewCustom("Census".into())),
+        )
+        .unwrap()
+        .unwrap();
+    save(applied);
+    let census = effect.added_event.unwrap();
+    for person in [sibling, outside] {
+        let (applied, _) = document
+            .edit(root, Change::AddParticipant(census, person))
+            .unwrap()
+            .unwrap();
+        save(applied);
+    }
+    block_on(autosaver.flush()).unwrap();
+    let expected = document.tree().clone();
+    drop(autosaver);
+
+    let reopened = library.open_tree(&id).unwrap();
+    assert_same_tree(&reopened.tree, &expected);
+    assert_eq!(
+        reopened.tree.family_of(sibling),
+        reopened.tree.family_of(root)
+    );
+    assert_eq!(
+        reopened.tree.event(census).unwrap().participants.as_slice(),
+        [root, sibling, outside]
     );
 }

@@ -1,4 +1,4 @@
-//! Data model and domain logic of Geneiced: persons, relationships, events,
+//! Data model and domain logic of Geneiced: persons, families, events,
 //! dates, the reversible operations that change a tree, the edits planned
 //! from the interface (changes, parents, deletions, merges), the undo
 //! history, data warnings, suspected duplicates, Sosa-Stradonitz numbering,
@@ -15,11 +15,13 @@ pub mod document;
 pub mod duplicates;
 pub mod edit;
 pub mod event;
+pub mod families;
 #[cfg(any(test, feature = "test-support"))]
 pub mod generator;
 pub mod history;
 pub mod id;
 pub mod kinship;
+pub mod membership;
 pub mod merge;
 pub mod operation;
 pub mod person;
@@ -41,14 +43,15 @@ pub use edit::{
 };
 pub use event::{CustomEventType, Event, EventKind, EventPlace, Participants, Place};
 pub use history::{Command, CommandKind, History};
-pub use id::{EventId, EventTypeId, Ids, PersonId, PlaceId};
+pub use id::{EventId, EventTypeId, FamilyId, Ids, PersonId, PlaceId};
+pub use membership::Membership;
 pub use operation::{DistinctPair, Operation};
 pub use person::{Person, PictureFile, Sex};
-pub use relationship::{ParentSlot, Parents};
+pub use relationship::{Family, ParentSlot, Parents};
 pub use search::{NameIndex, SearchResults};
 pub use settings::{
     Language, Settings, ThemePreference, TimelineSettings, TreeSettings, TreeViewSettings,
 };
 pub use sosa::Sosa;
-pub use tree::{FamilyTree, ModelError, TreeParts};
+pub use tree::{FamilyTree, ModelError, Sibling, TreeParts};
 pub use warnings::{Warning, WarningIndex};

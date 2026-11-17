@@ -41,8 +41,7 @@ This file is the source of truth for requirements. Decisions taken during implem
 - Export as PDF or image, and reports (V2).
 - A browsable list of the undo history (maybe V2).
 - Online map (maybe V2; the offline requirement will be reviewed then).
-- Siblings in the tree view.
-- Adding children or partners: only parents can be added in v1.
+- Adding partners who have no child together (they are recorded as a marriage event).
 - When deleting a person, re-attaching the persons linked to them to someone else instead of deleting their ancestors (V2).
 - GEDCOM 7 import.
 - Heredis import: `.heredis` databases of schema 713 (Heredis PC 20.2) and `.hmwsav` archives (the `.heredis` file, its backup and the media). See `docs/heredis-format.md`.
@@ -50,7 +49,11 @@ This file is the source of truth for requirements. Decisions taken during implem
 # Glossary
 
 - **Tree**: one family tree, like a project. The library holds several trees.
-- **Root person**: the person a tree is built from (Sosa number 1). Created together with the tree and cannot be changed. Every other person in the tree is an ancestor of the root person.
+- **Root person**: the person a tree is built from (Sosa number 1). Created together with the tree and cannot be changed.
+- **Family**: a couple of parents, each possibly unknown, and their children, who are full siblings.
+- **Person of the family tree**: a person connected to the root person through parent and child links, whatever the number of steps up and down (ancestors, their other children, descendants, the other parents of children...).
+- **Outside person**: a person known to be related to the family, but not yet how: no parent or child link connects them to the root person. Giving them a parent or a child who is in the family tree makes them join it.
+- **Siblings**: the other children of a person's family (full siblings), and the children of their parents' other families (half-siblings).
 - **Selected person**: the person the tree view and fan chart are currently displayed from. It changes as the user navigates.
 - **Repeated node**: an ancestor drawn more than once in the tree view, because they are reachable through several lines (pedigree collapse).
 - **Suspected duplicate**: two person records that may describe the same real person.
@@ -72,16 +75,16 @@ This file is the source of truth for requirements. Decisions taken during implem
 
 ## Relationships
 
-- A tree is the root person plus their ancestors. Persons are only ever added as parents; children cannot be added in v1.
-- Parent links: each person has at most two parents, of any sex. Two parents of the same sex are allowed.
-- Each parent occupies one of two slots, which drive the tree layout and Sosa numbering. For a child with Sosa number n:
+- A tree holds the root person, the persons of the family tree and the outside persons.
+- Families: each person is a child of at most one family. A family has at most two parents, of any sex, each possibly unknown; two parents of the same sex are allowed. Its children are full siblings: a parent added to a family is a parent of all its children. Half-siblings are children of two families sharing one parent. A couple has a single family.
+- Each parent occupies one of the two slots of the family, which drive the tree layout and Sosa numbering. For a child with Sosa number n:
   - the first slot is drawn on the father's side and gets Sosa number 2n;
   - the second slot is drawn on the mother's side and gets Sosa number 2n + 1.
 - Slot assignment: a male parent takes the first slot and a female parent the second, when that slot is free. Otherwise (same sex as the other parent, or unknown sex), the parent takes the slot still available, the first one if both are free.
 - If a parent's sex changes later and the slot matching the new sex is free, the parent moves to it.
 - In a couple of parents made of a man and a woman, the man is always in the first slot (drawn on the left). Any edit that would leave the woman in the first slot (a sex change, a new parent, a merge) swaps the two parents in the same action.
-- Couples: the two parents of a person are linked as a couple.
-- Divorces, remarriages and partners who are not in the tree are recorded only as events on the person, with the other spouse described in the event's text.
+- Couples: the two parents of a family are linked as a couple.
+- Divorces, remarriages and partners who are not in the tree are recorded only as events on the person, with the other spouse described in the event's text, or as an event shared with an outside person.
 - A person can never be their own ancestor. Any edit that would create such a cycle (for example copying a person's own descendant as their parent, or merging a person with one of their ancestors) is refused, not just warned about, because the tree could not be drawn.
 
 ## Events
@@ -90,7 +93,7 @@ This file is the source of truth for requirements. Decisions taken during implem
 - Users can create custom event types (a name chosen by the user) for any other event. Custom types are reusable within the tree.
 - Fields: type, date, place, description (free text), source (free text).
 - A person has at most one birth and one death event.
-- An event involves either one person or two partners (for example a marriage). A shared event is stored once: editing it from either partner's card updates it for both.
+- A birth, a baptism or a death involves one person, a marriage one or two (the partners), a custom event any number of persons, of any kind (persons of the family tree or outside persons). A shared event is stored once: editing it from the card of any of its persons updates it for all of them.
 
 ## Dates
 
@@ -156,6 +159,7 @@ A menu bar at the top of the window, like the one in VS Code, with a **File** me
 A navigation bar on the left side, opened with a hamburger icon (as in most web apps), with these entries:
 
 - Family tree.
+- Outside persons.
 - Timeline.
 - Statistics.
 - Relationship calculator.
@@ -178,8 +182,10 @@ The most important page of the application. It offers several views of the tree:
 
 ## Tree view
 
-- Shows the selected person, all their ancestors, and a single generation of descendants: their children present in the tree (the line leading down towards the root person). Siblings are not shown in v1.
+- Shows the selected person, all their ancestors, and a single generation of descendants: their children.
 - The selected person's partner (the other parent of the child shown below them) is shown next to them. The partner's own ancestors are not shown until the partner becomes the selected person.
+- A "Siblings" tick on the toolbar, saved per tree, shows the selected person's full and half siblings beside them, in birth order, with the partners on the outside. Only the selected person's siblings are shown, never those of the ancestors; a sibling's own partners and children appear when the sibling is selected.
+- Outside persons are never drawn on the family tree.
 - By default there is no limit on the number of ancestor generations. An option sets a maximum number of generations, mainly for performance on large trees.
 - When a tree opens, the selected person is the root person.
 - Repeated nodes: an ancestor reachable through several lines is drawn at each place. A button on their card jumps between all occurrences of that person in the tree. Repeated nodes appear when Add parent copies an existing person (see [Editing](#editing)), or when the user merges two suspected duplicates.
@@ -207,7 +213,7 @@ Each person in the tree is shown as a summary card with:
   - all names, in this order: last name, married name and sex, first names, nicknames; then the profession, and a "Noble" tick that shows the title field;
   - the birth, the other events and the death in chronological order: the birth first, then the events by date (undated ones last), then the death, then events dated after the death (such as a burial). Each event has its type, date, place, description and source; the list adding an event comes after them;
   - notes;
-  - relationships: parents, children and partner. Clicking one makes that person the selected person and centres the tree on them.
+  - relationships: parents, siblings, children and partners. Clicking one makes that person the selected person and centres the tree on them (for an outside person, shows their card in the outside persons section).
 
 ## Navigation
 
@@ -221,15 +227,19 @@ Each person in the tree is shown as a summary card with:
 
 - Right-clicking a person opens a context menu with:
   - Add parent (also Ctrl+N on the selected person);
+  - Add child: the same form; the other parent is one of the person's partners or unknown. A child with an unknown other parent joins the person's family with an unknown partner. Adding a sibling is adding a child to a parent;
   - Delete.
+- Right-clicking the background of the tree view (not a person) opens a context menu with "Add an outside person", which opens the [outside persons section](#outside-persons-section) with the new person form.
 - Adding a parent opens a form inside a card that floats over the family tree.
   - The form does not ask for a slot: it follows from the sex entered (see [Relationships](#relationships)).
   - When the person already has one parent, the sex field is pre-filled with the opposite sex. The user can change it.
+  - The new parent is also the parent of the person's full siblings; the form says so.
   - The menu entry is disabled when both parents already exist.
 - Instead of entering a new person, the form can copy an existing person of the tree, chosen with the search. The form is filled with a full copy of that person, whose fields cannot be edited. The form is then saved automatically, and the copy is merged with the original: the existing person becomes the parent and appears in the tree as a [repeated node](#tree-view).
 - Adding a parent, including the automatic merge, is one undoable action.
 - Existing persons are edited directly in their full card (see [Full card](#full-card)).
-- Deleting a person deletes that person and all their ancestors, except ancestors still linked to the root person through another line (see [Repeated nodes](#tree-view)), which are kept.
+- Deleting a person of the family tree deletes them and everyone the deletion cuts off from the root person: their ancestors not linked to the root person through another line (see [Repeated nodes](#tree-view)), and the siblings, partners or descendants hanging only from them. Nobody silently becomes an outside person. Deleting an outside person deletes only them.
+  - The deleted persons leave their shared events; an event left without anybody is deleted.
   - A confirmation first shows how many persons will be deleted.
   - The root person cannot be deleted.
   - The whole deletion is one undoable action.
@@ -237,7 +247,7 @@ Each person in the tree is shown as a summary card with:
 
 ## Search
 
-- A search bar on the family tree page focuses the tree on a person.
+- A search bar on the family tree page focuses the tree on a person. It lists the persons of the family tree only.
 - Matches first names, last name (maiden name) and married name.
 - Partial matches. Case and accents are ignored (`e` matches `é`). No spelling variants.
 - Each result shows the person's name and birth date, to tell apart persons with the same name.
@@ -246,9 +256,15 @@ Each person in the tree is shown as a summary card with:
 
 ## Fan chart
 
-- Shows the ancestors of the selected person only, as a fan.
+- Shows the ancestors of the selected person only, as a fan (never their siblings).
 - The number of generations is configurable.
 - Same hover and click behaviour as the tree view.
+
+# Outside persons section
+
+- An entry of the navigation bar. A searchable list of the outside persons as cards (picture, name, dates), with a "New outside person" button opening the same form as Add parent.
+- Clicking an outside person opens their full card, the same editable card as on the family tree, with the usual notes to describe how they may be related.
+- Right-clicking an outside person offers Add parent, Add child and Delete. Choosing a person of the family tree as their parent or child makes them join the family tree, and they leave this section.
 
 # Timeline page
 
@@ -256,22 +272,23 @@ Each person in the tree is shown as a summary card with:
 - Only events with an exact date (day, month and year) are placed. Events with a vague or unknown date are not shown.
 - Events are filtered by type: the user chooses which event types (built-in and custom) are shown.
 - The timeline moves like the tree: click and hold to pan. A fit-to-screen option shows the whole range.
-- Hovering an event shows a card, after a short delay; clicking it shows the card at once. The card links to the family tree page, centred on the person concerned.
+- An "Include outside persons" filter, saved per tree, shows or hides the events that involve only outside persons.
+- Hovering an event shows a card, after a short delay; clicking it shows the card at once. The card links to the family tree page, centred on the person concerned (for an outside person, to their card in the outside persons section).
 
 # Statistics page
 
-- Shows statistics about the tree. The list of figures is to be defined (see [Open questions](#open-questions)).
+- Shows statistics about the persons of the family tree, and the number of outside persons. The list of figures is in CLAUDE.md.
 
 # Relationship calculator page
 
-- The user picks two persons (using the same search as the family tree page).
-- The page shows how they are related (for example "second cousin"), in the selected language, and the chain of persons that links them.
+- The user picks two persons (using the same search as the family tree page, outside persons included).
+- The page shows how they are related (for example "second cousin"), in the selected language, and the chain of persons that links them; for an outside person, that no relationship is known.
 
 # Export page
 
-- Exports the whole tree to GEDCOM 7. There is no filtering, including of living persons.
+- Exports the whole tree to GEDCOM 7, outside persons included. There is no filtering, including of living persons.
 - Exporting as GEDZIP (GEDCOM 7 and the pictures in a single zip file) is nice to have if easy, but not mandatory.
-- A person's two parents are exported as a GEDCOM family: the parent in the first slot as `HUSB` and the parent in the second slot as `WIFE`, whatever their sex.
+- Each family is exported as a GEDCOM family: the parent in the first slot as `HUSB` and the parent in the second slot as `WIFE`, whatever their sex.
 
 # Undo and redo
 

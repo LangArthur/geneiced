@@ -334,20 +334,14 @@ mod tests {
         let root = tree.root();
         let a = tree.new_person_id();
         let b = tree.new_person_id();
-        let link = |child, slot, parent| Operation::SetParent {
-            child,
-            slot,
-            old: None,
-            new: Some(parent),
-        };
         tree.apply_all(&[
             Operation::InsertPerson(Person::new(a)),
             Operation::InsertPerson(Person::new(b)),
-            link(root, ParentSlot::First, a),
-            link(root, ParentSlot::Second, b),
-            link(b, ParentSlot::First, a),
         ])
         .unwrap();
+        tree.link_parent(root, ParentSlot::First, a).unwrap();
+        tree.link_parent(root, ParentSlot::Second, b).unwrap();
+        tree.link_parent(b, ParentSlot::First, a).unwrap();
         tree
     }
 
@@ -386,28 +380,25 @@ mod tests {
         let father = tree.parents(root).first.unwrap();
         let mother = tree.parents(root).second.unwrap();
         // Replace the collapse of the fixture by a shared grandparent.
+        let mother_family = tree.family_of(mother).unwrap();
         tree.apply_all(&[
-            Operation::SetParent {
-                child: mother,
+            Operation::SetFamilyParent {
+                family: mother_family,
                 slot: ParentSlot::First,
                 old: Some(father),
                 new: None,
             },
             Operation::InsertPerson(Person::new(shared)),
-            Operation::SetParent {
-                child: mother,
+            Operation::SetFamilyParent {
+                family: mother_family,
                 slot: ParentSlot::First,
-                old: None,
-                new: Some(shared),
-            },
-            Operation::SetParent {
-                child: father,
-                slot: ParentSlot::Second,
                 old: None,
                 new: Some(shared),
             },
         ])
         .unwrap();
+        tree.link_parent(father, ParentSlot::Second, shared)
+            .unwrap();
         assert_eq!(smallest_number(&tree, shared), Some(sosa(5)));
     }
 }

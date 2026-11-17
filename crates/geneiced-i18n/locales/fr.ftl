@@ -124,6 +124,7 @@ timeline-empty = Aucun événement n’a encore de date exacte.
 timeline-empty-filtered = Aucun événement des types choisis n’a de date exacte.
 timeline-chip = { $event } · { $names }
 timeline-couple = { $first } et { $second }
+timeline-group = { $first } et { $count } autres
 timeline-card-help = Cliquez sur un nom pour afficher la personne dans l’arbre.
 
 ## Statistics page
@@ -544,6 +545,7 @@ delete-kept = Les ancêtres encore reliés à la personne racine par une autre l
 delete-confirm = Supprimer
 edit-error-both-parents = Cette personne a déjà deux parents.
 edit-error-already-parent = Cette personne est déjà un parent de l’enfant.
+edit-error-same-parent = Les deux parents doivent être des personnes différentes.
 edit-error-cycle = Une personne ne peut jamais être son propre ancêtre.
 edit-error-unique-event = Cette personne a déjà un événement « { $event } ».
 edit-error-empty-type = Donnez un nom au nouveau type d’événement.
@@ -622,6 +624,8 @@ tree-unavailable-unreadable = le fichier ne peut pas être lu
 
 command-rename-tree = renommage de l’arbre
 command-add-parent = ajout d’un parent
+command-add-child = ajout d’un enfant
+command-add-outside-person = ajout d’une personne extérieure
 command-delete-persons = suppression
 command-edit-person = modification d’une personne
 command-add-event = ajout d’un événement

@@ -15,6 +15,7 @@ use std::collections::HashSet;
 
 use crate::date::{Date, Qualifier};
 use crate::event::{Event, EventKind};
+use crate::families::touched_persons;
 use crate::id::{EventId, PersonId};
 use crate::operation::Operation;
 use crate::tree::FamilyTree;
@@ -139,20 +140,9 @@ impl WarningIndex {
 
     /// Updates the index after `operations` were applied to `tree`.
     pub fn apply(&mut self, tree: &FamilyTree, operations: &[Operation]) {
-        let mut touched: HashSet<PersonId> = HashSet::new();
+        let mut touched = touched_persons(tree, operations);
         for operation in operations {
             match operation {
-                Operation::InsertPerson(person)
-                | Operation::RemovePerson(person)
-                | Operation::UpdatePerson { new: person, .. } => {
-                    touched.insert(person.id);
-                }
-                Operation::SetParent {
-                    child, old, new, ..
-                } => {
-                    touched.insert(*child);
-                    touched.extend(old.iter().chain(new.iter()).copied());
-                }
                 Operation::InsertEvent(event) | Operation::RemoveEvent(event) => {
                     touched.extend(event.participants.iter());
                 }
@@ -197,23 +187,16 @@ mod tests {
     fn tree() -> FamilyTree {
         let mut tree = FamilyTree::new("Test", Person::new(id(0)));
         let father = tree.new_person_id();
-        tree.apply_all(&[
-            Operation::InsertPerson(Person::new(father)),
-            Operation::SetParent {
-                child: id(1),
-                slot: ParentSlot::First,
-                old: None,
-                new: Some(father),
-            },
-        ])
-        .unwrap();
+        tree.apply(&Operation::InsertPerson(Person::new(father)))
+            .unwrap();
+        tree.link_parent(id(1), ParentSlot::First, father).unwrap();
         tree
     }
 
     fn event(tree: &mut FamilyTree, kind: EventKind, person: i64, when: &str) -> Event {
         Event {
             date: date(when),
-            ..Event::new(tree.new_event_id(), kind, Participants::Single(id(person)))
+            ..Event::new(tree.new_event_id(), kind, Participants::single(id(person)))
         }
     }
 

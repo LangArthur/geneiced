@@ -21,7 +21,7 @@ use std::cmp::Reverse;
 use std::collections::hash_map::Entry;
 use std::collections::{BinaryHeap, HashMap, HashSet, VecDeque};
 
-use crate::event::{EventKind, Participants};
+use crate::event::EventKind;
 use crate::id::PersonId;
 use crate::relationship::ParentSlot;
 use crate::tree::FamilyTree;
@@ -649,8 +649,9 @@ fn partners(tree: &FamilyTree, person: PersonId) -> Vec<(PersonId, PersonId)> {
 fn married(tree: &FamilyTree, a: PersonId, b: PersonId) -> bool {
     tree.events_of(a).iter().any(|event| {
         event.kind == EventKind::Marriage
-            && matches!(event.participants, Participants::Couple(x, y)
-                if (x == a && y == b) || (x == b && y == a))
+            && event.participants.len() == 2
+            && event.participants.contains(a)
+            && event.participants.contains(b)
     })
 }
 

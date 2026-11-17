@@ -19,20 +19,13 @@ fn sosa(value: u64) -> Sosa {
 /// up) and the given `(child, slot, parent)` links.
 fn tree(persons: i64, links: &[(i64, ParentSlot, i64)]) -> FamilyTree {
     let mut tree = FamilyTree::new("Test", Person::new(id(0)));
-    let mut operations: Vec<Operation> = (0..persons)
+    let operations: Vec<Operation> = (0..persons)
         .map(|_| Operation::InsertPerson(Person::new(tree.new_person_id())))
         .collect();
-    operations.extend(
-        links
-            .iter()
-            .map(|(child, slot, parent)| Operation::SetParent {
-                child: id(*child),
-                slot: *slot,
-                old: None,
-                new: Some(id(*parent)),
-            }),
-    );
     tree.apply_all(&operations).unwrap();
+    for (child, slot, parent) in links {
+        tree.link_parent(id(*child), *slot, id(*parent)).unwrap();
+    }
     tree
 }
 

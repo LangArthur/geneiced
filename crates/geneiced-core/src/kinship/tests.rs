@@ -1,5 +1,5 @@
 use super::*;
-use crate::event::Event;
+use crate::event::{Event, Participants};
 use crate::generator::{GeneratorConfig, generate};
 use crate::id::EventId;
 use crate::person::{Person, Sex};
@@ -30,18 +30,19 @@ fn tree_with_events(
             ..Person::new(id(raw))
         })
         .collect();
-    FamilyTree::from_parts(TreeParts {
+    let mut parts = TreeParts {
         name: "Test".into(),
         root: Some(id(1)),
         persons,
-        parent_links: links
-            .iter()
-            .map(|(child, slot, parent)| (id(*child), *slot, id(*parent)))
-            .collect(),
         events,
         ..TreeParts::default()
-    })
-    .unwrap()
+    };
+    parts.set_parent_links(
+        links
+            .iter()
+            .map(|(child, slot, parent)| (id(*child), *slot, id(*parent))),
+    );
+    FamilyTree::from_parts(parts).unwrap()
 }
 
 fn person_nodes(raw: &[i64]) -> Vec<ChainNode> {
@@ -367,7 +368,7 @@ fn partners_are_the_parents_of_a_child() {
     let mut marriage = Event::new(
         EventId::from_raw(1),
         EventKind::Marriage,
-        Participants::Couple(id(3), id(2)),
+        Participants::couple(id(3), id(2)),
     );
     marriage.description = "Fictional".into();
     let married = tree_with_events(8, &[(1, First, 2), (1, Second, 3)], vec![marriage]);
