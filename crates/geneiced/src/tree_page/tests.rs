@@ -454,7 +454,7 @@ fn the_context_menu_opens_the_add_parent_form() {
     fixture.send(input(Field::LastName, "Valbrume"));
     fixture.send(input(Field::Date(EventRef::Birth), "12/03/1820"));
     fixture.send(input(Field::Place(EventRef::Birth), "Brumeval"));
-    let outcome = fixture.send(Message::SaveParent);
+    let outcome = fixture.send(Message::SaveForm);
     assert_eq!(outcome.applied.len(), 1, "one undoable action");
     assert_eq!(outcome.applied[0].kind, CommandKind::AddParent);
     assert!(fixture.view.form.is_none());
@@ -826,14 +826,14 @@ fn the_form_is_not_saved_while_a_field_is_wrong() {
     let mut fixture = Fixture::new();
     fixture.send(Message::AddParent(id(2)));
     fixture.send(input(Field::Date(EventRef::Birth), "1820/"));
-    let outcome = fixture.send(Message::SaveParent);
+    let outcome = fixture.send(Message::SaveForm);
     assert!(outcome.applied.is_empty());
     assert_eq!(
         fixture.view.form.as_ref().unwrap().error.as_deref(),
         Some("Correct the highlighted fields first.")
     );
     fixture.send(input(Field::Date(EventRef::Birth), "1820"));
-    let outcome = fixture.send(Message::SaveParent);
+    let outcome = fixture.send(Message::SaveForm);
     assert_eq!(outcome.applied.len(), 1);
     assert!(fixture.view.form.is_none());
 }
@@ -1092,7 +1092,7 @@ fn an_empty_fan_cell_offers_to_add_the_missing_parent() {
         slot: ParentSlot::First,
     });
     let form = fixture.view.form.as_ref().unwrap();
-    assert_eq!(form.child, id(2));
+    assert_eq!(form.purpose, FormPurpose::Parent(id(2)));
     assert_eq!(form.draft.record().person.sex, Sex::Male);
 }
 
@@ -1183,4 +1183,139 @@ fn a_click_on_a_fan_cell_opens_its_card_but_a_drag_does_not() {
     let far = iced::Point::new(position.x + 40.0, position.y);
     fixture.fan_event(&mut state, mouse::Event::CursorMoved { position: far }, far);
     assert!(fixture.fan_event(&mut state, release, far).is_none());
+}
+
+#[test]
+fn a_child_is_added_with_the_other_parent_chosen_in_the_form() {
+    let mut fixture = Fixture::new();
+    // Odon's only partner is Ilda: she is the other parent at first.
+    let node = fixture.node_of(2);
+    fixture.send(Message::ContextMenu {
+        node,
+        position: iced::Point::new(10.0, 20.0),
+    });
+    assert!(shows(&fixture, "Add child"));
+    fixture.send(Message::AddChild(id(2)));
+    let form = fixture.view.form.as_ref().unwrap();
+    assert_eq!(form.purpose, FormPurpose::Child(id(2)));
+    assert_eq!(form.other_parent, Some(id(3)));
+    assert!(shows(&fixture, "New child of Odon Valbrume"));
+    assert!(shows(&fixture, "Other parent"));
+
+    fixture.send(input(Field::FirstNames, "Jorel"));
+    let outcome = fixture.send(Message::SaveForm);
+    assert_eq!(outcome.applied.len(), 1, "one undoable action");
+    assert_eq!(outcome.applied[0].kind, CommandKind::AddChild);
+    assert_eq!(
+        outcome.notices,
+        [Notice::Info("The child was added.".into())]
+    );
+    let child = fixture
+        .tree()
+        .persons()
+        .find(|person| person.first_names == ["Jorel"])
+        .unwrap()
+        .id;
+    // A full sibling of the root person.
+    assert_eq!(
+        fixture.tree().family_of(child),
+        fixture.tree().family_of(id(1))
+    );
+
+    // With an unknown other parent, a family of their own.
+    fixture.send(Message::AddChild(id(2)));
+    fixture.send(Message::OtherParent(None));
+    fixture.send(input(Field::FirstNames, "Mael"));
+    fixture.send(Message::SaveForm);
+    let half = fixture
+        .tree()
+        .persons()
+        .find(|person| person.first_names == ["Mael"])
+        .unwrap()
+        .id;
+    assert_ne!(
+        fixture.tree().family_of(half),
+        fixture.tree().family_of(id(1))
+    );
+    assert_eq!(fixture.tree().parents(half).first, Some(id(2)));
+}
+
+#[test]
+fn the_full_card_lists_siblings_and_the_parent_form_names_them() {
+    let mut fixture = Fixture::new();
+    fixture.send(Message::AddChild(id(2)));
+    fixture.send(input(Field::FirstNames, "Jorel"));
+    fixture.send(Message::SaveForm);
+    fixture.send(Message::AddChild(id(2)));
+    fixture.send(Message::OtherParent(None));
+    fixture.send(input(Field::FirstNames, "Mael"));
+    fixture.send(Message::SaveForm);
+
+    fixture.open_card(1);
+    assert!(shows(&fixture, "Sibling"));
+    assert!(shows(&fixture, "Half-sibling"));
+    fixture.escape();
+
+    // Mael has one parent: the new one is the parent of Mael alone.
+    let mael = fixture
+        .tree()
+        .persons()
+        .find(|person| person.first_names == ["Mael"])
+        .unwrap()
+        .id;
+    fixture.send(Message::AddParent(mael));
+    assert!(!shows(&fixture, "Also the parent of"));
+    fixture.escape();
+    // A second child of Odon with an unknown other parent is Mael's full
+    // sibling: Mael's new parent is theirs too.
+    fixture.send(Message::AddChild(id(2)));
+    fixture.send(Message::OtherParent(None));
+    fixture.send(input(Field::FirstNames, "Lena"));
+    fixture.send(Message::SaveForm);
+    fixture.send(Message::AddParent(mael));
+    assert!(shows(
+        &fixture,
+        "Also the parent of the full siblings of Mael: Lena."
+    ));
+    fixture.escape();
+    // The root person's parents are both known; Jorel's family is theirs.
+    let jorel = fixture
+        .tree()
+        .persons()
+        .find(|person| person.first_names == ["Jorel"])
+        .unwrap()
+        .id;
+    assert_eq!(fixture.tree().parents(jorel), fixture.tree().parents(id(1)));
+}
+
+#[test]
+fn an_existing_person_can_be_linked_as_a_child() {
+    let mut fixture = Fixture::new();
+    // An outside person, linked to nobody.
+    let outside = fixture.document.new_person_id();
+    fixture.apply(&[Operation::InsertPerson(Person {
+        first_names: vec!["Rozenn".into()],
+        last_name: "Ardal".into(),
+        ..Person::new(outside)
+    })]);
+    // The tree search does not list them.
+    fixture.send(Message::SearchChanged("rozenn".into()));
+    assert!(fixture.view.search.results.is_empty());
+
+    fixture.send(Message::AddChild(id(2)));
+    fixture.send(Message::CopySearch("rozenn".into()));
+    assert_eq!(fixture.view.form.as_ref().unwrap().copy.results, [outside]);
+    let outcome = fixture.send(Message::CopyPerson(outside));
+    assert_eq!(outcome.applied.len(), 1);
+    assert_eq!(
+        outcome.notices,
+        [Notice::Info("The person was added as a child.".into())]
+    );
+    assert_eq!(
+        fixture.tree().family_of(outside),
+        fixture.tree().family_of(id(1))
+    );
+    // They joined the tree: the search finds them now.
+    fixture.send(Message::SearchChanged("rozenn".into()));
+    assert_eq!(fixture.view.search.results, [outside]);
 }

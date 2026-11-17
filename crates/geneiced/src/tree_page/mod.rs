@@ -1,6 +1,6 @@
 //! The family tree page: the tree view or the fan chart, with their toolbar,
-//! search, full cards and editing (context menu, add-parent form, deletion,
-//! merges).
+//! search, full cards and editing (context menu, the form adding a parent or
+//! a child, deletion, merges).
 //!
 //! The page keeps the selected person (with the Sosa number of the line used
 //! to reach them), the layout of their view in the active mode, and the
@@ -24,12 +24,14 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use geneiced_core::delete::{persons_to_delete, plan_delete};
-use geneiced_core::edit::{plan_add_parent, plan_link_parent, suggested_parent_sex};
+use geneiced_core::edit::{
+    plan_add_child, plan_add_parent, plan_link_child, plan_link_parent, suggested_parent_sex,
+};
 use geneiced_core::merge::{plan_mark_distinct, plan_merge};
 use geneiced_core::sosa::smallest_number;
 use geneiced_core::{
-    Applied, Change, Command, Document, DuplicateIndex, EditError, FamilyTree, NameIndex,
-    Operation, ParentSlot, PersonDraft, PersonId, PersonRecord, PictureFile, Sex, Sosa,
+    Applied, Change, Command, Document, DuplicateIndex, EditError, FamilyTree, Membership,
+    NameIndex, Operation, ParentSlot, PersonDraft, PersonId, PersonRecord, PictureFile, Sex, Sosa,
     TreeViewSettings, WarningIndex,
 };
 use geneiced_i18n::{Localizer, msg};
@@ -169,18 +171,24 @@ pub enum Message {
         child: PersonId,
         slot: ParentSlot,
     },
-    /// Asks to delete a person with their ancestors.
+    /// Opens the form adding a child to a person.
+    AddChild(PersonId),
+    /// The other parent of the child of the form, `None` when unknown.
+    OtherParent(Option<PersonId>),
+    /// Asks to delete a person with the persons hanging only from them.
     Delete(PersonId),
     ConfirmDelete,
-    /// Closes the add-parent form or the deletion dialog.
+    /// Closes the person form or the deletion dialog.
     CloseDialog,
-    /// A change in the open editor: the add-parent form if it is open, else
-    /// the full card.
+    /// A change in the open editor: the person form if it is open, else the
+    /// full card.
     Editor(EditorMessage),
-    SaveParent,
-    /// The search of an existing person to copy as the new parent.
+    /// Saves the person form.
+    SaveForm,
+    /// The search of an existing person to link instead of a new one.
     CopySearch(String),
-    /// The existing person becomes the new parent (a repeated node).
+    /// The existing person becomes the new parent (a repeated node) or the
+    /// new child.
     CopyPerson(PersonId),
     Merge {
         kept: PersonId,
@@ -275,10 +283,30 @@ struct ContextMenu {
     slot: Option<ParentSlot>,
 }
 
-/// The form adding a parent, floating over the tree.
+/// Who the person form adds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FormPurpose {
+    /// A parent of this person (and of their full siblings).
+    Parent(PersonId),
+    /// A child of this person.
+    Child(PersonId),
+}
+
+impl FormPurpose {
+    /// The person the form adds a relative to.
+    fn person(self) -> PersonId {
+        match self {
+            FormPurpose::Parent(person) | FormPurpose::Child(person) => person,
+        }
+    }
+}
+
+/// The form adding a parent or a child, floating over the tree.
 #[derive(Debug)]
-struct ParentForm {
-    child: PersonId,
+struct PersonForm {
+    purpose: FormPurpose,
+    /// For a child: their other parent, `None` when unknown.
+    other_parent: Option<PersonId>,
     draft: PersonDraft,
     editor: Editor,
     copy: PersonSearch,
@@ -430,10 +458,12 @@ pub struct TreeView {
     card: Option<FullCard>,
     search: PersonSearch,
     menu: Option<ContextMenu>,
-    form: Option<ParentForm>,
+    form: Option<PersonForm>,
     delete: Option<DeleteDialog>,
     picture_target: Option<PictureTarget>,
     index: NameIndex,
+    /// The persons of the family tree, as opposed to outside persons.
+    membership: Membership,
     warnings: WarningIndex,
     duplicates: DuplicateIndex,
     labels: Labels,
@@ -468,6 +498,7 @@ impl TreeView {
             delete: None,
             picture_target: None,
             index: NameIndex::new(tree),
+            membership: Membership::new(tree),
             warnings: WarningIndex::new(tree),
             duplicates: DuplicateIndex::new(tree),
             labels: Labels::default(),
@@ -501,8 +532,8 @@ impl TreeView {
         }
     }
 
-    /// A dialog (the add-parent form or the deletion confirmation) is open
-    /// over the tree.
+    /// A dialog (the person form or the deletion confirmation) is open over
+    /// the tree.
     pub fn has_dialog(&self) -> bool {
         self.form.is_some() || self.delete.is_some()
     }
@@ -639,7 +670,11 @@ impl TreeView {
                 }
             }
             Message::HoverTick(now) => self.hover_tick(document.tree(), now),
-            Message::SearchChanged(query) => self.search.search(query, &self.index),
+            Message::SearchChanged(query) => {
+                let membership = &self.membership;
+                self.search
+                    .search_where(query, &self.index, |person| membership.in_tree(person));
+            }
             Message::SearchSubmitted => {
                 if let Some(person) = self.search.highlighted() {
                     return self.update(Message::Select(person), document, localizer);
@@ -688,6 +723,17 @@ impl TreeView {
                 };
                 self.open_parent_form(child, Some(sex), document, localizer, &mut outcome)
             }
+            Message::AddChild(parent) => {
+                self.open_child_form(parent, document, localizer, &mut outcome)
+            }
+            Message::OtherParent(other) => {
+                if let Some(form) = &mut self.form
+                    && matches!(form.purpose, FormPurpose::Child(_))
+                {
+                    form.other_parent = other;
+                    form.error = None;
+                }
+            }
             Message::Delete(person) => {
                 self.menu = None;
                 self.close_card(document, localizer, &mut outcome);
@@ -731,7 +777,7 @@ impl TreeView {
             Message::Editor(message) => {
                 self.editor_message(message, document, localizer, &mut outcome)
             }
-            Message::SaveParent => self.save_parent(document, localizer, &mut outcome),
+            Message::SaveForm => self.save_form(document, localizer, &mut outcome),
             Message::CopySearch(query) => {
                 if let Some(form) = &mut self.form {
                     form.copy.search(query, &self.index);
@@ -739,16 +785,22 @@ impl TreeView {
             }
             Message::CopyPerson(person) => {
                 if let Some(form) = &self.form {
-                    let child = form.child;
-                    let planned =
-                        document.with_ids(|tree, ids| plan_link_parent(tree, ids, child, person));
+                    let (purpose, other) = (form.purpose, form.other_parent);
+                    let planned = document.with_ids(|tree, ids| match purpose {
+                        FormPurpose::Parent(child) => plan_link_parent(tree, ids, child, person),
+                        FormPurpose::Child(parent) => {
+                            plan_link_child(tree, ids, parent, other, person)
+                        }
+                    });
+                    let notice = match purpose {
+                        FormPurpose::Parent(_) => msg::NOTIFY_PARENT_COPIED,
+                        FormPurpose::Child(_) => msg::NOTIFY_CHILD_COPIED,
+                    };
                     match planned {
                         Ok(command) => {
                             if self.execute(Ok(command), document, localizer, &mut outcome) {
                                 self.form = None;
-                                outcome
-                                    .notices
-                                    .push(Notice::Info(localizer.text(msg::NOTIFY_PARENT_COPIED)));
+                                outcome.notices.push(Notice::Info(localizer.text(notice)));
                             }
                         }
                         Err(error) => {
@@ -958,6 +1010,12 @@ impl TreeView {
             )
         });
         if structure_changed {
+            self.membership = Membership::new(tree);
+            if let Some(form) = &self.form
+                && tree.person(form.purpose.person()).is_none()
+            {
+                self.form = None;
+            }
             let person = self.selection.person;
             let removed = tree.person(person).is_none();
             if removed {
@@ -1265,9 +1323,51 @@ impl TreeView {
             return;
         }
         let sex = sex.unwrap_or_else(|| suggested_parent_sex(tree, child));
+        self.open_form(FormPurpose::Parent(child), None, sex, document, outcome);
+    }
+
+    /// Opens the form adding a child to `parent`; their other parent is the
+    /// parent's only partner, if they have one.
+    fn open_child_form(
+        &mut self,
+        parent: PersonId,
+        document: &mut Document,
+        localizer: &Localizer,
+        outcome: &mut Outcome,
+    ) {
+        self.menu = None;
+        self.search.open = false;
+        self.close_card(document, localizer, outcome);
+        let tree = document.tree();
+        if tree.person(parent).is_none() {
+            return;
+        }
+        let partners = tree.partners(parent);
+        let other = match partners.as_slice() {
+            [only] => Some(*only),
+            _ => None,
+        };
+        self.open_form(
+            FormPurpose::Child(parent),
+            other,
+            Sex::Unknown,
+            document,
+            outcome,
+        );
+    }
+
+    fn open_form(
+        &mut self,
+        purpose: FormPurpose,
+        other_parent: Option<PersonId>,
+        sex: Sex,
+        document: &mut Document,
+        outcome: &mut Outcome,
+    ) {
         let draft = PersonDraft::new(document.new_person_id(), sex);
-        self.form = Some(ParentForm {
-            child,
+        self.form = Some(PersonForm {
+            purpose,
+            other_parent,
             editor: Editor::new(draft.record()),
             draft,
             copy: PersonSearch::default(),
@@ -1276,12 +1376,7 @@ impl TreeView {
         outcome.then(iced::widget::operation::focus(Field::LastName.id()));
     }
 
-    fn save_parent(
-        &mut self,
-        document: &mut Document,
-        localizer: &Localizer,
-        outcome: &mut Outcome,
-    ) {
+    fn save_form(&mut self, document: &mut Document, localizer: &Localizer, outcome: &mut Outcome) {
         if let Some(form) = &mut self.form {
             form.error = None;
         }
@@ -1298,14 +1393,20 @@ impl TreeView {
             form.error = Some(localizer.text(msg::PARENT_FORM_FIX_ERRORS));
             return;
         }
-        let (child, draft) = (form.child, &form.draft);
-        match document.with_ids(|tree, ids| plan_add_parent(tree, ids, child, draft)) {
+        let (purpose, other, draft) = (form.purpose, form.other_parent, &form.draft);
+        let planned = document.with_ids(|tree, ids| match purpose {
+            FormPurpose::Parent(child) => plan_add_parent(tree, ids, child, draft),
+            FormPurpose::Child(parent) => plan_add_child(tree, ids, parent, other, draft),
+        });
+        let notice = match purpose {
+            FormPurpose::Parent(_) => msg::NOTIFY_PARENT_ADDED,
+            FormPurpose::Child(_) => msg::NOTIFY_CHILD_ADDED,
+        };
+        match planned {
             Ok(command) => {
                 if self.execute(Ok(command), document, localizer, outcome) {
                     self.form = None;
-                    outcome
-                        .notices
-                        .push(Notice::Info(localizer.text(msg::NOTIFY_PARENT_ADDED)));
+                    outcome.notices.push(Notice::Info(localizer.text(notice)));
                 }
             }
             Err(error) => form.error = Some(errors::edit(localizer, &error)),

@@ -596,6 +596,7 @@ mod tests {
             ("day", FluentValue::from(1)),
             ("count", FluentValue::from(2)),
             ("ancestors", FluentValue::from(1)),
+            ("others", FluentValue::from(1)),
             ("min", FluentValue::from(1)),
             ("max", FluentValue::from(500)),
             ("generations", FluentValue::from(7)),

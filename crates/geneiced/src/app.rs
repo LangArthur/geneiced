@@ -1252,7 +1252,7 @@ mod tests {
         let messages = click(&app, "Add the parent");
         assert!(matches!(
             messages.as_slice(),
-            [Message::Tree(tree_page::Message::SaveParent)]
+            [Message::Tree(tree_page::Message::SaveForm)]
         ));
         for message in messages {
             let _ = app.update(message);

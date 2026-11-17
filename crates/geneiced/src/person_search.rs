@@ -29,7 +29,17 @@ impl PersonSearch {
     /// Searches the names matching `query`; the results open unless the
     /// query is blank.
     pub fn search(&mut self, query: String, index: &NameIndex) {
-        let results = index.search(&query, LIMIT);
+        self.search_where(query, index, |_| true);
+    }
+
+    /// Like [`PersonSearch::search`], among the persons `keep` accepts.
+    pub fn search_where(
+        &mut self,
+        query: String,
+        index: &NameIndex,
+        keep: impl Fn(PersonId) -> bool,
+    ) {
+        let results = index.search_where(&query, LIMIT, keep);
         *self = Self {
             open: !query.trim().is_empty(),
             query,

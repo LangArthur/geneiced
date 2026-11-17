@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use geneiced_core::{FamilyTree, TreeViewSettings};
+use geneiced_core::{FamilyTree, PersonId, TreeViewSettings};
 use geneiced_i18n::{Localizer, msg};
 use iced::widget::{
     Column, button, canvas, center, column, container, mouse_area, opaque, pick_list, pin, row,
@@ -13,8 +13,9 @@ use iced::{Alignment, Element, Length};
 use super::canvas::TreeCanvas;
 use super::editor::{Fields, Lookup, heading};
 use super::fan::{FanCanvas, FanPainter, FanScene};
-use super::{Message, ParentForm, TreeView, ViewMode, card, layout_size};
+use super::{FormPurpose, Message, PersonForm, TreeView, ViewMode, card, layout_size};
 use crate::person_search;
+use crate::select::select;
 use crate::theme;
 
 pub const SEARCH_INPUT: &str = "tree-search";
@@ -36,6 +37,19 @@ struct GenerationChoice {
 }
 
 impl fmt::Display for GenerationChoice {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.label)
+    }
+}
+
+/// An entry of the list choosing the other parent of a new child.
+#[derive(Debug, Clone, PartialEq)]
+struct ParentChoice {
+    person: Option<PersonId>,
+    label: String,
+}
+
+impl fmt::Display for ParentChoice {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.label)
     }
@@ -93,7 +107,7 @@ pub fn view<'a>(
         layers.push(menu);
     }
     if let Some(form) = &page.form {
-        layers.push(dialog(parent_form(page, form, tree, l)));
+        layers.push(dialog(person_form(page, form, tree, l)));
     }
     if let Some(dialog_state) = &page.delete {
         layers.push(dialog(delete_dialog(dialog_state, tree, l)));
@@ -306,6 +320,7 @@ fn context_menu<'a>(
                 can_add,
                 Message::AddParent(person)
             ),
+            entry(l.text(msg::MENU_ADD_CHILD), true, Message::AddChild(person)),
             entry(
                 l.text(msg::MENU_DELETE),
                 can_delete,
@@ -351,14 +366,14 @@ fn delete_dialog<'a>(
     let name = tree
         .person(dialog.person)
         .map_or_else(|| l.text(msg::UNKNOWN), |person| l.person_name(person));
-    let ancestors = dialog.count.saturating_sub(1);
+    let others = dialog.count.saturating_sub(1);
     let content = column![
         text(l.format(msg::DELETE_TITLE, &[("name", name.clone().into())])).size(20),
         text(l.format(
             msg::DELETE_SUMMARY,
             &[
                 ("count", dialog.count.into()),
-                ("ancestors", ancestors.into()),
+                ("others", others.into()),
                 ("name", name.into()),
             ],
         ))
@@ -385,17 +400,107 @@ fn delete_dialog<'a>(
         .into()
 }
 
-fn parent_form<'a>(
+/// The note of the form adding a parent: the full siblings who get the new
+/// parent too.
+fn siblings_note<'a>(
+    tree: &FamilyTree,
+    child: PersonId,
+    l: &Localizer,
+) -> Option<Element<'a, Message>> {
+    let family = tree.family_of(child)?;
+    let name = |person: PersonId| {
+        tree.person(person)
+            .map_or_else(|| l.text(msg::UNKNOWN), |person| l.person_name(person))
+    };
+    let mut siblings: Vec<PersonId> = tree
+        .family_children(family)
+        .iter()
+        .copied()
+        .filter(|sibling| *sibling != child)
+        .collect();
+    if siblings.is_empty() {
+        return None;
+    }
+    siblings.sort();
+    let names = siblings
+        .into_iter()
+        .map(name)
+        .collect::<Vec<_>>()
+        .join(", ");
+    Some(
+        text(l.format(
+            msg::PARENT_FORM_SIBLINGS,
+            &[("names", names.into()), ("name", name(child).into())],
+        ))
+        .size(13)
+        .style(theme::muted)
+        .into(),
+    )
+}
+
+/// The list choosing the other parent of a new child: unknown, or one of
+/// the parent's partners.
+fn other_parent<'a>(
+    tree: &FamilyTree,
+    parent: PersonId,
+    current: Option<PersonId>,
+    l: &Localizer,
+) -> Element<'a, Message> {
+    let mut choices = vec![ParentChoice {
+        person: None,
+        label: l.text(msg::UNKNOWN),
+    }];
+    choices.extend(tree.partners(parent).into_iter().map(|partner| {
+        ParentChoice {
+            person: Some(partner),
+            label: tree
+                .person(partner)
+                .map_or_else(|| l.text(msg::UNKNOWN), |person| l.person_name(person)),
+        }
+    }));
+    let selected = choices
+        .iter()
+        .find(|choice| choice.person == current)
+        .cloned();
+    let list = select(choices, selected, |choice: ParentChoice| {
+        Message::OtherParent(choice.person)
+    })
+    .padding([4, 8])
+    .text_size(14)
+    .width(Length::Fill);
+    column![heading(l.text(msg::CHILD_FORM_OTHER_PARENT)), list]
+        .spacing(4)
+        .into()
+}
+
+fn person_form<'a>(
     page: &'a TreeView,
-    form: &'a ParentForm,
+    form: &'a PersonForm,
     tree: &'a FamilyTree,
     l: &'a Localizer,
 ) -> Element<'a, Message> {
-    let child_name = tree
-        .person(form.child)
+    let relative = form.purpose.person();
+    let relative_name = tree
+        .person(relative)
         .map_or_else(|| l.text(msg::UNKNOWN), |person| l.person_name(person));
-    // The new parent can share events with the child's other parent.
-    let partners: Vec<_> = tree.parents(form.child).iter().map(|(_, id)| id).collect();
+    // The persons the new one can share events with: for a parent, the
+    // child's other parent; for a child, their parents.
+    let partners: Vec<PersonId> = match form.purpose {
+        FormPurpose::Parent(child) => tree.parents(child).iter().map(|(_, id)| id).collect(),
+        FormPurpose::Child(parent) => std::iter::once(parent).chain(form.other_parent).collect(),
+    };
+    let (title, copy_help, save) = match form.purpose {
+        FormPurpose::Parent(_) => (
+            msg::PARENT_FORM_TITLE,
+            msg::PARENT_FORM_COPY_HELP,
+            msg::PARENT_FORM_SAVE,
+        ),
+        FormPurpose::Child(_) => (
+            msg::CHILD_FORM_TITLE,
+            msg::CHILD_FORM_COPY_HELP,
+            msg::CHILD_FORM_SAVE,
+        ),
+    };
     let record = form.draft.record();
     let fields = Fields {
         editor: &form.editor,
@@ -414,9 +519,7 @@ fn parent_form<'a>(
         .padding([6, 10]);
     let mut copy = column![
         heading(l.text(msg::PARENT_FORM_COPY)),
-        text(l.text(msg::PARENT_FORM_COPY_HELP))
-            .size(12)
-            .style(theme::muted),
+        text(l.text(copy_help)).size(12).style(theme::muted),
         copy_input,
     ]
     .spacing(4);
@@ -432,7 +535,7 @@ fn parent_form<'a>(
     let header = row![
         card::picture(&record.person, &page.pictures, &page.pictures_dir),
         column![
-            text(l.format(msg::PARENT_FORM_TITLE, &[("name", child_name.into())])).size(19),
+            text(l.format(title, &[("name", relative_name.into())])).size(19),
             fields.picture_actions().map(Message::Editor),
         ]
         .spacing(4)
@@ -441,8 +544,14 @@ fn parent_form<'a>(
     .spacing(12)
     .align_y(Alignment::Center);
 
-    let mut sections: Vec<Element<'a, Message>> = vec![
-        header.into(),
+    let mut sections: Vec<Element<'a, Message>> = vec![header.into()];
+    match form.purpose {
+        FormPurpose::Parent(child) => sections.extend(siblings_note(tree, child, l)),
+        FormPurpose::Child(parent) => {
+            sections.push(other_parent(tree, parent, form.other_parent, l));
+        }
+    }
+    sections.extend([
         copy.into(),
         rule::horizontal(1).into(),
         heading(l.text(msg::PARENT_FORM_NEW)),
@@ -451,7 +560,7 @@ fn parent_form<'a>(
         fields.life().map(Message::Editor),
         rule::horizontal(1).into(),
         fields.notes().map(Message::Editor),
-    ];
+    ]);
     if let Some(error) = &form.error {
         sections.push(text(error.clone()).size(13).style(theme::error_text).into());
     }
@@ -461,10 +570,10 @@ fn parent_form<'a>(
             .style(button::secondary)
             .padding([8, 16])
             .on_press(Message::CloseDialog),
-        button(text(l.text(msg::PARENT_FORM_SAVE)))
+        button(text(l.text(save)))
             .style(button::primary)
             .padding([8, 16])
-            .on_press(Message::SaveParent),
+            .on_press(Message::SaveForm),
     ]
     .spacing(8);
     // The fields scroll in the height left by the buttons, which stay

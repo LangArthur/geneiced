@@ -452,6 +452,14 @@ full-card-partners = { $count ->
     [one] Partner
    *[other] Partners
 }
+full-card-siblings = { $count ->
+    [one] Sibling
+   *[other] Siblings
+}
+full-card-half-siblings = { $count ->
+    [one] Half-sibling
+   *[other] Half-siblings
+}
 full-card-children = { $count ->
     [one] Child
    *[other] Children
@@ -473,6 +481,7 @@ event-death = Death
 ## Editing
 
 menu-add-parent = Add parent
+menu-add-child = Add child
 menu-delete = Delete
 date-mode-exact = Exact
 date-mode-about = About
@@ -508,6 +517,11 @@ picture-dialog-filter = Pictures (PNG, JPEG)
 duplicate-merge = Merge into this person
 duplicate-distinct = Not the same person
 parent-form-title = New parent of { $name }
+parent-form-siblings = Also the parent of the full siblings of { $name }: { $names }.
+child-form-title = New child of { $name }
+child-form-other-parent = Other parent
+child-form-copy-help = Choose a person: they become this child. A person without parents joins the family of the two parents, a person with one parent gets the other one.
+child-form-save = Add the child
 parent-form-copy = Copy an existing person
 parent-form-copy-help = Choose a person of the tree: they become this parent and appear at both places in the tree.
 parent-form-copy-placeholder = Search a person…
@@ -517,12 +531,12 @@ parent-form-fix-errors = Correct the highlighted fields first.
 delete-title = Delete { $name }?
 delete-summary = { $count ->
     [one] { $name } will be deleted.
-   *[other] { $count } persons will be deleted: { $name } and { $ancestors ->
-        [one] one of their ancestors
-       *[other] { $ancestors } of their ancestors
+   *[other] { $count } persons will be deleted: { $name } and { $others ->
+        [one] one relative linked to the root person only through them
+       *[other] { $others } relatives linked to the root person only through them
     }.
 }
-delete-kept = Ancestors still linked to the root person through another line are kept. You can undo the deletion.
+delete-kept = Persons still linked to the root person in another way are kept. You can undo the deletion.
 delete-confirm = Delete
 edit-error-both-parents = This person already has two parents.
 edit-error-already-parent = This person is already a parent of the child.
@@ -566,6 +580,8 @@ notify-tree-created = The tree “{ $name }” was created.
 notify-tree-settings-failed = The view options could not be saved: { $error }
 notify-parent-added = The parent was added.
 notify-parent-copied = The person was added as a parent.
+notify-child-added = The child was added.
+notify-child-copied = The person was added as a child.
 notify-persons-deleted = { $count ->
     [one] 1 person was deleted.
    *[other] { $count } persons were deleted.

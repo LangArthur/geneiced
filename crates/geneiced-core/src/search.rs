@@ -140,6 +140,16 @@ impl NameIndex {
     /// Persons whose names match every word of `query`, best matches first,
     /// at most `limit` of them. An empty query matches nobody.
     pub fn search(&self, query: &str, limit: usize) -> SearchResults {
+        self.search_where(query, limit, |_| true)
+    }
+
+    /// Like [`NameIndex::search`], among the persons `keep` accepts.
+    pub fn search_where(
+        &self,
+        query: &str,
+        limit: usize,
+        keep: impl Fn(PersonId) -> bool,
+    ) -> SearchResults {
         let terms: Vec<String> = words(query).collect();
         if terms.is_empty() || limit == 0 {
             return SearchResults::default();
@@ -147,6 +157,7 @@ impl NameIndex {
         let mut matches: Vec<(u32, &Entry, PersonId)> = self
             .entries
             .iter()
+            .filter(|(id, _)| keep(**id))
             .filter_map(|(id, entry)| entry.score(&terms).map(|score| (score, entry, *id)))
             .collect();
         let truncated = matches.len() > limit;
@@ -236,6 +247,17 @@ mod tests {
         assert_eq!(ids(&index.search("belle", 10)), [2, 1, 3]);
         // Equal relevance: alphabetical order.
         assert_eq!(ids(&index.search("bel", 10)), [4, 2, 1, 3]);
+    }
+
+    #[test]
+    fn searches_can_be_limited_to_some_persons() {
+        let index = index(&[
+            person(1, &["Aube"], "Valbrume", None),
+            person(2, &["Odon"], "Valbrume", None),
+        ]);
+        let results = index.search_where("valbrume", 10, |id| id.raw() == 2);
+        assert_eq!(ids(&results), [2]);
+        assert!(!results.truncated);
     }
 
     #[test]

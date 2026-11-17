@@ -225,8 +225,25 @@ pub fn view<'a>(
     let parents: Vec<PersonId> = tree.parents(person.id).iter().map(|(_, id)| id).collect();
     let mut children = tree.children(person.id).to_vec();
     children.sort();
+    let (full, half): (Vec<_>, Vec<_>) = tree
+        .siblings(person.id)
+        .into_iter()
+        .partition(|sibling| sibling.full);
+    let full: Vec<PersonId> = full.into_iter().map(|sibling| sibling.person).collect();
+    let half: Vec<PersonId> = half.into_iter().map(|sibling| sibling.person).collect();
     let groups = [
         (l.text(msg::FULL_CARD_PARENTS), parents),
+        (
+            l.format(msg::FULL_CARD_SIBLINGS, &[("count", full.len().into())]),
+            full,
+        ),
+        (
+            l.format(
+                msg::FULL_CARD_HALF_SIBLINGS,
+                &[("count", half.len().into())],
+            ),
+            half,
+        ),
         (
             l.format(
                 msg::FULL_CARD_PARTNERS,

@@ -471,6 +471,14 @@ full-card-partners = { $count ->
     [one] Conjoint
    *[other] Conjoints
 }
+full-card-siblings = { $count ->
+    [one] Frère ou sœur
+   *[other] Frères et sœurs
+}
+full-card-half-siblings = { $count ->
+    [one] Demi-frère ou demi-sœur
+   *[other] Demi-frères et demi-sœurs
+}
 full-card-children = { $count ->
     [one] Enfant
    *[other] Enfants
@@ -492,6 +500,7 @@ event-death = Décès
 ## Editing
 
 menu-add-parent = Ajouter un parent
+menu-add-child = Ajouter un enfant
 menu-delete = Supprimer
 date-mode-exact = Exacte
 date-mode-about = Vers
@@ -527,6 +536,11 @@ picture-dialog-filter = Images (PNG, JPEG)
 duplicate-merge = Fusionner dans cette personne
 duplicate-distinct = Ce n’est pas la même personne
 parent-form-title = Nouveau parent de { $name }
+parent-form-siblings = Aussi parent des frères et sœurs de { $name } : { $names }.
+child-form-title = Nouvel enfant de { $name }
+child-form-other-parent = Autre parent
+child-form-copy-help = Choisissez une personne : elle devient cet enfant. Une personne sans parents rejoint la famille des deux parents, une personne avec un seul parent reçoit l’autre.
+child-form-save = Ajouter l’enfant
 parent-form-copy = Copier une personne existante
 parent-form-copy-help = Choisissez une personne de l’arbre : elle devient ce parent et apparaît aux deux endroits de l’arbre.
 parent-form-copy-placeholder = Rechercher une personne…
@@ -536,12 +550,12 @@ parent-form-fix-errors = Corrigez d’abord les champs signalés.
 delete-title = Supprimer { $name } ?
 delete-summary = { $count ->
     [one] { $name } sera supprimé(e).
-   *[other] { $count } personnes seront supprimées : { $name } et { $ancestors ->
-        [one] un de ses ancêtres
-       *[other] { $ancestors } de ses ancêtres
+   *[other] { $count } personnes seront supprimées : { $name } et { $others ->
+        [one] un proche relié à la personne racine seulement par elle
+       *[other] { $others } proches reliés à la personne racine seulement par elle
     }.
 }
-delete-kept = Les ancêtres encore reliés à la personne racine par une autre lignée sont conservés. Vous pouvez annuler la suppression.
+delete-kept = Les personnes encore reliées autrement à la personne racine sont conservées. Vous pouvez annuler la suppression.
 delete-confirm = Supprimer
 edit-error-both-parents = Cette personne a déjà deux parents.
 edit-error-already-parent = Cette personne est déjà un parent de l’enfant.
@@ -585,6 +599,8 @@ notify-tree-created = L’arbre « { $name } » a été créé.
 notify-tree-settings-failed = Les options d’affichage n’ont pas pu être enregistrées : { $error }
 notify-parent-added = Le parent a été ajouté.
 notify-parent-copied = La personne a été ajoutée comme parent.
+notify-child-added = L’enfant a été ajouté.
+notify-child-copied = La personne a été ajoutée comme enfant.
 notify-persons-deleted = { $count ->
     [one] 1 personne a été supprimée.
    *[other] { $count } personnes ont été supprimées.
