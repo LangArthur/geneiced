@@ -30,7 +30,8 @@ pub(crate) fn year(year: i32) -> PartialDate {
 }
 
 /// Jean Pierre Martin (the root person), his parents Louis Martin and Marie
-/// Dupont, and Louis's father, whose names are unknown.
+/// Dupont, and Louis's father, whose names are unknown, present at the
+/// marriage and at the baptism.
 pub(crate) fn sample_tree() -> FamilyTree {
     let root = Person {
         nicknames: vec!["Pierrot".into()],
@@ -55,6 +56,7 @@ pub(crate) fn sample_tree() -> FamilyTree {
     let marriage = Event {
         date: Date::Qualified(geneiced_core::Qualifier::About, year(1945)),
         source: "Civil register".into(),
+        associates: vec![id(4)],
         ..event(2, EventKind::Marriage, Participants::couple(id(3), id(2)))
     };
     let military = Event {
@@ -70,7 +72,10 @@ pub(crate) fn sample_tree() -> FamilyTree {
         date: Date::Qualified(geneiced_core::Qualifier::Before, year(1940)),
         ..event(5, EventKind::Marriage, Participants::single(id(2)))
     };
-    let baptism = event(6, EventKind::Baptism, Participants::single(id(1)));
+    let baptism = Event {
+        associates: vec![id(4), id(3)],
+        ..event(6, EventKind::Baptism, Participants::single(id(1)))
+    };
 
     let mut parts = TreeParts {
         name: "Martin family".into(),

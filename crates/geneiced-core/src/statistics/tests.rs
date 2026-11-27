@@ -390,8 +390,8 @@ fn outside_persons_are_only_counted() {
     let mut tree = family();
     let before = Statistics::of(&tree);
     assert_eq!(before.overview.outside, 0);
-    // An outside man born in a new place, and a census shared with the
-    // root person.
+    // An outside man born in a new place, present at the root person's
+    // census; the root person is present at his.
     let outside = tree.new_person_id();
     let place = Place {
         id: tree.new_place_id(),
@@ -409,10 +409,20 @@ fn outside_persons_are_only_counted() {
     let census_type = tree.event_types().next().unwrap().id;
     let census = Event {
         date: date("1990"),
+        associates: vec![outside],
         ..Event::new(
             tree.new_event_id(),
             EventKind::Custom(census_type),
-            Participants::couple(outside, id(1)),
+            Participants::single(id(1)),
+        )
+    };
+    let his_census = Event {
+        date: date("1800"),
+        associates: vec![id(1)],
+        ..Event::new(
+            tree.new_event_id(),
+            EventKind::Custom(census_type),
+            Participants::single(outside),
         )
     };
     tree.apply_all(&[
@@ -424,6 +434,7 @@ fn outside_persons_are_only_counted() {
         Operation::InsertPlace(place),
         Operation::InsertEvent(birth),
         Operation::InsertEvent(census),
+        Operation::InsertEvent(his_census),
     ])
     .unwrap();
     let after = Statistics::of(&tree);

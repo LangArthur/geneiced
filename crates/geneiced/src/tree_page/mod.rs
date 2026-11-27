@@ -728,6 +728,18 @@ impl TreeView {
                 }
                 self.open_outside(person, document, localizer, &mut outcome);
             }
+            Message::Select(person)
+                if self.is_outside(person) && document.tree().person(person).is_some() =>
+            {
+                // An outside person is never drawn on the tree: their card
+                // opens in their section.
+                let mut shown = self.set_section(Section::Outside, document, localizer);
+                outcome.applied.append(&mut shown.applied);
+                outcome.notices.append(&mut shown.notices);
+                outcome.then(shown.task);
+                outcome.section = Some(Section::Outside);
+                self.open_outside(person, document, localizer, &mut outcome);
+            }
             Message::Select(person) => {
                 let selection = Selection {
                     person,
@@ -913,6 +925,12 @@ impl TreeView {
                 self.delete = None;
                 self.picture_target = self.picture_target.filter(|t| *t != PictureTarget::Form);
             }
+            Message::Editor(EditorMessage::ShowPerson(person)) => {
+                // Names are links in the full card only, never in a form.
+                if self.form.is_none() {
+                    return self.update(Message::Select(person), document, localizer);
+                }
+            }
             Message::Editor(message) => {
                 self.editor_message(message, document, localizer, &mut outcome)
             }
@@ -1093,12 +1111,23 @@ impl TreeView {
         if self.delete.take().is_some() {
             return (true, outcome);
         }
+        // The search of a person to add to an event closes first.
+        if let Some(form) = &mut self.form
+            && form.editor.close_person_search()
+        {
+            return (true, outcome);
+        }
         if self.form.take().is_some() {
             self.picture_target = self.picture_target.filter(|t| *t != PictureTarget::Form);
             return (true, outcome);
         }
         if self.search.open {
             self.search.open = false;
+            return (true, outcome);
+        }
+        if let Some(card) = &mut self.card
+            && card.editor.close_person_search()
+        {
             return (true, outcome);
         }
         if let Some(node) = self.card.as_ref().map(|card| card.node) {

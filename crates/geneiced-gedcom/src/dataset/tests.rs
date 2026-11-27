@@ -44,6 +44,10 @@ fn a_tree_is_written_whole() {
 2 PLAC Lyon, Rhône, France
 2 SOUR @S1@
 1 BAPM Y
+2 ASSO @I4@
+3 ROLE OTHER
+2 ASSO @I3@
+3 ROLE OTHER
 1 FAMC @F1@
 1 NOTE Line one
 2 CONT Line two
@@ -81,6 +85,8 @@ fn a_tree_is_written_whole() {
 1 CHIL @I1@
 1 MARR
 2 DATE ABT 1945
+2 ASSO @I4@
+3 ROLE OTHER
 2 SOUR @S1@
 0 @F2@ FAM
 1 HUSB @I4@
@@ -150,8 +156,8 @@ fn record<'a>(stream: &'a str, person: &str) -> &'a str {
 
 /// Two siblings (persons 2 and 3) are both parents of the root person:
 /// they are children of one family, with the elder child first. A custom
-/// event of two persons who are not parents together is written in the
-/// record of each of them.
+/// event is written in the record of its person only, even with another
+/// person present.
 #[test]
 fn families_follow_parents_and_shared_events() {
     let custom = EventTypeId::from_raw(1);
@@ -175,11 +181,8 @@ fn families_follow_parents_and_shared_events() {
             born(2, 3, 1900),
             Event {
                 date: Date::Qualified(Qualifier::After, year(1950)),
-                ..event(
-                    3,
-                    EventKind::Custom(custom),
-                    Participants::couple(id(5), id(6)),
-                )
+                associates: vec![id(6)],
+                ..event(3, EventKind::Custom(custom), Participants::single(id(5)))
             },
         ],
         places: Vec::new(),
@@ -205,16 +208,16 @@ fn families_follow_parents_and_shared_events() {
     assert_eq!(check_structure(&stream), [6, 3, 0, 0]);
     let stream = readable(&stream);
     assert!(stream.contains("0 @F2@ FAM\n1 HUSB @I4@\n1 WIFE @I5@\n1 CHIL @I3@\n1 CHIL @I2@\n"));
-    for person in ["@I5@", "@I6@"] {
-        assert!(
-            record(&stream, person).contains("1 EVEN\n2 TYPE Business\n2 DATE AFT 1950\n"),
-            "{person}"
-        );
-    }
+    assert!(
+        record(&stream, "@I5@")
+            .contains("1 EVEN\n2 TYPE Business\n2 DATE AFT 1950\n2 ASSO @I6@\n3 ROLE OTHER\n")
+    );
+    assert!(!record(&stream, "@I6@").contains("EVEN"));
 }
 
 /// Siblings whose parents are unknown are the children of a family
-/// without partners; a custom event of three persons is in each record.
+/// without partners; the other persons of an event are associated with
+/// it, in order.
 #[test]
 fn siblings_without_parents_and_group_events_are_exported() {
     let custom = EventTypeId::from_raw(1);
@@ -231,11 +234,10 @@ fn siblings_without_parents_and_group_events_are_exported() {
             (id(1), FamilyId::from_raw(1)),
             (id(2), FamilyId::from_raw(1)),
         ],
-        events: vec![event(
-            1,
-            EventKind::Custom(custom),
-            Participants::new(vec![id(1), id(2), id(3)]).expect("persons"),
-        )],
+        events: vec![Event {
+            associates: vec![id(3), id(2)],
+            ..event(1, EventKind::Custom(custom), Participants::single(id(1)))
+        }],
         event_types: vec![CustomEventType {
             id: custom,
             name: "Census".into(),
@@ -247,11 +249,13 @@ fn siblings_without_parents_and_group_events_are_exported() {
     assert_eq!(check_structure(&stream), [3, 1, 0, 0]);
     let stream = readable(&stream);
     assert!(stream.contains("0 @F1@ FAM\n1 CHIL @I1@\n1 CHIL @I2@\n"));
-    for person in ["@I1@", "@I2@", "@I3@"] {
-        assert!(
-            record(&stream, person).contains("1 EVEN\n2 TYPE Census\n"),
-            "{person}"
-        );
+    assert!(
+        record(&stream, "@I1@").contains(
+            "1 EVEN\n2 TYPE Census\n2 ASSO @I3@\n3 ROLE OTHER\n2 ASSO @I2@\n3 ROLE OTHER\n"
+        )
+    );
+    for person in ["@I2@", "@I3@"] {
+        assert!(!record(&stream, person).contains("EVEN"), "{person}");
     }
 }
 

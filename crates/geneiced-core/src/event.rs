@@ -29,24 +29,25 @@ impl EventKind {
         matches!(self, EventKind::Birth | EventKind::Death)
     }
 
-    /// The largest number of persons an event of this kind can involve, or
-    /// `None` when there is no limit.
-    pub fn max_participants(self) -> Option<usize> {
+    /// The largest number of persons an event of this kind is about: the
+    /// two partners of a marriage, else the person concerned. Any number of
+    /// other persons can be present ([`Event::associates`]).
+    pub fn max_participants(self) -> usize {
         match self {
-            EventKind::Birth | EventKind::Baptism | EventKind::Death => Some(1),
-            EventKind::Marriage => Some(2),
-            EventKind::Custom(_) => None,
+            EventKind::Marriage => 2,
+            EventKind::Birth | EventKind::Baptism | EventKind::Death | EventKind::Custom(_) => 1,
         }
     }
 
-    /// Whether an event of this kind can involve another person.
+    /// Whether an event of this kind can be about a second person (shared
+    /// with a partner).
     pub fn allows_several(self) -> bool {
-        self.max_participants() != Some(1)
+        self.max_participants() > 1
     }
 
-    /// Whether an event of this kind can involve `count` persons.
+    /// Whether an event of this kind can be about `count` persons.
     pub fn allows_participants(self, count: usize) -> bool {
-        count >= 1 && self.max_participants().is_none_or(|max| count <= max)
+        (1..=self.max_participants()).contains(&count)
     }
 }
 
@@ -74,8 +75,9 @@ pub enum EventPlace {
 }
 
 /// The persons an event is about, in order: the person it was created
-/// from comes first. Never empty, and each person appears once (checked by
-/// the tree).
+/// from comes first, then the partner of a marriage. Never empty, and each
+/// person appears once (checked by the tree). The event is part of the life
+/// of each of them.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Participants(Vec<PersonId>);
 
@@ -154,15 +156,6 @@ impl Participants {
     pub fn without(&self, removed: impl Fn(PersonId) -> bool) -> Option<Self> {
         Self::new(self.iter().filter(|id| !removed(*id)).collect())
     }
-
-    /// The participants with `person` added at the end, unless already there.
-    pub fn with(&self, person: PersonId) -> Self {
-        let mut persons = self.0.clone();
-        if !persons.contains(&person) {
-            persons.push(person);
-        }
-        Self(persons)
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -175,6 +168,12 @@ pub struct Event {
     /// Free-text source; the user decides how precise it is.
     pub source: String,
     pub participants: Participants,
+    /// The other persons of the event, in the order they were added: those
+    /// who were present (witnesses, godparents, a declarant...), whose role
+    /// is not recorded. The event is not part of their own life. Each person
+    /// appears once and is not one of the participants (checked by the
+    /// tree).
+    pub associates: Vec<PersonId>,
 }
 
 impl Event {
@@ -187,7 +186,42 @@ impl Event {
             description: String::new(),
             source: String::new(),
             participants,
+            associates: Vec::new(),
         }
+    }
+
+    /// Whether `person` is one of the persons the event is about or one of
+    /// its other persons.
+    pub fn involves(&self, person: PersonId) -> bool {
+        self.participants.contains(person) || self.associates.contains(&person)
+    }
+
+    /// The participants, then the other persons.
+    pub fn persons(&self) -> impl Iterator<Item = PersonId> + '_ {
+        self.participants
+            .iter()
+            .chain(self.associates.iter().copied())
+    }
+
+    /// Whether the other persons are distinct and none of them is a
+    /// participant.
+    pub fn associates_are_valid(&self) -> bool {
+        self.associates.iter().enumerate().all(|(index, person)| {
+            !self.participants.contains(*person) && !self.associates[..index].contains(person)
+        })
+    }
+
+    /// Gives `person`'s place among the other persons to `survivor`, and
+    /// leaves out the other persons who are participants or listed twice.
+    pub fn replace_associate(&mut self, person: PersonId, survivor: PersonId) {
+        let mut associates = Vec::with_capacity(self.associates.len());
+        for id in self.associates.iter().copied() {
+            let id = if id == person { survivor } else { id };
+            if !self.participants.contains(id) && !associates.contains(&id) {
+                associates.push(id);
+            }
+        }
+        self.associates = associates;
     }
 }
 
@@ -214,7 +248,7 @@ mod tests {
     }
 
     #[test]
-    fn participants_are_replaced_added_and_removed() {
+    fn participants_are_replaced_and_removed() {
         let (a, b, c) = (
             PersonId::from_raw(1),
             PersonId::from_raw(2),
@@ -225,8 +259,6 @@ mod tests {
         assert_eq!(group.replaced(b, PersonId::from_raw(9)).len(), 3);
         assert_eq!(group.without(|id| id == a).unwrap().as_slice(), [b, c]);
         assert_eq!(group.without(|_| true), None);
-        assert_eq!(Participants::single(a).with(b).as_slice(), [a, b]);
-        assert_eq!(group.with(b), group);
     }
 
     #[test]
@@ -236,15 +268,53 @@ mod tests {
         assert!(EventKind::Death.is_unique_per_person());
         assert!(!EventKind::Marriage.is_unique_per_person());
         assert!(!custom.is_unique_per_person());
-        for kind in [EventKind::Birth, EventKind::Baptism, EventKind::Death] {
+        for kind in [
+            EventKind::Birth,
+            EventKind::Baptism,
+            EventKind::Death,
+            custom,
+        ] {
             assert!(kind.allows_participants(1));
             assert!(!kind.allows_participants(2));
+            assert!(!kind.allows_participants(0));
             assert!(!kind.allows_several());
         }
+        assert!(EventKind::Marriage.allows_participants(1));
         assert!(EventKind::Marriage.allows_participants(2));
         assert!(!EventKind::Marriage.allows_participants(3));
-        assert!(custom.allows_participants(12));
-        assert!(!custom.allows_participants(0));
-        assert!(custom.allows_several());
+        assert!(EventKind::Marriage.allows_several());
+    }
+
+    #[test]
+    fn other_persons_are_distinct_from_the_participants() {
+        let (a, b, c, d) = (
+            PersonId::from_raw(1),
+            PersonId::from_raw(2),
+            PersonId::from_raw(3),
+            PersonId::from_raw(4),
+        );
+        let mut event = Event::new(
+            EventId::from_raw(1),
+            EventKind::Baptism,
+            Participants::single(a),
+        );
+        assert!(event.associates_are_valid());
+        event.associates = vec![b, c];
+        assert!(event.associates_are_valid());
+        assert!(event.involves(a) && event.involves(c) && !event.involves(d));
+        assert_eq!(event.persons().collect::<Vec<_>>(), [a, b, c]);
+        event.associates = vec![b, b];
+        assert!(!event.associates_are_valid());
+        event.associates = vec![b, a];
+        assert!(!event.associates_are_valid());
+
+        event.associates = vec![b, c, d];
+        event.replace_associate(c, d);
+        assert_eq!(event.associates, [b, d]);
+        event.replace_associate(b, a);
+        assert_eq!(event.associates, [d]);
+        let other = PersonId::from_raw(9);
+        event.replace_associate(d, other);
+        assert_eq!(event.associates, [other]);
     }
 }

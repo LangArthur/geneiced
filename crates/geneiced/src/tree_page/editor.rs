@@ -4,7 +4,8 @@
 //! saved when the field loses focus, when Enter or Tab is pressed, or when
 //! the card closes; each saved field is one [`Change`]. Dates are typed as a
 //! qualifier and one or two numeric dates; places are picked among the
-//! places of the tree, created, or kept as free text.
+//! places of the tree, created, or kept as free text. The other persons of
+//! an event are listed by name; a link opens a search adding one.
 
 use std::fmt;
 
@@ -17,7 +18,8 @@ use geneiced_core::{
 };
 use geneiced_i18n::{Localizer, msg};
 use iced::widget::{
-    Column, Id, button, column, container, row, rule, space, text, text_editor, text_input, tooltip,
+    Column, Id, button, column, container, mouse_area, row, rule, space, text, text_editor,
+    text_input, tooltip,
 };
 use iced::{Alignment, Element, Length, Task};
 
@@ -51,8 +53,8 @@ pub enum Field {
     /// The name of a new custom type, for an event (`Some`) or for the event
     /// being added (`None`).
     NewType(Option<EventId>),
-    /// The search of a person to add to an event.
-    Person(EventId),
+    /// The search of a person to add to the other persons of an event.
+    Person(EventRef),
 }
 
 impl Field {
@@ -78,7 +80,7 @@ impl Field {
             Field::Source(target) => format!("source-{}", event(target)),
             Field::NewType(None) => "new-type".to_owned(),
             Field::NewType(Some(id)) => format!("type-{}", id.raw()),
-            Field::Person(id) => format!("person-{}", id.raw()),
+            Field::Person(target) => format!("person-{}", event(target)),
         }
     }
 
@@ -120,9 +122,17 @@ pub enum EditorMessage {
     /// A type was chosen for an event, or for the event to add (`None`).
     Type(Option<EventId>, TypeChoice),
     Partner(EventId, Option<PersonId>),
+    /// The link opening the search of a person to add to an event.
+    OpenPersonSearch(EventRef),
     /// A person found by the search of an event was chosen.
-    AddParticipant(EventId, PersonId),
-    RemoveParticipant(EventId, PersonId),
+    AddAssociate(EventRef, PersonId),
+    RemoveAssociate(EventRef, PersonId),
+    /// The name of a person was clicked: the owner of the editor shows
+    /// them.
+    ShowPerson(PersonId),
+    /// The pointer entered (`true`) or left the suggestions listed under a
+    /// field.
+    SuggestionsPointer(Field, bool),
     RemoveEvent(EventRef),
     Notes(text_editor::Action),
     ChoosePicture,
@@ -164,16 +174,14 @@ impl<'a> Lookup<'a> {
         types
     }
 
-    /// The persons matching `query` who can join `event` (`None` for an
-    /// event of the record not saved yet), best matches first.
-    fn persons_for(&self, record: &PersonRecord, event: EventId, query: &str) -> Vec<PersonId> {
-        let taken: Vec<PersonId> = record
-            .event(EventRef::Event(event))
-            .map(|event| event.participants.as_slice().to_vec())
-            .unwrap_or_default();
+    /// The persons matching `query` who can be added to the other persons
+    /// of an event (a birth or death not recorded yet has none), best
+    /// matches first.
+    fn persons_for(&self, record: &PersonRecord, target: EventRef, query: &str) -> Vec<PersonId> {
+        let event = record.event(target);
         self.names
             .search_where(query, MAX_PERSON_SUGGESTIONS, |person| {
-                person != record.person.id && !taken.contains(&person)
+                person != record.person.id && !event.is_some_and(|event| event.involves(person))
             })
             .persons
     }
@@ -288,6 +296,12 @@ pub struct Editor {
     highlighted: usize,
     /// The type list whose "Other…" entry was chosen.
     naming_type: Option<Option<EventId>>,
+    /// The event whose search of a person to add is open.
+    adding_person: Option<EventRef>,
+    /// The field whose suggestions are under the pointer: a press there
+    /// takes the focus away from the field without leaving it, since the
+    /// suggestion is chosen when the button is released.
+    pointer_on_suggestions: Option<Field>,
     notes: text_editor::Content,
 }
 
@@ -298,6 +312,8 @@ impl Editor {
             error: None,
             highlighted: 0,
             naming_type: None,
+            adding_person: None,
+            pointer_on_suggestions: None,
             notes: text_editor::Content::with_text(&record.person.notes),
         }
     }
@@ -314,6 +330,24 @@ impl Editor {
         {
             self.notes = text_editor::Content::with_text(&record.person.notes);
         }
+        // The search of an event that is gone closes.
+        if let Some(target @ EventRef::Event(_)) = self.adding_person
+            && record.event(target).is_none()
+        {
+            self.close_person_search();
+        }
+    }
+
+    /// Closes the search of a person to add to an event, adding nobody.
+    /// Returns `false` when no search is open.
+    pub fn close_person_search(&mut self) -> bool {
+        let Some(target) = self.adding_person.take() else {
+            return false;
+        };
+        if self.editing() == Some(Field::Person(target)) {
+            self.draft = None;
+        }
+        true
     }
 
     /// A task checking whether the field being typed still has the focus;
@@ -325,6 +359,10 @@ impl Editor {
         let Some(field) = self.editing() else {
             return Task::none();
         };
+        if self.pointer_on_suggestions == Some(field) {
+            // The press chooses one of its suggestions.
+            return Task::none();
+        }
         let check = iced::widget::operation::is_focused(field.id());
         if field.is_date() {
             check.then(move |focused| {
@@ -348,11 +386,7 @@ impl Editor {
         let Some(draft) = self.draft.as_ref() else {
             return false;
         };
-        let count = match draft.field {
-            Field::Place(_) => suggestions(&lookup.places(), &draft.text).len(),
-            Field::Person(event) => lookup.persons_for(record, event, &draft.text).len(),
-            _ => return false,
-        };
+        let count = suggestion_count(draft, record, lookup);
         if count == 0 {
             return false;
         }
@@ -374,8 +408,19 @@ impl Editor {
         match message {
             EditorMessage::Input(field, text) => {
                 self.switch_to(field, record, lookup, &mut output);
+                if let Field::Person(target) = field {
+                    self.adding_person = Some(target);
+                }
                 if let Some(draft) = &mut self.draft {
                     draft.text = text;
+                }
+                // A list that disappears under the pointer reports no exit.
+                if self
+                    .draft
+                    .as_ref()
+                    .is_none_or(|draft| suggestion_count(draft, record, lookup) == 0)
+                {
+                    self.pointer_on_suggestions = None;
                 }
                 self.highlighted = 0;
                 self.clear_error(field);
@@ -388,19 +433,18 @@ impl Editor {
                 }
                 self.clear_error(field);
             }
-            EditorMessage::Submit(Field::Person(event)) => {
-                // Enter adds the highlighted person; leaving the field does
-                // not.
-                if self.editing() == Some(Field::Person(event)) {
-                    let query = self
-                        .draft
-                        .take()
-                        .map(|draft| draft.text)
-                        .unwrap_or_default();
-                    let found = lookup.persons_for(record, event, &query);
-                    if let Some(person) = found.get(self.highlighted).or_else(|| found.first()) {
-                        output.changes.push(Change::AddParticipant(event, *person));
-                        output.focus = Some(Field::Person(event).id());
+            EditorMessage::Submit(Field::Person(target)) => {
+                // Enter adds the highlighted person, and an empty search
+                // closes; leaving the field adds nobody.
+                if let Some(draft) = self.draft_of(Field::Person(target)) {
+                    let found = lookup.persons_for(record, target, &draft.text);
+                    let chosen = found.get(self.highlighted).or_else(|| found.first());
+                    let close = chosen.is_some() || draft.text.trim().is_empty();
+                    if let Some(person) = chosen {
+                        output.changes.push(Change::AddAssociate(target, *person));
+                    }
+                    if close {
+                        self.close_person_search();
                     }
                 }
             }
@@ -467,32 +511,48 @@ impl Editor {
                 output.changes.extend(self.commit(record, lookup));
                 output.changes.push(Change::Partner(id, partner));
             }
-            EditorMessage::AddParticipant(id, person) => {
-                if self.editing() == Some(Field::Person(id)) {
-                    self.draft = None;
-                } else {
+            EditorMessage::OpenPersonSearch(target) => {
+                let field = Field::Person(target);
+                self.switch_to(field, record, lookup, &mut output);
+                self.adding_person = Some(target);
+                output.focus = Some(field.id());
+            }
+            EditorMessage::AddAssociate(target, person) => {
+                if self.editing() != Some(Field::Person(target)) {
                     output.changes.extend(self.commit(record, lookup));
                 }
-                output.changes.push(Change::AddParticipant(id, person));
-                output.focus = Some(Field::Person(id).id());
+                self.close_person_search();
+                output.changes.push(Change::AddAssociate(target, person));
             }
-            EditorMessage::RemoveParticipant(id, person) => {
+            EditorMessage::RemoveAssociate(target, person) => {
                 output.changes.extend(self.commit(record, lookup));
-                output.changes.push(Change::RemoveParticipant(id, person));
+                output.changes.push(Change::RemoveAssociate(target, person));
+            }
+            // Handled by the owner of the editor.
+            EditorMessage::ShowPerson(_) => {}
+            EditorMessage::SuggestionsPointer(field, inside) => {
+                if inside {
+                    self.pointer_on_suggestions = Some(field);
+                } else if self.pointer_on_suggestions == Some(field) {
+                    self.pointer_on_suggestions = None;
+                }
             }
             EditorMessage::RemoveEvent(target) => {
                 let about_it = self.draft.as_ref().is_some_and(|draft| {
                     matches!(draft.field,
-                        Field::Date(t) | Field::Place(t) | Field::Description(t) | Field::Source(t)
+                        Field::Date(t) | Field::Place(t) | Field::Description(t)
+                        | Field::Source(t) | Field::Person(t)
                         if t == target)
                         || draft.field == Field::NewType(event_id(target))
-                        || event_id(target).is_some_and(|id| draft.field == Field::Person(id))
                 });
                 if about_it {
                     self.draft = None;
                     self.error = None;
                 } else {
                     output.changes.extend(self.commit(record, lookup));
+                }
+                if self.adding_person == Some(target) {
+                    self.adding_person = None;
                 }
                 output.changes.push(Change::RemoveEvent(target));
             }
@@ -538,6 +598,12 @@ impl Editor {
             mode,
         });
         self.highlighted = 0;
+        self.pointer_on_suggestions = None;
+    }
+
+    /// The draft of `field`, when it is the field being typed.
+    fn draft_of(&self, field: Field) -> Option<&Draft> {
+        self.draft.as_ref().filter(|draft| draft.field == field)
     }
 
     fn clear_error(&mut self, field: Field) {
@@ -588,8 +654,13 @@ impl Editor {
                     .map_or(PlaceInput::None, Suggestion::input);
                 Change::Place(target, input)
             }
-            // A search left unfinished adds nobody.
-            Field::Person(_) => return None,
+            // A search left unfinished adds nobody, and closes.
+            Field::Person(target) => {
+                if self.adding_person == Some(target) {
+                    self.adding_person = None;
+                }
+                return None;
+            }
             Field::NewType(target) => {
                 self.naming_type = None;
                 if text.trim().is_empty() {
@@ -620,6 +691,15 @@ impl Editor {
     }
 }
 
+/// The number of suggestions listed under the field being typed.
+fn suggestion_count(draft: &Draft, record: &PersonRecord, lookup: Lookup<'_>) -> usize {
+    match draft.field {
+        Field::Place(_) => suggestions(&lookup.places(), &draft.text).len(),
+        Field::Person(target) => lookup.persons_for(record, target, &draft.text).len(),
+        _ => 0,
+    }
+}
+
 fn event_id(target: EventRef) -> Option<EventId> {
     match target {
         EventRef::Event(id) => Some(id),
@@ -643,6 +723,18 @@ pub fn date_error(l: &Localizer, error: DateInputError) -> String {
         DateInputError::MissingBound => msg::DATE_INPUT_MISSING_BOUND,
         DateInputError::InvertedRange => msg::DATE_INPUT_INVERTED,
     })
+}
+
+/// The suggestions listed under `field`, which report the pointer so that a
+/// press on one of them does not leave the field.
+fn suggestion_list<'a>(
+    field: Field,
+    entries: Column<'a, EditorMessage>,
+) -> Element<'a, EditorMessage> {
+    mouse_area(container(entries).padding(2).style(theme::suggestions))
+        .on_enter(EditorMessage::SuggestionsPointer(field, true))
+        .on_exit(EditorMessage::SuggestionsPointer(field, false))
+        .into()
 }
 
 /// An entry of a list, shown with a label.
@@ -888,7 +980,7 @@ impl<'a> Fields<'a> {
                         )
                     },
                 );
-                content = content.push(container(entries).padding(2).style(theme::suggestions));
+                content = content.push(suggestion_list(field, entries));
             }
         }
         content.into()
@@ -926,6 +1018,7 @@ impl<'a> Fields<'a> {
             heading(self.l.event_kind(kind, None)),
             self.date(target),
             self.place(target),
+            self.persons(target),
             self.details(target),
         ]
         .spacing(6)
@@ -1017,12 +1110,13 @@ impl<'a> Fields<'a> {
             content = content.push(input);
         }
         content = content.push(self.date(target)).push(self.place(target));
-        match event.kind {
-            EventKind::Marriage => content = content.push(self.partner(event)),
-            EventKind::Custom(_) => content = content.push(self.persons(event)),
-            _ => {}
+        if event.kind == EventKind::Marriage {
+            content = content.push(self.partner(event));
         }
-        content.push(self.details(target)).into()
+        content
+            .push(self.persons(target))
+            .push(self.details(target))
+            .into()
     }
 
     fn partner(&self, event: &Event) -> Element<'a, EditorMessage> {
@@ -1065,28 +1159,47 @@ impl<'a> Fields<'a> {
             .into()
     }
 
-    /// The other persons of a custom event, each removable, and the search
-    /// adding one.
-    fn persons(&self, event: &'a Event) -> Element<'a, EditorMessage> {
+    /// The other persons of an event: their names (links to them, except in
+    /// a form), each removable, then a link opening the search that adds
+    /// one, or the search itself.
+    fn persons(&self, target: EventRef) -> Element<'a, EditorMessage> {
         let l = self.l;
-        let owner = self.record.person.id;
-        let id = event.id;
         let name = |person: PersonId| {
             self.lookup
                 .tree
                 .person(person)
                 .map_or_else(|| l.text(msg::UNKNOWN), |person| l.person_name(person))
         };
-        let mut content = column![label(l.text(msg::EVENT_FIELD_PERSONS))].spacing(2);
-        for person in event.participants.others(owner) {
+        let associates = self
+            .record
+            .event(target)
+            .map_or(&[][..], |event| event.associates.as_slice());
+        let mut content = Column::new().spacing(2);
+        if !associates.is_empty() {
+            content = content.push(label(l.text(msg::EVENT_FIELD_PERSONS)));
+        }
+        for &person in associates {
+            let shown: Element<'a, EditorMessage> = if self.lookup.draft.is_none() {
+                button(text(name(person)).size(14))
+                    .padding([1, 4])
+                    .style(theme::link)
+                    .on_press(EditorMessage::ShowPerson(person))
+                    .into()
+            } else {
+                // Leaving the form would lose the new person.
+                container(text(name(person)).size(14))
+                    .padding([1, 4])
+                    .into()
+            };
             content = content.push(
                 row![
-                    text(name(person)).size(14).width(Length::Fill),
+                    shown,
+                    space::horizontal(),
                     tooltip(
                         button(text("×").size(14))
                             .padding([0, 6])
                             .style(theme::link)
-                            .on_press(EditorMessage::RemoveParticipant(id, person)),
+                            .on_press(EditorMessage::RemoveAssociate(target, person)),
                         container(text(l.text(msg::EVENT_REMOVE_PERSON)).size(13))
                             .padding(6)
                             .style(theme::panel),
@@ -1096,10 +1209,24 @@ impl<'a> Fields<'a> {
                 .align_y(Alignment::Center),
             );
         }
-        let field = Field::Person(id);
-        content = content.push(self.input(field, String::new(), l.text(msg::EVENT_ADD_PERSON)));
+        if self.editor.adding_person != Some(target) {
+            return content
+                .push(
+                    button(text(l.text(msg::EVENT_ADD_PERSON)).size(13))
+                        .padding([2, 4])
+                        .style(theme::link)
+                        .on_press(EditorMessage::OpenPersonSearch(target)),
+                )
+                .into();
+        }
+        let field = Field::Person(target);
+        content = content.push(self.input(
+            field,
+            String::new(),
+            l.text(msg::EVENT_PERSON_SEARCH_PLACEHOLDER),
+        ));
         if let Some(draft) = self.draft_for(field) {
-            let found = self.lookup.persons_for(self.record, id, &draft.text);
+            let found = self.lookup.persons_for(self.record, target, &draft.text);
             if !found.is_empty() {
                 let entries = found.into_iter().enumerate().fold(
                     Column::new().spacing(1),
@@ -1109,11 +1236,11 @@ impl<'a> Fields<'a> {
                                 .width(Length::Fill)
                                 .padding([3, 8])
                                 .style(theme::list_entry(index == self.editor.highlighted))
-                                .on_press(EditorMessage::AddParticipant(id, person)),
+                                .on_press(EditorMessage::AddAssociate(target, person)),
                         )
                     },
                 );
-                content = content.push(container(entries).padding(2).style(theme::suggestions));
+                content = content.push(suggestion_list(field, entries));
             }
         }
         content.into()

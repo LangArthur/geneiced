@@ -322,3 +322,48 @@ fn a_merge_keeps_the_man_on_the_left() {
     let parents = tree.parents(id(1));
     assert_eq!((parents.first, parents.second), (Some(id(3)), Some(id(2))));
 }
+
+#[test]
+fn the_survivor_takes_the_place_of_the_removed_record_among_other_persons() {
+    let mut tree = tree();
+    let with = |event: Event, associates: &[i64]| Event {
+        associates: associates.iter().copied().map(id).collect(),
+        ..event
+    };
+    // 5 is present at 4's birth; both births have other persons.
+    let kept_birth = with(
+        event(&mut tree, EventKind::Birth, Participants::single(id(4))),
+        &[6, 5],
+    );
+    let gone_birth = with(
+        event(&mut tree, EventKind::Birth, Participants::single(id(5))),
+        &[2, 6],
+    );
+    let root_baptism = with(
+        event(&mut tree, EventKind::Baptism, Participants::single(id(1))),
+        &[5, 3],
+    );
+    let father_baptism = with(
+        event(&mut tree, EventKind::Baptism, Participants::single(id(2))),
+        &[4, 5],
+    );
+    tree.apply_all(&[
+        Operation::InsertEvent(kept_birth.clone()),
+        Operation::InsertEvent(gone_birth),
+        Operation::InsertEvent(root_baptism.clone()),
+        Operation::InsertEvent(father_baptism.clone()),
+    ])
+    .unwrap();
+    let before = tree.to_parts();
+
+    let command = plan_merge(&tree, id(4), id(5)).unwrap();
+    tree.apply_all(&command.operations).unwrap();
+    let associates = |event: &Event| tree.event(event.id).unwrap().associates.clone();
+    assert_eq!(associates(&kept_birth), [id(6), id(2)]);
+    assert_eq!(associates(&root_baptism), [id(4), id(3)]);
+    assert_eq!(associates(&father_baptism), [id(4)]);
+    assert!(tree.events_with_associate(id(5)).is_empty());
+
+    tree.apply_all(&command.inverse().operations).unwrap();
+    assert_eq!(tree.to_parts().events, before.events);
+}

@@ -426,34 +426,76 @@ fn shared_events_are_stored_once_for_every_person() {
 }
 
 #[test]
-fn custom_events_involve_any_number_of_persons() {
+fn events_have_other_persons_who_are_not_their_participants() {
     let mut tree = small_tree();
     let event_type = CustomEventType {
         id: tree.new_event_type_id(),
         name: "Census".into(),
     };
-    let census = Event::new(
-        tree.new_event_id(),
-        EventKind::Custom(event_type.id),
-        Participants::new(vec![id(2), id(3), id(1)]).unwrap(),
-    );
+    let census = Event {
+        associates: vec![id(3), id(1)],
+        ..Event::new(
+            tree.new_event_id(),
+            EventKind::Custom(event_type.id),
+            Participants::single(id(2)),
+        )
+    };
     tree.apply_all(&[
         Operation::InsertEventType(event_type.clone()),
         Operation::InsertEvent(census.clone()),
     ])
     .unwrap();
-    for person in [1, 2, 3] {
-        assert_eq!(tree.events_of(id(person)), [&census]);
+    assert_eq!(tree.events_of(id(2)), [&census]);
+    for person in [1, 3] {
+        assert!(tree.events_of(id(person)).is_empty());
+        assert_eq!(tree.events_with_associate(id(person)), [&census]);
     }
-    let twice = Event::new(
-        tree.new_event_id(),
-        EventKind::Custom(event_type.id),
-        Participants::new(vec![id(2), id(3), id(2)]).unwrap(),
+    // A person present at an event cannot be removed.
+    let person = tree.person(id(3)).unwrap().clone();
+    assert_eq!(
+        tree.apply(&Operation::RemovePerson(person)),
+        Err(ModelError::PersonStillLinked(id(3)))
     );
-    assert!(matches!(
-        tree.apply(&Operation::InsertEvent(twice)),
-        Err(ModelError::InvalidParticipants(_))
-    ));
+    // Updating the event follows its other persons.
+    let fewer = Event {
+        associates: vec![id(1)],
+        ..census.clone()
+    };
+    tree.apply(&Operation::UpdateEvent {
+        old: census.clone(),
+        new: fewer.clone(),
+    })
+    .unwrap();
+    assert!(tree.events_with_associate(id(3)).is_empty());
+    assert_eq!(tree.events_with_associate(id(1)), [&fewer]);
+
+    // A custom event is about one person; other persons are listed once,
+    // exist and are not its participant.
+    let custom = |participants: Participants, associates: Vec<PersonId>| Event {
+        associates,
+        ..Event::new(
+            EventId::from_raw(99),
+            EventKind::Custom(event_type.id),
+            participants,
+        )
+    };
+    for invalid in [
+        custom(Participants::couple(id(2), id(3)), Vec::new()),
+        custom(Participants::single(id(2)), vec![id(3), id(3)]),
+        custom(Participants::single(id(2)), vec![id(2)]),
+    ] {
+        assert!(matches!(
+            tree.apply(&Operation::InsertEvent(invalid)),
+            Err(ModelError::InvalidParticipants(_))
+        ));
+    }
+    assert_eq!(
+        tree.apply(&Operation::InsertEvent(custom(
+            Participants::single(id(2)),
+            vec![id(42)]
+        ))),
+        Err(ModelError::PersonNotFound(id(42)))
+    );
 }
 
 #[test]

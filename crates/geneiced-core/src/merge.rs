@@ -220,18 +220,55 @@ fn child_family_operations(
     Ok(operations)
 }
 
+/// The events a merge changes: the versions they replace and their new
+/// versions (for the orphan check), and the operations.
+struct EventChanges {
+    survivor: PersonId,
+    removed: PersonId,
+    old: Vec<Event>,
+    new: Vec<Event>,
+    operations: Vec<Operation>,
+}
+
+impl EventChanges {
+    /// Replaces `old` with `new`, where the survivor takes the removed
+    /// record's place among the other persons.
+    fn update(&mut self, old: &Event, mut new: Event) {
+        new.replace_associate(self.removed, self.survivor);
+        if new != *old {
+            self.old.push(old.clone());
+            self.new.push(new.clone());
+            self.operations.push(Operation::UpdateEvent {
+                old: old.clone(),
+                new,
+            });
+        }
+    }
+
+    fn remove(&mut self, event: &Event) {
+        self.old.push(event.clone());
+        self.operations.push(Operation::RemoveEvent(event.clone()));
+    }
+}
+
 /// The operations moving the removed person's events to the survivor, with
 /// the events they replace and the new versions (for the orphan check).
-/// Births and deaths are combined into one event.
+/// Births and deaths are combined into one event. Where the removed record
+/// is one of the other persons of an event, the survivor takes their place
+/// (unless they already belong to the event).
 fn merge_events(
     tree: &FamilyTree,
     survivor: PersonId,
     removed: PersonId,
     survivor_has_priority: bool,
 ) -> (Vec<Event>, Vec<Event>, Vec<Operation>) {
-    let mut old_events = Vec::new();
-    let mut new_events = Vec::new();
-    let mut operations = Vec::new();
+    let mut changes = EventChanges {
+        survivor,
+        removed,
+        old: Vec::new(),
+        new: Vec::new(),
+        operations: Vec::new(),
+    };
     let mut handled: HashSet<_> = HashSet::new();
     for kind in [EventKind::Birth, EventKind::Death] {
         let kept = tree.unique_event(survivor, kind);
@@ -245,14 +282,10 @@ fn merge_events(
                     participants: Participants::single(survivor),
                     ..gone.clone()
                 };
-                old_events.push(gone.clone());
-                new_events.push(moved.clone());
-                operations.push(Operation::UpdateEvent {
-                    old: gone.clone(),
-                    new: moved,
-                });
+                changes.update(gone, moved);
             }
             Some(kept) => {
+                handled.insert(kept.id);
                 let (priority, fallback) = if survivor_has_priority {
                     (kept, gone)
                 } else {
@@ -263,16 +296,8 @@ fn merge_events(
                     participants: Participants::single(survivor),
                     ..combined_event(priority, fallback)
                 };
-                old_events.push(gone.clone());
-                operations.push(Operation::RemoveEvent(gone.clone()));
-                if combined != *kept {
-                    old_events.push(kept.clone());
-                    new_events.push(combined.clone());
-                    operations.push(Operation::UpdateEvent {
-                        old: kept.clone(),
-                        new: combined,
-                    });
-                }
+                changes.remove(gone);
+                changes.update(kept, combined);
             }
         }
     }
@@ -281,23 +306,23 @@ fn merge_events(
             continue;
         }
         let participants = event.participants.replaced(removed, survivor);
-        old_events.push(event.clone());
         // An event shared by the two records of the same person alone.
         if event.participants.contains(survivor) && participants.len() == 1 {
-            operations.push(Operation::RemoveEvent(event.clone()));
+            changes.remove(event);
         } else {
             let moved = Event {
                 participants,
                 ..event.clone()
             };
-            new_events.push(moved.clone());
-            operations.push(Operation::UpdateEvent {
-                old: event.clone(),
-                new: moved,
-            });
+            changes.update(event, moved);
         }
     }
-    (old_events, new_events, operations)
+    for event in tree.events_with_associate(removed) {
+        if !handled.contains(&event.id) {
+            changes.update(event, event.clone());
+        }
+    }
+    (changes.old, changes.new, changes.operations)
 }
 
 /// Joins two texts, keeping both when they differ.
@@ -311,7 +336,15 @@ fn joined(priority: &str, fallback: &str, separator: &str) -> String {
     }
 }
 
+/// `priority`'s fields, empty ones filled from `fallback`; differing texts
+/// are both kept, and the other persons of both are listed.
 fn combined_event(priority: &Event, fallback: &Event) -> Event {
+    let mut associates = priority.associates.clone();
+    for person in &fallback.associates {
+        if !associates.contains(person) {
+            associates.push(*person);
+        }
+    }
     Event {
         date: if priority.date.is_unknown() {
             fallback.date
@@ -321,6 +354,7 @@ fn combined_event(priority: &Event, fallback: &Event) -> Event {
         place: priority.place.clone().or_else(|| fallback.place.clone()),
         description: joined(&priority.description, &fallback.description, "; "),
         source: joined(&priority.source, &fallback.source, "; "),
+        associates,
         ..priority.clone()
     }
 }

@@ -451,13 +451,22 @@ fn insert_event(tx: &Transaction<'_>, event: &Event) -> Result<()> {
         event.description,
         event.source,
     ])?;
-    let mut statement = tx.prepare_cached(
-        "INSERT INTO event_person (event_id, position, person_id) VALUES (?1, ?2, ?3)",
-    )?;
-    for (position, person) in event.participants.iter().enumerate() {
-        let position = i64::try_from(position)
-            .map_err(|_| StorageError::Corrupted("too many persons in an event".into()))?;
-        statement.execute(params![event.id.raw(), position, person.raw()])?;
+    for (sql, persons) in [
+        (
+            "INSERT INTO event_person (event_id, position, person_id) VALUES (?1, ?2, ?3)",
+            event.participants.as_slice(),
+        ),
+        (
+            "INSERT INTO event_associate (event_id, position, person_id) VALUES (?1, ?2, ?3)",
+            event.associates.as_slice(),
+        ),
+    ] {
+        let mut statement = tx.prepare_cached(sql)?;
+        for (position, person) in persons.iter().enumerate() {
+            let position = i64::try_from(position)
+                .map_err(|_| StorageError::Corrupted("too many persons in an event".into()))?;
+            statement.execute(params![event.id.raw(), position, person.raw()])?;
+        }
     }
     Ok(())
 }
@@ -609,10 +618,14 @@ fn load_persons(connection: &Connection) -> Result<Vec<Person>> {
     Ok(persons.into_values().collect())
 }
 
-fn load_events(connection: &Connection) -> Result<Vec<Event>> {
+/// The persons of each event, in order, read by `sql`: an `(event, person)`
+/// query.
+fn load_event_persons(
+    connection: &Connection,
+    sql: &str,
+) -> Result<HashMap<EventId, Vec<PersonId>>> {
     let mut persons: HashMap<EventId, Vec<PersonId>> = HashMap::new();
-    let mut statement = connection
-        .prepare("SELECT event_id, person_id FROM event_person ORDER BY event_id, position")?;
+    let mut statement = connection.prepare(sql)?;
     let mut rows = statement.query([])?;
     while let Some(row) = rows.next()? {
         persons
@@ -620,6 +633,18 @@ fn load_events(connection: &Connection) -> Result<Vec<Event>> {
             .or_default()
             .push(PersonId::from_raw(row.get(1)?));
     }
+    Ok(persons)
+}
+
+fn load_events(connection: &Connection) -> Result<Vec<Event>> {
+    let mut persons = load_event_persons(
+        connection,
+        "SELECT event_id, person_id FROM event_person ORDER BY event_id, position",
+    )?;
+    let mut associates = load_event_persons(
+        connection,
+        "SELECT event_id, person_id FROM event_associate ORDER BY event_id, position",
+    )?;
 
     let mut events = Vec::new();
     let mut statement = connection.prepare(
@@ -655,6 +680,7 @@ fn load_events(connection: &Connection) -> Result<Vec<Event>> {
             description: row.get(6)?,
             source: row.get(7)?,
             participants,
+            associates: associates.remove(&id).unwrap_or_default(),
         });
     }
     Ok(events)

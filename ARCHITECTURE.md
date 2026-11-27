@@ -84,7 +84,7 @@ This file is the source of truth for requirements. Decisions taken during implem
 - If a parent's sex changes later and the slot matching the new sex is free, the parent moves to it.
 - In a couple of parents made of a man and a woman, the man is always in the first slot (drawn on the left). Any edit that would leave the woman in the first slot (a sex change, a new parent, a merge) swaps the two parents in the same action.
 - Couples: the two parents of a family are linked as a couple.
-- Divorces, remarriages and partners who are not in the tree are recorded only as events on the person, with the other spouse described in the event's text, or as an event shared with an outside person.
+- Divorces, remarriages and partners who are not in the tree are recorded only as events on the person, with the other spouse described in the event's text or listed among its other persons (an outside person if need be).
 - A person can never be their own ancestor. Any edit that would create such a cycle (for example copying a person's own descendant as their parent, or merging a person with one of their ancestors) is refused, not just warned about, because the tree could not be drawn.
 
 ## Events
@@ -93,7 +93,8 @@ This file is the source of truth for requirements. Decisions taken during implem
 - Users can create custom event types (a name chosen by the user) for any other event. Custom types are reusable within the tree.
 - Fields: type, date, place, description (free text), source (free text).
 - A person has at most one birth and one death event.
-- A birth, a baptism or a death involves one person, a marriage one or two (the partners), a custom event any number of persons, of any kind (persons of the family tree or outside persons). A shared event is stored once: editing it from the card of any of its persons updates it for all of them.
+- An event is about one person (birth, baptism, death, custom events), or one or two for a marriage (the partners): it is part of their life. A marriage is stored once: editing it from the card of either partner updates it for both.
+- Any event can also list other persons, of any kind (persons of the family tree or outside persons): those who were present, such as witnesses, godparents or a declarant. Their role is not recorded. The event is not part of their life: it is not shown on their own card.
 
 ## Dates
 
@@ -214,7 +215,8 @@ Each person in the tree is shown as a summary card with:
   - the name, the title of nobility and the sex in the header, with the profile picture (the person's own or the default);
   - data warnings, if any;
   - all names, in this order: last name, married name and sex, first names, nicknames; then the profession, and a "Noble" tick that shows the title field;
-  - the birth, the other events and the death in chronological order: the birth first, then the events by date (undated ones last), then the death, then events dated after the death (such as a burial). Each event has its type, date, place, description and source; the list adding an event comes after them;
+  - the birth, the other events and the death in chronological order: the birth first, then the events by date (undated ones last), then the death, then events dated after the death (such as a burial). Each event has its type, date, place, other persons, description and source; the list adding an event comes after them;
+  - the other persons of an event are a list of names, each a link to the person (as for the relationships below) with a button removing them from the event. A small "+ Add a person" link under the list opens a search of every person in its place; choosing a person (Enter or a click) adds them and the search closes again, as it does when it is left or on Escape. Without other persons, the event only shows the link;
   - notes;
   - relationships: parents, siblings, children and partners. Clicking one makes that person the selected person and centres the tree on them (for an outside person, shows their card in the outside persons section).
 
@@ -242,7 +244,7 @@ Each person in the tree is shown as a summary card with:
 - Adding a parent, including the automatic merge, is one undoable action.
 - Existing persons are edited directly in their full card (see [Full card](#full-card)).
 - Deleting a person of the family tree deletes them and everyone the deletion cuts off from the root person: their ancestors not linked to the root person through another line (see [Repeated nodes](#tree-view)), and the siblings, partners or descendants hanging only from them. Nobody silently becomes an outside person. Deleting an outside person deletes only them.
-  - The deleted persons leave their shared events; an event left without anybody is deleted.
+  - The deleted persons leave their events, as partners or other persons; an event left without the person it is about is deleted.
   - A confirmation first shows how many persons will be deleted.
   - The root person cannot be deleted.
   - The whole deletion is one undoable action.
@@ -276,8 +278,8 @@ Each person in the tree is shown as a summary card with:
 - Only events with an exact date (day, month and year) are placed. Events with a vague or unknown date are not shown.
 - Events are filtered by type: the user chooses which event types (built-in and custom) are shown.
 - The timeline moves like the tree: click and hold to pan. A fit-to-screen option shows the whole range.
-- An "Include outside persons" filter, saved per tree, shows or hides the events that involve only outside persons.
-- Hovering an event shows a card, after a short delay; clicking it shows the card at once. The card links to the family tree page, centred on the person concerned (for an outside person, to their card in the outside persons section).
+- An "Include outside persons" filter, saved per tree, shows or hides the events of outside persons (those whose persons, other persons aside, are all outside persons).
+- Hovering an event shows a card, after a short delay; clicking it shows the card at once. The card links to the family tree page, centred on the person concerned, and lists the other persons of the event, also as links (for an outside person, to their card in the outside persons section).
 
 # Statistics page
 
@@ -293,6 +295,7 @@ Each person in the tree is shown as a summary card with:
 - Exports the whole tree to GEDCOM 7, outside persons included. There is no filtering, including of living persons.
 - Exporting as GEDZIP (GEDCOM 7 and the pictures in a single zip file) is nice to have if easy, but not mandatory.
 - Each family is exported as a GEDCOM family: the parent in the first slot as `HUSB` and the parent in the second slot as `WIFE`, whatever their sex.
+- The other persons of an event are exported as associations of the event (`ASSO` with `ROLE OTHER`).
 
 # Undo and redo
 

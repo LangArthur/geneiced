@@ -213,3 +213,42 @@ fn events_left_without_anybody_are_deleted_with_their_unused_records() {
     assert_eq!(tree.events().count(), 0);
     assert_eq!(tree.places().count(), 0);
 }
+
+#[test]
+fn deleted_persons_leave_the_events_they_were_present_at() {
+    let mut tree = tree();
+    // The root person's baptism with 5 and 4 present; 6's birth with the
+    // root person present.
+    let baptism = Event {
+        associates: vec![id(5), id(4)],
+        ..Event::new(
+            tree.new_event_id(),
+            EventKind::Baptism,
+            Participants::single(id(1)),
+        )
+    };
+    let birth = Event {
+        associates: vec![id(1)],
+        ..Event::new(
+            tree.new_event_id(),
+            EventKind::Birth,
+            Participants::single(id(6)),
+        )
+    };
+    tree.apply_all(&[
+        Operation::InsertEvent(baptism.clone()),
+        Operation::InsertEvent(birth.clone()),
+    ])
+    .unwrap();
+    // 5 and 6 are deleted; 4 stays, linked through 3.
+    let command = plan_delete(&tree, id(5)).unwrap();
+    tree.apply_all(&command.operations).unwrap();
+    assert_eq!(tree.event(baptism.id).unwrap().associates, [id(4)]);
+    assert!(tree.event(birth.id).is_none());
+    assert!(tree.events_with_associate(id(1)).is_empty());
+    for operation in command.operations.iter().rev() {
+        tree.apply(&operation.inverse()).unwrap();
+    }
+    assert_eq!(tree.event(baptism.id), Some(&baptism));
+    assert_eq!(tree.event(birth.id), Some(&birth));
+}

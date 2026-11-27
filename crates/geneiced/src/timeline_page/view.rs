@@ -1,8 +1,8 @@
 //! Layout of the timeline page: toolbar, timeline, event card and the list
 //! of event types.
 
-use geneiced_core::{Event, EventPlace, FamilyTree};
-use geneiced_i18n::{Localizer, msg};
+use geneiced_core::{Event, EventPlace, FamilyTree, PersonId};
+use geneiced_i18n::{Localizer, MessageId, msg};
 use iced::widget::{
     Column, button, canvas, center, checkbox, column, container, mouse_area, opaque, pin, row,
     rule, scrollable, space, stack, text,
@@ -172,21 +172,7 @@ fn card_content<'a>(event: &Event, tree: &FamilyTree, l: &Localizer) -> Element<
     ]
     .spacing(6);
 
-    let links = event
-        .participants
-        .iter()
-        .fold(Column::new().spacing(4), |links, person| {
-            let name = tree
-                .person(person)
-                .map_or_else(|| l.text(msg::UNKNOWN), |person| l.person_name(person));
-            links.push(
-                button(text(name).size(15))
-                    .padding(0)
-                    .style(theme::link)
-                    .on_press(Message::ShowPerson(person)),
-            )
-        });
-    content = content.push(links);
+    content = content.push(person_links(event.participants.as_slice(), tree, l, 15.0));
 
     let place = event.place.as_ref().map(|place| match place {
         EventPlace::Record(id) => tree
@@ -194,23 +180,26 @@ fn card_content<'a>(event: &Event, tree: &FamilyTree, l: &Localizer) -> Element<
             .map_or_else(|| l.text(msg::UNKNOWN), |place| place.name.clone()),
         EventPlace::FreeText(text) => text.clone(),
     });
-    let fields = [
-        (msg::EVENT_FIELD_PLACE, place.unwrap_or_default()),
-        (msg::EVENT_FIELD_DESCRIPTION, event.description.clone()),
-        (msg::EVENT_FIELD_SOURCE, event.source.clone()),
-    ];
-    for (label, value) in fields {
-        if value.trim().is_empty() {
-            continue;
-        }
-        content = content.push(
-            column![
-                text(l.text(label)).size(12).style(theme::muted),
-                selectable(value).size(14).width(Length::Fill),
-            ]
-            .spacing(2),
-        );
+    // In the order of the full card: the other persons after the place.
+    content = content.extend(text_field(
+        l,
+        msg::EVENT_FIELD_PLACE,
+        place.unwrap_or_default(),
+    ));
+    if !event.associates.is_empty() {
+        content = content.push(labelled(
+            l,
+            msg::EVENT_FIELD_PERSONS,
+            person_links(&event.associates, tree, l, 14.0),
+        ));
     }
+    content = content
+        .extend(text_field(
+            l,
+            msg::EVENT_FIELD_DESCRIPTION,
+            event.description.clone(),
+        ))
+        .extend(text_field(l, msg::EVENT_FIELD_SOURCE, event.source.clone()));
     content = content.push(
         text(l.text(msg::TIMELINE_CARD_HELP))
             .size(12)
@@ -221,6 +210,51 @@ fn card_content<'a>(event: &Event, tree: &FamilyTree, l: &Localizer) -> Element<
         .width(Length::Fixed(CARD_WIDTH))
         .style(theme::panel)
         .into()
+}
+
+/// The names of `persons`, each a link to them.
+fn person_links<'a>(
+    persons: &[PersonId],
+    tree: &FamilyTree,
+    l: &Localizer,
+    size: f32,
+) -> Element<'a, Message> {
+    persons
+        .iter()
+        .fold(Column::new().spacing(4), |links, &person| {
+            let name = tree
+                .person(person)
+                .map_or_else(|| l.text(msg::UNKNOWN), |person| l.person_name(person));
+            links.push(
+                button(text(name).size(size))
+                    .padding(0)
+                    .style(theme::link)
+                    .on_press(Message::ShowPerson(person)),
+            )
+        })
+        .into()
+}
+
+/// A value of the event card under its label.
+fn labelled<'a>(
+    l: &Localizer,
+    label: MessageId,
+    value: Element<'a, Message>,
+) -> Element<'a, Message> {
+    column![text(l.text(label)).size(12).style(theme::muted), value]
+        .spacing(2)
+        .into()
+}
+
+/// A text of the event card under its label, left out when empty.
+fn text_field<'a>(l: &Localizer, label: MessageId, value: String) -> Option<Element<'a, Message>> {
+    (!value.trim().is_empty()).then(|| {
+        labelled(
+            l,
+            label,
+            selectable(value).size(14).width(Length::Fill).into(),
+        )
+    })
 }
 
 /// The list of event types, under the toolbar on the right.

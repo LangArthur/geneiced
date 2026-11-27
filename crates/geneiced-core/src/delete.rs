@@ -40,9 +40,10 @@ pub fn persons_to_delete(tree: &FamilyTree, person: PersonId) -> Result<Vec<Pers
 }
 
 /// Plans deleting `person` (see [`persons_to_delete`]). The deleted persons
-/// leave their events, and events left without anybody are deleted; they
-/// leave their families, and families left without a child with a parent
-/// (or without several children) are deleted.
+/// leave their events, and events left without anybody they are about are
+/// deleted (with their other persons); they leave the events they were
+/// present at; they leave their families, and families left without a
+/// child with a parent (or without several children) are deleted.
 pub fn plan_delete(tree: &FamilyTree, person: PersonId) -> Result<Command, EditError> {
     let deleted = persons_to_delete(tree, person)?;
     let set: HashSet<PersonId> = deleted.iter().copied().collect();
@@ -58,7 +59,7 @@ pub fn plan_delete(tree: &FamilyTree, person: PersonId) -> Result<Command, EditE
 
     let mut touched: Vec<&Event> = tree
         .events()
-        .filter(|event| event.participants.iter().any(gone))
+        .filter(|event| event.persons().any(gone))
         .collect();
     touched.sort_by_key(|event| event.id);
     let mut removed_events = Vec::new();
@@ -68,6 +69,12 @@ pub fn plan_delete(tree: &FamilyTree, person: PersonId) -> Result<Command, EditE
                 old: event.clone(),
                 new: Event {
                     participants,
+                    associates: event
+                        .associates
+                        .iter()
+                        .copied()
+                        .filter(|id| !gone(*id))
+                        .collect(),
                     ..event.clone()
                 },
             }),

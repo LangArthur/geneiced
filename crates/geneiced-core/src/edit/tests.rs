@@ -751,7 +751,7 @@ fn a_child_with_one_parent_gets_the_other_one_in_their_family() {
 }
 
 #[test]
-fn custom_events_take_any_number_of_persons() {
+fn every_event_takes_other_persons() {
     let mut document = document();
     let mother = add_mother(&mut document);
     let applied = edit(
@@ -764,52 +764,149 @@ fn custom_events_take_any_number_of_persons() {
         [.., Operation::InsertEvent(event)] => event.id,
         other => panic!("unexpected operations {other:?}"),
     };
-    edit(&mut document, 1, Change::AddParticipant(event, id(2))).unwrap();
-    edit(&mut document, 1, Change::AddParticipant(event, mother)).unwrap();
-    let participants = |document: &Document| {
+    let target = EventRef::Event(event);
+    edit(&mut document, 1, Change::AddAssociate(target, id(2))).unwrap();
+    edit(&mut document, 1, Change::AddAssociate(target, mother)).unwrap();
+    let persons = |document: &Document| {
+        let event = document.tree().event(event).unwrap();
+        (
+            event.participants.as_slice().to_vec(),
+            event.associates.clone(),
+        )
+    };
+    assert_eq!(persons(&document), (vec![id(1)], vec![id(2), mother]));
+    // The event is in the life of its person only.
+    assert!(document.tree().events_of(id(2)).is_empty());
+    assert_eq!(
         document
             .tree()
-            .event(event)
-            .unwrap()
-            .participants
-            .as_slice()
-            .to_vec()
-    };
-    assert_eq!(participants(&document), [id(1), id(2), mother]);
-    // Adding someone twice changes nothing.
-    assert!(edit(&mut document, 1, Change::AddParticipant(event, id(2))).is_none());
-    edit(&mut document, 1, Change::RemoveParticipant(event, id(2))).unwrap();
-    assert_eq!(participants(&document), [id(1), mother]);
-    // A marriage keeps two persons: the others leave it.
-    edit(&mut document, 1, Change::AddParticipant(event, id(2))).unwrap();
+            .events_with_associate(id(2))
+            .iter()
+            .map(|event| event.id)
+            .collect::<Vec<_>>(),
+        [event]
+    );
+    // Adding someone twice changes nothing; the person concerned cannot be
+    // one of the other persons.
+    assert!(edit(&mut document, 1, Change::AddAssociate(target, id(2))).is_none());
+    assert_eq!(
+        document
+            .edit(id(1), Change::AddAssociate(target, id(1)))
+            .err(),
+        Some(EditError::AlreadyInEvent)
+    );
+    edit(&mut document, 1, Change::RemoveAssociate(target, id(2))).unwrap();
+    assert_eq!(persons(&document), (vec![id(1)], vec![mother]));
+    document.undo().unwrap();
+    assert_eq!(persons(&document), (vec![id(1)], vec![id(2), mother]));
+
+    // An other person chosen as the partner of a marriage stops being one.
     edit(
         &mut document,
         1,
         Change::Kind(event, KindInput::Existing(EventKind::Marriage)),
     )
     .unwrap();
-    assert_eq!(participants(&document), [id(1), mother]);
+    edit(&mut document, 1, Change::Partner(event, Some(mother))).unwrap();
+    assert_eq!(persons(&document), (vec![id(1), mother], vec![id(2)]));
     assert_eq!(
         document
-            .edit(id(1), Change::AddParticipant(event, id(2)))
+            .edit(id(1), Change::AddAssociate(target, mother))
             .err(),
-        Some(EditError::PartnerNotAllowed)
+        Some(EditError::AlreadyInEvent)
     );
-    // A birth has a single person.
-    let birth = edit(
+    // A kind about a single person keeps the partner as an other person.
+    edit(
         &mut document,
-        2,
+        1,
+        Change::Kind(event, KindInput::Existing(EventKind::Baptism)),
+    )
+    .unwrap();
+    assert_eq!(persons(&document), (vec![id(1)], vec![mother, id(2)]));
+}
+
+#[test]
+fn a_birth_is_created_by_its_first_other_person_and_removed_without_them() {
+    let mut document = document();
+    let applied = edit(
+        &mut document,
+        1,
+        Change::AddAssociate(EventRef::Birth, id(2)),
+    )
+    .unwrap();
+    assert_eq!(applied.kind, CommandKind::AddEvent);
+    let birth = document
+        .tree()
+        .unique_event(id(1), EventKind::Birth)
+        .unwrap();
+    assert_eq!(birth.associates, [id(2)]);
+    // The other persons keep it while it has no other information.
+    edit(
+        &mut document,
+        1,
         Change::Date(EventRef::Birth, date("1850")),
     )
     .unwrap();
-    let birth = match &birth.operations[..] {
-        [Operation::InsertEvent(event)] => event.id,
-        other => panic!("unexpected operations {other:?}"),
-    };
+    edit(
+        &mut document,
+        1,
+        Change::Date(EventRef::Birth, Date::Unknown),
+    )
+    .unwrap();
+    assert!(
+        document
+            .tree()
+            .unique_event(id(1), EventKind::Birth)
+            .is_some()
+    );
+    let applied = edit(
+        &mut document,
+        1,
+        Change::RemoveAssociate(EventRef::Birth, id(2)),
+    )
+    .unwrap();
+    assert_eq!(applied.kind, CommandKind::DeleteEvent);
+    assert!(
+        document
+            .tree()
+            .unique_event(id(1), EventKind::Birth)
+            .is_none()
+    );
+    // Removing a person from a birth that does not exist changes nothing.
+    assert!(
+        edit(
+            &mut document,
+            1,
+            Change::RemoveAssociate(EventRef::Birth, id(2))
+        )
+        .is_none()
+    );
+    // A person who does not exist cannot be added.
     assert_eq!(
         document
-            .edit(id(2), Change::AddParticipant(birth, id(1)))
+            .edit(id(1), Change::AddAssociate(EventRef::Death, id(9)))
             .err(),
-        Some(EditError::PartnerNotAllowed)
+        Some(EditError::Model(ModelError::PersonNotFound(id(9))))
     );
+}
+
+#[test]
+fn the_new_person_of_a_form_can_have_other_persons_at_their_events() {
+    let mut document = document();
+    let parent = document.new_person_id();
+    let mut draft = PersonDraft::new(parent, Sex::Female);
+    document.with_ids(|tree, ids| {
+        draft
+            .apply(tree, ids, Change::AddAssociate(EventRef::Birth, id(2)))
+            .unwrap();
+    });
+    let command = document
+        .with_ids(|tree, ids| plan_add_parent(tree, ids, id(1), &draft))
+        .unwrap();
+    document.execute(command).unwrap();
+    let birth = document
+        .tree()
+        .unique_event(parent, EventKind::Birth)
+        .unwrap();
+    assert_eq!(birth.associates, [id(2)]);
 }

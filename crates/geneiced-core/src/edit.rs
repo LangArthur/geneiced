@@ -48,6 +48,8 @@ pub enum EditError {
     EmptyTypeName,
     #[error("the event cannot be shared with a partner")]
     PartnerNotAllowed,
+    #[error("the person already takes part in the event")]
+    AlreadyInEvent,
     #[error("the two persons have different parents")]
     ParentsDiffer,
     #[error("the two persons are parents of the same child")]
@@ -111,13 +113,15 @@ pub enum Change {
     Description(EventRef, String),
     Source(EventRef, String),
     Kind(EventId, KindInput),
-    /// The partner sharing the event, or `None` for the person alone. Any
-    /// other person of the event leaves it.
+    /// The partner sharing the event, or `None` for the person alone. The
+    /// former partner leaves the event; a partner who was one of its other
+    /// persons stops being one.
     Partner(EventId, Option<PersonId>),
-    /// Adds a person to an event whose kind allows several.
-    AddParticipant(EventId, PersonId),
-    /// Removes a person from an event, unless they are the last one.
-    RemoveParticipant(EventId, PersonId),
+    /// Adds a person to the other persons of an event (the birth or death is
+    /// created when it does not exist yet).
+    AddAssociate(EventRef, PersonId),
+    /// Removes a person from the other persons of an event.
+    RemoveAssociate(EventRef, PersonId),
     AddEvent(KindInput),
     RemoveEvent(EventRef),
     /// Renames a place record, for every event that takes place there.
@@ -314,8 +318,8 @@ fn command_kind(change: &Change) -> CommandKind {
         | Change::Source(..)
         | Change::Kind(..)
         | Change::Partner(..)
-        | Change::AddParticipant(..)
-        | Change::RemoveParticipant(..) => CommandKind::EditEvent,
+        | Change::AddAssociate(..)
+        | Change::RemoveAssociate(..) => CommandKind::EditEvent,
     }
 }
 
@@ -849,14 +853,20 @@ fn apply_change(
             let event = &mut record.events[index];
             event.kind = kind;
             if !kind.allows_participants(event.participants.len()) {
-                // The owner first, then the others while the kind allows.
-                let max = kind.max_participants().unwrap_or(usize::MAX);
-                let kept: Vec<PersonId> = std::iter::once(owner)
+                // The owner first, then the others while the kind allows;
+                // those left over become the first other persons.
+                let mut kept: Vec<PersonId> = std::iter::once(owner)
                     .chain(event.participants.others(owner))
-                    .take(max)
                     .collect();
+                let mut associates = kept.split_off(kind.max_participants().min(kept.len()));
+                for person in event.associates.drain(..) {
+                    if !associates.contains(&person) {
+                        associates.push(person);
+                    }
+                }
                 event.participants =
                     Participants::new(kept).unwrap_or_else(|| Participants::single(owner));
+                event.associates = associates;
             }
         }
         Change::Partner(id, partner) => {
@@ -874,32 +884,32 @@ fn apply_change(
                     if tree.person(partner).is_none() {
                         return Err(ModelError::PersonNotFound(partner).into());
                     }
+                    event.associates.retain(|id| *id != partner);
                     Participants::couple(owner, partner)
                 }
             };
         }
-        Change::AddParticipant(id, person) => {
+        Change::AddAssociate(target, person) => {
             if tree.person(person).is_none() {
                 return Err(ModelError::PersonNotFound(person).into());
             }
-            let index = record
-                .index(EventRef::Event(id))
-                .ok_or(ModelError::EventNotFound(id))?;
-            let event = &mut record.events[index];
-            let participants = event.participants.with(person);
-            if !event.kind.allows_participants(participants.len()) {
-                return Err(EditError::PartnerNotAllowed);
+            if person == record.person.id {
+                return Err(EditError::AlreadyInEvent);
             }
-            event.participants = participants;
+            if let Some(event) = event_mut(ids, record, target, true)? {
+                if event.participants.contains(person) {
+                    return Err(EditError::AlreadyInEvent);
+                }
+                if !event.associates.contains(&person) {
+                    event.associates.push(person);
+                }
+            }
         }
-        Change::RemoveParticipant(id, person) => {
-            let index = record
-                .index(EventRef::Event(id))
-                .ok_or(ModelError::EventNotFound(id))?;
-            let event = &mut record.events[index];
-            if let Some(participants) = event.participants.without(|id| id == person) {
-                event.participants = participants;
+        Change::RemoveAssociate(target, person) => {
+            if let Some(index) = record.index(target) {
+                record.events[index].associates.retain(|id| *id != person);
             }
+            drop_empty_unique(record, target);
         }
         Change::AddEvent(input) => {
             let kind = resolve_kind(tree, ids, created, input)?;
@@ -948,7 +958,8 @@ fn event_mut<'a>(
     Ok(record.events.last_mut())
 }
 
-/// A birth or death left without any information is removed.
+/// A birth or death left without any information nor other person is
+/// removed.
 fn drop_empty_unique(record: &mut PersonRecord, target: EventRef) {
     if !matches!(target, EventRef::Birth | EventRef::Death) {
         return;
@@ -958,7 +969,8 @@ fn drop_empty_unique(record: &mut PersonRecord, target: EventRef) {
         let empty = event.date.is_unknown()
             && event.place.is_none()
             && event.description.is_empty()
-            && event.source.is_empty();
+            && event.source.is_empty()
+            && event.associates.is_empty();
         if empty {
             record.events.remove(index);
         }

@@ -6,15 +6,14 @@ use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 
 use geneiced_core::date::compare_chronologically;
-use geneiced_core::families::family_of_couple;
 use geneiced_core::{
-    Date, Event, EventKind, FamilyId, FamilyTree, Parents, Person, PersonId, PictureFile, Sex,
+    Date, Event, EventKind, FamilyId, FamilyTree, Person, PersonId, PictureFile, Sex,
 };
 
 /// Where an event is written.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Placement {
-    /// In the record of each person taking part.
+    /// In the record of the person it is about.
     Individual,
     /// In the family of the two partners.
     Couple(PersonId, PersonId),
@@ -25,29 +24,15 @@ pub(crate) enum Placement {
 
 impl Placement {
     /// Marriages go in the family of their two partners (or a family of
-    /// their own when the other spouse is not in the tree); a custom event
-    /// of exactly the two parents of a family goes in that family; any other
-    /// event is written in the record of each person taking part.
-    pub(crate) fn of(tree: &FamilyTree, event: &Event) -> Self {
-        let persons = event.participants.as_slice();
-        match (event.kind, persons) {
+    /// their own when the other spouse is not in the tree); any other event
+    /// is about one person and written in their record.
+    pub(crate) fn of(event: &Event) -> Self {
+        match (event.kind, event.participants.as_slice()) {
             (EventKind::Marriage, [a, b]) => Placement::Couple(*a, *b),
             (EventKind::Marriage, [person, ..]) => Placement::Alone(*person),
-            (EventKind::Custom(_), [a, b]) if are_parents_together(tree, *a, *b) => {
-                Placement::Couple(*a, *b)
-            }
             _ => Placement::Individual,
         }
     }
-}
-
-/// Whether `a` and `b` are the two parents of a family of the tree.
-fn are_parents_together(tree: &FamilyTree, a: PersonId, b: PersonId) -> bool {
-    let couple = Parents {
-        first: Some(a),
-        second: Some(b),
-    };
-    family_of_couple(tree, &couple).is_some()
 }
 
 /// A GEDCOM family: one or two partners, their children and their events.
@@ -114,7 +99,7 @@ impl<'t> Plan<'t> {
         let mut events: Vec<&Event> = tree.events().collect();
         events.sort_by_key(|event| event.id);
         for event in events {
-            let index = match Placement::of(tree, event) {
+            let index = match Placement::of(event) {
                 Placement::Individual => continue,
                 Placement::Couple(a, b) => builder.partners(tree, a, b),
                 Placement::Alone(person) => builder.alone(tree, person),
@@ -157,7 +142,7 @@ impl<'t> Plan<'t> {
     /// The events written in a person's record, in chronological order.
     pub(crate) fn individual_events(&self, person: PersonId) -> Vec<&'t Event> {
         let mut events = self.tree.events_of(person);
-        events.retain(|event| Placement::of(self.tree, event) == Placement::Individual);
+        events.retain(|event| Placement::of(event) == Placement::Individual);
         events
     }
 

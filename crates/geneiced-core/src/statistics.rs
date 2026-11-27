@@ -19,7 +19,7 @@ use std::collections::{HashMap, HashSet};
 
 use crate::date::{Date, PartialDate, Qualifier, compare_chronologically};
 use crate::duplicates::DuplicateIndex;
-use crate::event::{Event, EventKind, EventPlace};
+use crate::event::{EventKind, EventPlace};
 use crate::id::PersonId;
 use crate::membership::Membership;
 use crate::person::Sex;
@@ -90,12 +90,10 @@ fn family_part(tree: &FamilyTree, membership: &Membership) -> FamilyTree {
     parts.events = parts
         .events
         .into_iter()
-        .filter_map(|event| {
-            let participants = event.participants.without(|person| !kept(person))?;
-            Some(Event {
-                participants,
-                ..event
-            })
+        .filter_map(|mut event| {
+            event.participants = event.participants.without(|person| !kept(person))?;
+            event.associates.retain(|person| kept(*person));
+            Some(event)
         })
         .collect();
     parts.places.retain(|place| {

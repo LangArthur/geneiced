@@ -28,7 +28,7 @@ impl Schema {
 /// "GENT": a Geneiced tree.
 pub(crate) const TREE: Schema = Schema {
     application_id: 0x4745_4E54,
-    migrations: &[TREE_V1, TREE_V2, TREE_V3, TREE_V4, TREE_V5],
+    migrations: &[TREE_V1, TREE_V2, TREE_V3, TREE_V4, TREE_V5, TREE_V6],
 };
 
 /// "GENL": the library of a user (settings and last opened tree).
@@ -265,6 +265,35 @@ INSERT INTO event_person (event_id, position, person_id)
 SELECT event_id, position, person_id FROM old_event_person;
 
 DROP TABLE old_event_person;
+"#;
+
+/// The other persons of an event (those present, such as witnesses or
+/// godparents), who are not the persons it is about. A custom event is now
+/// about one person: the persons after the first one become its other
+/// persons, in order.
+const TREE_V6: &str = r#"
+CREATE TABLE event_associate (
+    event_id INTEGER NOT NULL REFERENCES event (id) ON DELETE CASCADE,
+    position INTEGER NOT NULL CHECK (position >= 0),
+    person_id INTEGER NOT NULL REFERENCES person (id),
+    PRIMARY KEY (event_id, position),
+    UNIQUE (event_id, person_id)
+) STRICT, WITHOUT ROWID;
+
+CREATE INDEX event_associate_by_person ON event_associate (person_id);
+
+INSERT INTO event_associate (event_id, position, person_id)
+SELECT event_person.event_id,
+       row_number() OVER (PARTITION BY event_person.event_id
+                          ORDER BY event_person.position) - 1,
+       event_person.person_id
+FROM event_person
+JOIN event ON event.id = event_person.event_id
+WHERE event.kind = 'custom' AND event_person.position > 0;
+
+DELETE FROM event_person
+WHERE position > 0
+  AND event_id IN (SELECT id FROM event WHERE kind = 'custom');
 "#;
 
 const LIBRARY_V1: &str = r#"
@@ -611,6 +640,67 @@ mod tests {
         assert_eq!(description, "Church");
         let backup = Connection::open(dir.path().join("tree.sqlite.v4.bak")).unwrap();
         assert_eq!(version(&backup), 4);
+    }
+
+    #[test]
+    fn version_5_trees_get_the_other_persons_of_custom_events() {
+        const TREE_AS_V5: Schema = Schema {
+            application_id: TREE.application_id,
+            migrations: &[TREE_V1, TREE_V2, TREE_V3, TREE_V4, TREE_V5],
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("tree.sqlite");
+        let mut connection = Connection::open(&path).unwrap();
+        migrate(&mut connection, &TREE_AS_V5, &path).unwrap();
+        // A census of 3 with 1 and 2, a census of 1 alone, a marriage of 1
+        // and 2.
+        connection
+            .execute_batch(
+                "INSERT INTO person (id, last_name, sex, profession, notes) VALUES
+                     (1, 'Person', 'U', '', ''), (2, 'Person', 'U', '', ''),
+                     (3, 'Person', 'U', '', '');
+                 INSERT INTO tree (id, name, root_person_id) VALUES (1, 'Kept', 1);
+                 INSERT INTO custom_event_type (id, name) VALUES (1, 'Census');
+                 INSERT INTO event (id, kind, custom_type_id, date, description, source) VALUES
+                     (1, 'custom', 1, '', 'Kept', ''), (2, 'custom', 1, '', '', ''),
+                     (3, 'marriage', NULL, '', '', '');
+                 INSERT INTO event_person (event_id, position, person_id) VALUES
+                     (1, 0, 3), (1, 1, 1), (1, 2, 2), (2, 0, 1), (3, 0, 1), (3, 1, 2);",
+            )
+            .unwrap();
+
+        migrate(&mut connection, &TREE, &path).unwrap();
+        assert_eq!(version(&connection), TREE.version());
+        let rows = |sql: &str| -> Vec<(i64, i64, i64)> {
+            connection
+                .prepare(sql)
+                .unwrap()
+                .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+                .unwrap()
+                .collect::<rusqlite::Result<_>>()
+                .unwrap()
+        };
+        assert_eq!(
+            rows(
+                "SELECT event_id, position, person_id FROM event_person ORDER BY event_id, position"
+            ),
+            [(1, 0, 3), (2, 0, 1), (3, 0, 1), (3, 1, 2)]
+        );
+        assert_eq!(
+            rows(
+                "SELECT event_id, position, person_id FROM event_associate
+                 ORDER BY event_id, position"
+            ),
+            [(1, 0, 1), (1, 1, 2)]
+        );
+        let description: String = connection
+            .query_row("SELECT description FROM event WHERE id = 1", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(description, "Kept");
+        let backup = Connection::open(dir.path().join("tree.sqlite.v5.bak")).unwrap();
+        assert_eq!(version(&backup), 5);
     }
 
     #[test]

@@ -1,5 +1,5 @@
 use geneiced_core::{
-    CommandKind, EventRef, History, Language, ParentSlot, Person, Sex, TreeViewSettings,
+    CommandKind, EventKind, EventRef, History, Language, ParentSlot, Person, Sex, TreeViewSettings,
 };
 use geneiced_layout::Point;
 use iced::mouse;
@@ -464,7 +464,7 @@ fn the_context_menu_opens_the_add_parent_form() {
     assert_eq!(person.first_names, ["Aldric"]);
     let birth = fixture
         .tree()
-        .unique_event(father, geneiced_core::EventKind::Birth)
+        .unique_event(father, EventKind::Birth)
         .unwrap();
     assert_eq!(birth.date, geneiced_core::Date::exact(1820, 3, 12).unwrap());
     assert_eq!(fixture.tree().places().next().unwrap().name, "Brumeval");
@@ -1493,48 +1493,179 @@ fn a_link_to_a_person_of_the_tree_leaves_the_outside_section() {
 }
 
 #[test]
-fn persons_are_added_to_a_custom_event_from_the_full_card() {
+fn other_persons_are_added_to_an_event_from_the_full_card() {
     let mut fixture = Fixture::new();
-    edit_elsewhere(
-        &mut fixture,
-        1,
-        Change::AddEvent(geneiced_core::KindInput::NewCustom("Census".into())),
-    );
-    let census = fixture.tree().events_of(id(1))[0].id;
     fixture.open_card(1);
-    assert!(shows(&fixture, "Other persons"));
-    let field = Field::Person(census);
+    assert!(!shows(&fixture, "Other persons"));
+    // The link of the birth (not recorded yet) opens its search.
+    // A tall window, so that the whole card is visible.
+    let viewport = fixture.view.viewport.replace(Size::new(1000.0, 2000.0));
+    let mut ui = iced_test::Simulator::with_size(
+        iced::Settings::default(),
+        Size::new(1000.0, 2000.0),
+        view(&fixture.view, fixture.tree(), &fixture.localizer),
+    );
+    ui.click("+ Add a person").unwrap();
+    let messages: Vec<Message> = ui.into_messages().collect();
+    fixture.view.viewport = viewport;
+    assert!(matches!(
+        messages[..],
+        [Message::Editor(EditorMessage::OpenPersonSearch(
+            EventRef::Birth
+        ))]
+    ));
+    let field = Field::Person(EventRef::Birth);
+    let outcome = fixture.send(Message::Editor(EditorMessage::OpenPersonSearch(
+        EventRef::Birth,
+    )));
+    assert!(outcome.applied.is_empty());
+    assert_eq!(
+        fixture.view.card.as_ref().unwrap().editor.editing(),
+        Some(field)
+    );
     fixture.send(input(field, "odon"));
-    // The match is listed; Enter adds it.
+    // The match is listed; Enter adds it, which creates the birth.
     assert!(shows(&fixture, "Odon Valbrume"));
     fixture.send(Message::Editor(EditorMessage::Submit(field)));
     let persons = |fixture: &Fixture| {
         fixture
             .tree()
-            .event(census)
-            .unwrap()
-            .participants
-            .as_slice()
-            .to_vec()
+            .unique_event(id(1), EventKind::Birth)
+            .map(|birth| birth.associates.clone())
+            .unwrap_or_default()
     };
-    assert_eq!(persons(&fixture), [id(1), id(2)]);
+    assert_eq!(persons(&fixture), [id(2)]);
+    assert!(shows(&fixture, "Other persons"));
+    // The search closed after adding.
+    assert_eq!(fixture.view.card.as_ref().unwrap().editor.editing(), None);
+
     // A click on a match adds it too; nobody is listed twice.
+    fixture.send(Message::Editor(EditorMessage::OpenPersonSearch(
+        EventRef::Birth,
+    )));
     fixture.send(input(field, "corbel"));
-    fixture.send(Message::Editor(EditorMessage::AddParticipant(
-        census,
+    fixture.send(Message::Editor(EditorMessage::AddAssociate(
+        EventRef::Birth,
         id(3),
     )));
-    assert_eq!(persons(&fixture), [id(1), id(2), id(3)]);
+    assert_eq!(persons(&fixture), [id(2), id(3)]);
     // A search left unfinished adds nobody.
+    fixture.send(Message::Editor(EditorMessage::OpenPersonSearch(
+        EventRef::Birth,
+    )));
     fixture.send(input(field, "brune"));
-    fixture.send(Message::Editor(EditorMessage::Submit(Field::FirstNames)));
     fixture.send(input(Field::Profession, "Weaver"));
-    assert_eq!(persons(&fixture).len(), 3);
-    // Odon sees the census in his own card.
-    fixture.send(Message::Editor(EditorMessage::RemoveParticipant(
-        census,
+    assert_eq!(persons(&fixture).len(), 2);
+    // Enter on a search matching nobody keeps it open; Escape closes it,
+    // then the card.
+    fixture.send(Message::Editor(EditorMessage::OpenPersonSearch(
+        EventRef::Birth,
+    )));
+    fixture.send(input(field, "nobody"));
+    fixture.send(Message::Editor(EditorMessage::Submit(field)));
+    assert_eq!(
+        fixture.view.card.as_ref().unwrap().editor.editing(),
+        Some(field)
+    );
+    assert!(fixture.escape());
+    assert_eq!(fixture.view.card.as_ref().unwrap().editor.editing(), None);
+    assert!(fixture.view.card.is_some());
+
+    // Odon does not see the birth in his own card.
+    assert!(fixture.tree().events_of(id(2)).is_empty());
+    fixture.send(Message::Editor(EditorMessage::RemoveAssociate(
+        EventRef::Birth,
         id(2),
     )));
-    assert_eq!(persons(&fixture), [id(1), id(3)]);
-    assert!(fixture.tree().events_of(id(2)).is_empty());
+    assert_eq!(persons(&fixture), [id(3)]);
+    // A name selects the person.
+    fixture.send(Message::Editor(EditorMessage::ShowPerson(id(3))));
+    assert_eq!(fixture.view.selected_person(), id(3));
+    assert!(fixture.view.card.is_none());
+}
+
+#[test]
+fn a_press_on_a_suggestion_keeps_the_field_open() {
+    let mut fixture = Fixture::new();
+    fixture.open_card(1);
+    let field = Field::Person(EventRef::Birth);
+    fixture.send(Message::Editor(EditorMessage::OpenPersonSearch(
+        EventRef::Birth,
+    )));
+    fixture.send(input(field, "odon"));
+    // While the pointer is over the suggestions, a press does not check
+    // the focus (the field would lose it before the click is released).
+    fixture.send(Message::Editor(EditorMessage::SuggestionsPointer(
+        field, true,
+    )));
+    let editor = &fixture.view.card.as_ref().unwrap().editor;
+    assert!(
+        editor
+            .focus_check(|field, focused| Message::FocusChecked { field, focused })
+            .units()
+            == 0
+    );
+    fixture.send(Message::FocusChecked {
+        field,
+        focused: true,
+    });
+    fixture.send(Message::Editor(EditorMessage::SuggestionsPointer(
+        field, false,
+    )));
+    let editor = &fixture.view.card.as_ref().unwrap().editor;
+    assert!(
+        editor
+            .focus_check(|field, focused| Message::FocusChecked { field, focused })
+            .units()
+            > 0
+    );
+    // A list that disappears under the pointer stops holding the field.
+    fixture.send(Message::Editor(EditorMessage::SuggestionsPointer(
+        field, true,
+    )));
+    fixture.send(input(field, "odonxx"));
+    let editor = &fixture.view.card.as_ref().unwrap().editor;
+    assert!(
+        editor
+            .focus_check(|field, focused| Message::FocusChecked { field, focused })
+            .units()
+            > 0
+    );
+    // Leaving the field closes the search.
+    fixture.send(Message::FocusChecked {
+        field,
+        focused: false,
+    });
+    assert_eq!(fixture.view.card.as_ref().unwrap().editor.editing(), None);
+    assert!(
+        fixture
+            .tree()
+            .unique_event(id(1), EventKind::Birth)
+            .is_none()
+    );
+}
+
+#[test]
+fn a_link_to_an_outside_person_opens_their_section() {
+    let mut fixture = Fixture::new();
+    let outside = fixture.document.new_person_id();
+    fixture.apply(&[Operation::InsertPerson(Person {
+        first_names: vec!["Rozenn".into()],
+        last_name: "Ardal".into(),
+        ..Person::new(outside)
+    })]);
+    edit_elsewhere(
+        &mut fixture,
+        1,
+        Change::AddAssociate(EventRef::Birth, outside),
+    );
+    fixture.open_card(1);
+    assert!(shows(&fixture, "Rozenn Ardal"));
+    let outcome = fixture.send(Message::Editor(EditorMessage::ShowPerson(outside)));
+    assert_eq!(outcome.section, Some(Section::Outside));
+    assert_eq!(fixture.view.section, Section::Outside);
+    let card = fixture.view.card.as_ref().unwrap();
+    assert_eq!((card.person, card.node), (outside, None));
+    // The birth is not part of Rozenn's life.
+    assert!(card.record.events.is_empty());
 }

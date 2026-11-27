@@ -54,6 +54,7 @@ pub fn edit(l: &Localizer, error: &EditError) -> String {
         ),
         EditError::EmptyTypeName => l.text(msg::EDIT_ERROR_EMPTY_TYPE),
         EditError::PartnerNotAllowed => l.text(msg::EDIT_ERROR_PARTNER),
+        EditError::AlreadyInEvent => l.text(msg::EDIT_ERROR_ALREADY_IN_EVENT),
         EditError::ParentsDiffer => l.text(msg::EDIT_ERROR_PARENTS_DIFFER),
         EditError::SharedChild => l.text(msg::EDIT_ERROR_SHARED_CHILD),
         EditError::SamePerson => l.text(msg::EDIT_ERROR_SAME_PERSON),

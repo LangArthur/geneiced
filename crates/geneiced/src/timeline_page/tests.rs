@@ -451,8 +451,8 @@ fn events_of_outside_persons_are_shown_on_request() {
     let mut fixture = Fixture::new();
     fixture.view.refresh(&fixture.document, &fixture.localizer);
     let before = fixture.view.layout.len();
-    // An outside person with an exact birth date, and a census shared with
-    // the root person.
+    // An outside person with an exact birth date, present at the root
+    // person's census; the root person is present at his.
     let outside = fixture.document.new_person_id();
     let birth = Event {
         date: Date::exact(1830, 5, 1).unwrap(),
@@ -464,10 +464,20 @@ fn events_of_outside_persons_are_shown_on_request() {
     };
     let census = Event {
         date: Date::exact(1866, 4, 2).unwrap(),
+        associates: vec![outside],
         ..Event::new(
             fixture.document.new_event_id(),
             EventKind::Custom(CENSUS),
-            Participants::new(vec![outside, id(1)]).unwrap(),
+            Participants::single(id(1)),
+        )
+    };
+    let his_census = Event {
+        date: Date::exact(1876, 4, 2).unwrap(),
+        associates: vec![id(1)],
+        ..Event::new(
+            fixture.document.new_event_id(),
+            EventKind::Custom(CENSUS),
+            Participants::single(outside),
         )
     };
     fixture
@@ -478,14 +488,16 @@ fn events_of_outside_persons_are_shown_on_request() {
                 Operation::InsertPerson(Person::new(outside)),
                 Operation::InsertEvent(birth),
                 Operation::InsertEvent(census),
+                Operation::InsertEvent(his_census),
             ],
         ))
         .unwrap();
     fixture.view.refresh(&fixture.document, &fixture.localizer);
-    // The census involves a person of the tree: it is shown.
+    // The root person's census is shown; an event of an outside person is
+    // not, even with a person of the tree present.
     assert_eq!(fixture.view.layout.len(), before + 1);
     assert!(!fixture.view.settings().include_outside());
     fixture.send(Message::OutsideToggled(true));
     assert!(fixture.view.settings().include_outside());
-    assert_eq!(fixture.view.layout.len(), before + 2);
+    assert_eq!(fixture.view.layout.len(), before + 3);
 }

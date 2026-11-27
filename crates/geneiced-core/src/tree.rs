@@ -51,7 +51,7 @@ pub enum ModelError {
     DuplicateParent { family: FamilyId, parent: PersonId },
     #[error("{person} already has a {kind:?} event")]
     DuplicateUniqueEvent { person: PersonId, kind: EventKind },
-    #[error("{0} has invalid participants for its kind")]
+    #[error("{0} has invalid persons for its kind, or other persons listed twice")]
     InvalidParticipants(EventId),
     #[error("the operation does not match the current state of the tree ({0})")]
     Stale(&'static str),
@@ -133,8 +133,9 @@ pub struct Sibling {
 /// - nobody is their own ancestor;
 /// - a person is a child of at most one family, whose two parents are
 ///   distinct;
-/// - a person has at most one birth and one death event, and each event
-///   involves distinct persons, as many as its kind allows;
+/// - a person has at most one birth and one death event, and each event is
+///   about distinct persons, as many as its kind allows, with distinct
+///   other persons who are not among them;
 /// - the root person always exists.
 #[derive(Debug, Clone)]
 pub struct FamilyTree {
@@ -150,7 +151,10 @@ pub struct FamilyTree {
     /// Children of each parent, through all their families.
     children: HashMap<PersonId, Vec<PersonId>>,
     events: HashMap<EventId, Event>,
+    /// The events each person is a participant of.
     events_by_person: HashMap<PersonId, Vec<EventId>>,
+    /// The events each person is one of the other persons of.
+    events_by_associate: HashMap<PersonId, Vec<EventId>>,
     places: HashMap<PlaceId, Place>,
     event_types: HashMap<EventTypeId, CustomEventType>,
     distinct: HashSet<DistinctPair>,
@@ -177,6 +181,7 @@ impl FamilyTree {
             children: HashMap::new(),
             events: HashMap::new(),
             events_by_person: HashMap::new(),
+            events_by_associate: HashMap::new(),
             places: HashMap::new(),
             event_types: HashMap::new(),
             distinct: HashSet::new(),
@@ -198,6 +203,7 @@ impl FamilyTree {
             children: HashMap::with_capacity(parts.families.len()),
             events: HashMap::with_capacity(parts.events.len()),
             events_by_person: HashMap::with_capacity(parts.persons.len()),
+            events_by_associate: HashMap::new(),
             places: HashMap::with_capacity(parts.places.len()),
             event_types: HashMap::with_capacity(parts.event_types.len()),
             distinct: HashSet::with_capacity(parts.distinct_pairs.len()),
@@ -364,11 +370,20 @@ impl FamilyTree {
         self.events.values()
     }
 
-    /// Events of a person, in chronological order (unknown dates last).
+    /// Events of a person (those they are a participant of), in
+    /// chronological order (unknown dates last).
     pub fn events_of(&self, person: PersonId) -> Vec<&Event> {
-        let mut events: Vec<&Event> = self
-            .events_by_person
-            .get(&person)
+        self.sorted_events(self.events_by_person.get(&person))
+    }
+
+    /// The events `person` is one of the other persons of, in chronological
+    /// order (unknown dates last).
+    pub fn events_with_associate(&self, person: PersonId) -> Vec<&Event> {
+        self.sorted_events(self.events_by_associate.get(&person))
+    }
+
+    fn sorted_events(&self, ids: Option<&Vec<EventId>>) -> Vec<&Event> {
+        let mut events: Vec<&Event> = ids
             .into_iter()
             .flatten()
             .filter_map(|id| self.events.get(id))
@@ -631,16 +646,13 @@ impl FamilyTree {
         }
         let linked = self.family_of.contains_key(&id)
             || !self.families_as_parent(id).is_empty()
-            || self
-                .events_by_person
-                .get(&id)
-                .is_some_and(|e| !e.is_empty())
+            || self.events_by_person.contains_key(&id)
+            || self.events_by_associate.contains_key(&id)
             || self.distinct.iter().any(|pair| pair.contains(id));
         if linked {
             return Err(ModelError::PersonStillLinked(id));
         }
         self.persons.remove(&id);
-        self.events_by_person.remove(&id);
         Ok(())
     }
 
@@ -903,8 +915,16 @@ impl FamilyTree {
         }
         if !event.kind.allows_participants(event.participants.len())
             || event.participants.has_duplicates()
+            || !event.associates_are_valid()
         {
             return Err(ModelError::InvalidParticipants(event.id));
+        }
+        if let Some(person) = event
+            .associates
+            .iter()
+            .find(|person| !self.persons.contains_key(person))
+        {
+            return Err(ModelError::PersonNotFound(*person));
         }
         for person in event.participants.iter() {
             if !self.persons.contains_key(&person) {
@@ -934,12 +954,7 @@ impl FamilyTree {
         }
         self.check_event(&event)?;
         self.ids.observe_event(event.id);
-        for person in event.participants.iter() {
-            self.events_by_person
-                .entry(person)
-                .or_default()
-                .push(event.id);
-        }
+        self.index_event(&event);
         self.events.insert(event.id, event);
         Ok(())
     }
@@ -966,24 +981,40 @@ impl FamilyTree {
         }
         self.check_event(new)?;
         self.unindex_event(old);
-        for person in new.participants.iter() {
-            self.events_by_person
-                .entry(person)
-                .or_default()
-                .push(new.id);
-        }
+        self.index_event(new);
         self.events.insert(new.id, new.clone());
         Ok(())
     }
 
-    fn unindex_event(&mut self, event: &Event) {
+    fn index_event(&mut self, event: &Event) {
         for person in event.participants.iter() {
-            if let Some(ids) = self.events_by_person.get_mut(&person) {
-                ids.retain(|id| *id != event.id);
+            self.events_by_person
+                .entry(person)
+                .or_default()
+                .push(event.id);
+        }
+        for person in &event.associates {
+            self.events_by_associate
+                .entry(*person)
+                .or_default()
+                .push(event.id);
+        }
+    }
+
+    fn unindex_event(&mut self, event: &Event) {
+        fn unindex(index: &mut HashMap<PersonId, Vec<EventId>>, person: PersonId, event: EventId) {
+            if let Some(ids) = index.get_mut(&person) {
+                ids.retain(|id| *id != event);
                 if ids.is_empty() {
-                    self.events_by_person.remove(&person);
+                    index.remove(&person);
                 }
             }
+        }
+        for person in event.participants.iter() {
+            unindex(&mut self.events_by_person, person, event.id);
+        }
+        for person in &event.associates {
+            unindex(&mut self.events_by_associate, *person, event.id);
         }
     }
 

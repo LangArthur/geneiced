@@ -13,7 +13,8 @@
 //! | a person's parents | `FAM` record: first slot `HUSB`, second slot `WIFE`, whatever their sex |
 //! | birth, baptism, death | `BIRT`, `BAPM`, `DEAT` |
 //! | marriage | `MARR` in the partners' family; with one partner, in a family of its own |
-//! | custom event | `EVEN` with its `TYPE`, in the family when shared |
+//! | custom event | `EVEN` with its `TYPE` |
+//! | other persons of an event | `ASSO` of the event, with `ROLE OTHER` (their role is not recorded) |
 //! | event description | `NOTE` of the event |
 //! | event source | `SOUR` record (its text as `TITL`), one per distinct text |
 //! | place | `PLAC` |
@@ -235,6 +236,12 @@ impl<'t> Writer<'_, 't> {
         }
         if let Some(place) = place {
             self.lines.line(2, "PLAC", place);
+        }
+        for person in &event.associates {
+            if let Some(xref) = self.persons.get(person).copied() {
+                self.lines.pointer(2, "ASSO", xref);
+                self.lines.line(3, "ROLE", "OTHER");
+            }
         }
         if !event.description.trim().is_empty() {
             self.lines.text(2, "NOTE", event.description.trim());
