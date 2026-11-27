@@ -171,9 +171,9 @@ fn toolbar<'a>(page: &'a TreeView, l: &'a Localizer) -> Element<'a, Message> {
     if page.mode == ViewMode::Tree {
         bar = bar.push(
             check(
-                l.text(msg::TREE_SIBLINGS),
-                page.settings.show_siblings(),
-                Message::SiblingsShown,
+                l.text(msg::TREE_CLOSE_RELATIVES),
+                page.settings.show_close_relatives(),
+                Message::CloseRelativesShown,
             )
             .size(16)
             .text_size(14),

@@ -184,7 +184,10 @@ The most important page of the application. It offers several views of the tree:
 
 - Shows the selected person, all their ancestors, and a single generation of descendants: their children.
 - The selected person's partner (the other parent of the child shown below them) is shown next to them. The partner's own ancestors are not shown until the partner becomes the selected person.
-- A "Siblings" tick on the toolbar, saved per tree, shows the selected person's full and half siblings beside them, in birth order, with the partners on the outside. Only the selected person's siblings are shown, never those of the ancestors; a sibling's own partners and children appear when the sibling is selected.
+- A "Close relatives" tick on the toolbar, saved per tree, shows the selected person's close relatives:
+  - their full and half siblings beside them, in birth order, with the partners on the outside;
+  - their uncles and aunts (the full and half siblings of their parents) beside the parents: those of the parent in the first slot on that parent's left, those of the parent in the second slot on that parent's right, in birth order.
+  Only the selected person's close relatives are shown, never those of other ancestors; the partners and children of a sibling, an uncle or an aunt appear when that person is selected. The selected person's children are always shown, ticked or not.
 - Outside persons are never drawn on the family tree.
 - By default there is no limit on the number of ancestor generations. An option sets a maximum number of generations, mainly for performance on large trees.
 - When a tree opens, the selected person is the root person.

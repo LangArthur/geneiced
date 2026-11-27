@@ -162,8 +162,9 @@ pub enum Message {
     SearchChanged(String),
     SearchSubmitted,
     GenerationsSelected(Option<u32>),
-    /// Whether the tree view shows the selected person's siblings.
-    SiblingsShown(bool),
+    /// Whether the tree view shows the selected person's close relatives
+    /// (siblings, uncles and aunts).
+    CloseRelativesShown(bool),
     /// Right-click on a card, at this position of the tree view.
     ContextMenu {
         node: NodeId,
@@ -790,9 +791,9 @@ impl TreeView {
                 self.settings.set_max_generations(limit);
                 self.rebuild(document.tree());
             }
-            Message::SiblingsShown(shown) => {
+            Message::CloseRelativesShown(shown) => {
                 self.close_card(document, localizer, &mut outcome);
-                self.settings.set_show_siblings(shown);
+                self.settings.set_show_close_relatives(shown);
                 self.rebuild(document.tree());
                 self.prepare_labels(document.tree(), localizer);
             }
@@ -1257,7 +1258,7 @@ impl TreeView {
     fn rebuild(&mut self, tree: &FamilyTree) {
         let request = TreeViewRequest {
             max_generations: self.settings.max_generations(),
-            show_siblings: self.settings.show_siblings(),
+            show_close_relatives: self.settings.show_close_relatives(),
             ..TreeViewRequest::new(self.selection.person, self.selection.sosa.clone())
         };
         // Only the active view is laid out.

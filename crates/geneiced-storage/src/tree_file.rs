@@ -69,7 +69,10 @@ pub(crate) fn read_name(connection: &Connection) -> Result<String> {
 }
 
 const KEY_MAX_GENERATIONS: &str = "max_generations";
-/// `true` when the tree view shows the selected person's siblings.
+/// `true` when the tree view shows the selected person's close relatives.
+const KEY_CLOSE_RELATIVES: &str = "show_close_relatives";
+/// The option before it showed uncles and aunts: the siblings only. Read
+/// when the new key is missing, removed when the settings are saved.
 const KEY_SHOW_SIBLINGS: &str = "show_siblings";
 /// Event types hidden on the timeline, as a comma-separated list of codes
 /// (see [`timeline_type_code`]).
@@ -87,10 +90,14 @@ pub(crate) fn load_settings(connection: &Connection) -> Result<TreeSettings> {
             Err(_) => tracing::warn!(value, "ignoring invalid generation limit"),
         }
     }
-    if let Some(value) = read_setting(connection, KEY_SHOW_SIBLINGS)? {
+    let close_relatives = match read_setting(connection, KEY_CLOSE_RELATIVES)? {
+        Some(value) => Some(value),
+        None => read_setting(connection, KEY_SHOW_SIBLINGS)?,
+    };
+    if let Some(value) = close_relatives {
         match value.parse::<bool>() {
-            Ok(shown) => settings.tree_view.set_show_siblings(shown),
-            Err(_) => tracing::warn!(value, "ignoring invalid siblings option"),
+            Ok(shown) => settings.tree_view.set_show_close_relatives(shown),
+            Err(_) => tracing::warn!(value, "ignoring invalid close relatives option"),
         }
     }
     if let Some(value) = read_setting(connection, KEY_TIMELINE_OUTSIDE)? {
@@ -119,12 +126,13 @@ pub(crate) fn save_settings(connection: &mut Connection, settings: &TreeSettings
     write_setting(&transaction, KEY_MAX_GENERATIONS, max_generations)?;
     write_setting(
         &transaction,
-        KEY_SHOW_SIBLINGS,
+        KEY_CLOSE_RELATIVES,
         settings
             .tree_view
-            .show_siblings()
+            .show_close_relatives()
             .then(|| "true".to_owned()),
     )?;
+    write_setting(&transaction, KEY_SHOW_SIBLINGS, None)?;
     write_setting(
         &transaction,
         KEY_TIMELINE_OUTSIDE,
@@ -726,14 +734,14 @@ mod tests {
         connection
             .execute_batch(
                 "INSERT INTO tree_setting (key, value) VALUES ('max_generations', 'many');
-                 INSERT INTO tree_setting (key, value) VALUES ('show_siblings', 'often');
+                 INSERT INTO tree_setting (key, value) VALUES ('show_close_relatives', 'often');
                  INSERT INTO tree_setting (key, value)
                  VALUES ('timeline_hidden_types', 'death,,burial,custom:7,custom:x');",
             )
             .unwrap();
         let settings = load_settings(&connection).unwrap();
         assert_eq!(settings.tree_view.max_generations(), None);
-        assert!(!settings.tree_view.show_siblings());
+        assert!(!settings.tree_view.show_close_relatives());
         assert_eq!(
             settings.timeline.hidden().collect::<Vec<_>>(),
             [
@@ -744,11 +752,33 @@ mod tests {
     }
 
     #[test]
+    fn the_former_siblings_option_is_read_then_replaced() {
+        let mut connection = connection();
+        connection
+            .execute(
+                "INSERT INTO tree_setting (key, value) VALUES ('show_siblings', 'true')",
+                [],
+            )
+            .unwrap();
+        let settings = load_settings(&connection).unwrap();
+        assert!(settings.tree_view.show_close_relatives());
+        save_settings(&mut connection, &settings).unwrap();
+        let keys: Vec<String> = connection
+            .prepare("SELECT key FROM tree_setting ORDER BY key")
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(keys, ["show_close_relatives"]);
+    }
+
+    #[test]
     fn default_settings_leave_no_rows() {
         let mut connection = connection();
         let mut settings = TreeSettings::default();
         settings.tree_view.set_max_generations(Some(3));
-        settings.tree_view.set_show_siblings(true);
+        settings.tree_view.set_show_close_relatives(true);
         settings.timeline.set_include_outside(true);
         settings.timeline.set_shown(EventKind::Birth, false);
         save_settings(&mut connection, &settings).unwrap();

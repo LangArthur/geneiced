@@ -1,6 +1,7 @@
 //! Layout of the tree view: the selected person, all their ancestors above
-//! them, their siblings (on request) and partners beside them and their
-//! children below them.
+//! them, their partners beside them and their children below them. On
+//! request, their close relatives too: their siblings beside them, and their
+//! uncles and aunts beside their parents.
 //!
 //! Ancestors form a binary tree of occurrences: a person reachable through
 //! several lines (pedigree collapse) is drawn once per line, as a repeated
@@ -20,7 +21,7 @@ use std::ops::Range;
 
 use geneiced_core::date::compare_chronologically;
 use geneiced_core::sosa::smallest_numbers;
-use geneiced_core::{Date, EventKind, FamilyTree, ParentSlot, PersonId, Sosa};
+use geneiced_core::{Date, EventKind, FamilyTree, ParentSlot, PersonId, Sibling, Sosa};
 
 use crate::geometry::{Point, Rect, Segment, Size};
 
@@ -62,8 +63,9 @@ pub struct TreeViewRequest {
     /// layout stops at the previous one, so that huge trees with much
     /// pedigree collapse stay displayable.
     pub node_budget: usize,
-    /// Whether the selected person's siblings are drawn beside them.
-    pub show_siblings: bool,
+    /// Whether the selected person's close relatives are drawn: their
+    /// siblings beside them, their uncles and aunts beside their parents.
+    pub show_close_relatives: bool,
 }
 
 impl TreeViewRequest {
@@ -75,7 +77,7 @@ impl TreeViewRequest {
             sosa,
             max_generations: None,
             node_budget: Self::DEFAULT_NODE_BUDGET,
-            show_siblings: false,
+            show_close_relatives: false,
         }
     }
 }
@@ -104,6 +106,9 @@ pub enum Role {
     Child,
     /// A sibling of the selected person, full or half.
     Sibling,
+    /// An uncle or aunt of the selected person: a sibling, full or half, of
+    /// one of their parents.
+    ParentSibling,
 }
 
 /// One card of the tree view.
@@ -218,17 +223,23 @@ impl TreeLayout {
             }
         }
         let selected = selected_node?;
-        let siblings = if request.show_siblings {
-            builder.place_siblings(tree, request, selected)
+        // Close relatives, each group beside the occurrence they are
+        // siblings of: the selected person, or one of their parents.
+        let relatives = if request.show_close_relatives {
+            place_close_relatives(&mut builder, tree, request, &occurrences, &occurrence_nodes)
         } else {
-            PlacedSiblings::default()
+            Vec::new()
         };
-        builder.place_descendants(tree, request, selected, &siblings);
+        let siblings = relatives
+            .iter()
+            .find(|(occurrence, _)| *occurrence == 0)
+            .map(|(_, placed)| placed);
+        builder.place_descendants(tree, request, selected, siblings);
         builder.sort_rows();
 
         // Connectors of the ancestors, one family per occurrence with
-        // parents; the selected person's full siblings share theirs. Node
-        // indices changed when rows were sorted.
+        // parents; the full siblings of an occurrence share its connector.
+        // Node indices changed when rows were sorted.
         for (index, occurrence) in occurrences.iter().enumerate() {
             let parents: Vec<usize> = occurrence
                 .parents
@@ -238,23 +249,21 @@ impl TreeLayout {
                 .collect();
             if !parents.is_empty() {
                 let mut children = vec![builder.final_index(occurrence_nodes[index])];
-                if index == 0 {
-                    children.extend(siblings.full.iter().map(|node| builder.final_index(*node)));
+                for (_, placed) in relatives.iter().filter(|(of, _)| *of == index) {
+                    children.extend(placed.full.iter().map(|node| builder.final_index(*node)));
                 }
                 builder.connect(&parents, &children, 0);
             }
         }
-        // A half-sibling hangs from the parent they share with the selected
-        // person, on a lane of their own.
-        for (node, slot) in &siblings.half {
-            let slot_index = match slot {
-                ParentSlot::First => 0,
-                ParentSlot::Second => 1,
-            };
-            if let Some(parent) = occurrences[0].parents[slot_index] {
-                let parent = builder.final_index(occurrence_nodes[parent]);
-                let child = builder.final_index(*node);
-                builder.connect(&[parent], &[child], 1);
+        // A half-sibling hangs from the parent they share with the
+        // occurrence they are drawn beside, on a lane of their own.
+        for (occurrence, placed) in &relatives {
+            for (node, slot) in &placed.half {
+                if let Some(parent) = occurrences[*occurrence].parents[slot_index(*slot)] {
+                    let parent = builder.final_index(occurrence_nodes[parent]);
+                    let child = builder.final_index(*node);
+                    builder.connect(&[parent], &[child], 1);
+                }
             }
         }
         let generations = u32::try_from(levels.len().saturating_sub(1)).unwrap_or(u32::MAX);
@@ -507,17 +516,95 @@ fn merge(left: Contour, right: Contour, distance: f32) -> Contour {
     longer
 }
 
-/// The siblings drawn beside the selected person.
+/// The siblings drawn beside a person.
 #[derive(Debug, Default)]
 struct PlacedSiblings {
     /// Nodes of the full siblings.
     full: Vec<usize>,
-    /// Nodes of the half-siblings, with the slot of the selected person's
-    /// parent they share.
+    /// Nodes of the half-siblings, with the slot of the person's parent they
+    /// share.
     half: Vec<(usize, ParentSlot)>,
-    /// Cards placed on the left and on the right of the selected person.
+    /// Cards placed on the left and on the right of the person.
     left: usize,
     right: usize,
+}
+
+/// Where siblings are drawn beside a person.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Side {
+    /// Those born before the person on the left, the others on the right.
+    Around,
+    /// All of them on the left, the youngest closest.
+    Left,
+    /// All of them on the right, the eldest closest.
+    Right,
+}
+
+fn slot_index(slot: ParentSlot) -> usize {
+    match slot {
+        ParentSlot::First => 0,
+        ParentSlot::Second => 1,
+    }
+}
+
+/// Places the close relatives of the selected person: their siblings
+/// around them, the siblings of the parent in the first slot on that
+/// parent's left and those of the parent in the second slot on that
+/// parent's right. Returns each group with the occurrence it is drawn
+/// beside.
+fn place_close_relatives(
+    builder: &mut Builder,
+    tree: &FamilyTree,
+    request: &TreeViewRequest,
+    occurrences: &[Occurrence],
+    occurrence_nodes: &[usize],
+) -> Vec<(usize, PlacedSiblings)> {
+    let mut groups: Vec<(usize, Side, Role, Vec<Sibling>)> = vec![(
+        0,
+        Side::Around,
+        Role::Sibling,
+        tree.siblings(request.selected),
+    )];
+    for (slot, side) in [
+        (ParentSlot::First, Side::Left),
+        (ParentSlot::Second, Side::Right),
+    ] {
+        if let Some(parent) = occurrences[0].parents[slot_index(slot)] {
+            let siblings = tree.siblings(occurrences[parent].person);
+            groups.push((parent, side, Role::ParentSibling, siblings));
+        }
+    }
+    groups.retain(|group| !group.3.is_empty());
+    if groups.is_empty() {
+        return Vec::new();
+    }
+    // A relative can also be an ancestor of the root person.
+    let smallest = if request.sosa.is_some() {
+        smallest_numbers(tree)
+    } else {
+        HashMap::new()
+    };
+    groups
+        .into_iter()
+        .map(|(occurrence, side, role, siblings)| {
+            let beside = Beside {
+                person: occurrences[occurrence].person,
+                node: occurrence_nodes[occurrence],
+                side,
+                role,
+            };
+            let placed = builder.place_siblings(tree, &beside, siblings, &smallest);
+            (occurrence, placed)
+        })
+        .collect()
+}
+
+/// The card siblings are drawn beside.
+struct Beside {
+    person: PersonId,
+    node: usize,
+    side: Side,
+    role: Role,
 }
 
 struct Builder {
@@ -543,19 +630,15 @@ impl Builder {
         self.nodes.len() - 1
     }
 
-    /// Places the siblings of the selected person beside them, in birth
-    /// order: those born before them on the left, the others on the right.
+    /// Places the siblings of a person beside their card, on the same row,
+    /// in birth order (then by identifier) from left to right.
     fn place_siblings(
         &mut self,
         tree: &FamilyTree,
-        request: &TreeViewRequest,
-        selected: usize,
+        beside: &Beside,
+        siblings: Vec<Sibling>,
+        smallest: &HashMap<PersonId, Sosa>,
     ) -> PlacedSiblings {
-        let person = request.selected;
-        let siblings = tree.siblings(person);
-        if siblings.is_empty() {
-            return PlacedSiblings::default();
-        }
         let birth = |person: PersonId| {
             tree.unique_event(person, EventKind::Birth)
                 .map_or(Date::Unknown, |event| event.date)
@@ -563,21 +646,19 @@ impl Builder {
         let order = |a: PersonId, b: PersonId| {
             compare_chronologically(&birth(a), &birth(b)).then(a.cmp(&b))
         };
-        let (mut before, mut after): (Vec<_>, Vec<_>) = siblings
-            .into_iter()
-            .partition(|sibling| order(sibling.person, person).is_lt());
+        let (mut before, mut after): (Vec<_>, Vec<_>) =
+            siblings.into_iter().partition(|sibling| match beside.side {
+                Side::Around => order(sibling.person, beside.person).is_lt(),
+                Side::Left => true,
+                Side::Right => false,
+            });
         before.sort_by(|a, b| order(a.person, b.person));
         after.sort_by(|a, b| order(a.person, b.person));
-        // A sibling can also be an ancestor of the root person.
-        let smallest = if request.sosa.is_some() {
-            smallest_numbers(tree)
-        } else {
-            HashMap::new()
-        };
-        let parents = tree.parents(person);
+        let parents = tree.parents(beside.person);
         let card = self.config.card;
         let step = card.width + self.config.couple_gap;
-        let center = self.nodes[selected].rect.center_x();
+        let anchor = &self.nodes[beside.node];
+        let (center, top, generation) = (anchor.rect.center_x(), anchor.rect.y, anchor.generation);
         let mut placed = PlacedSiblings {
             left: before.len(),
             right: after.len(),
@@ -597,10 +678,10 @@ impl Builder {
         for (sibling, offset) in positions {
             let node = self.push(Node {
                 person: sibling.person,
-                role: Role::Sibling,
-                generation: 0,
+                role: beside.role,
+                generation,
                 sosa: smallest.get(&sibling.person).cloned(),
-                rect: Rect::centered_at(center + offset * step, 0.0, card),
+                rect: Rect::centered_at(center + offset * step, top, card),
             });
             if sibling.full {
                 placed.full.push(node);
@@ -624,7 +705,7 @@ impl Builder {
         tree: &FamilyTree,
         request: &TreeViewRequest,
         selected: usize,
-        siblings: &PlacedSiblings,
+        siblings: Option<&PlacedSiblings>,
     ) {
         let person = request.selected;
         let children = tree.children(person);
@@ -676,7 +757,9 @@ impl Builder {
         // side of their slot: when the selected person is in the first
         // slot, the partner is drawn on the right (mother's side), and the
         // opposite.
-        let (mut left, mut right) = (siblings.left as f32 * step, siblings.right as f32 * step);
+        let (mut left, mut right) = siblings.map_or((0.0, 0.0), |siblings| {
+            (siblings.left as f32 * step, siblings.right as f32 * step)
+        });
         let mut placed: Vec<(f32, Vec<PersonId>, Option<usize>)> = Vec::new();
         for (group_index, (partner, slot, members)) in groups.into_iter().enumerate() {
             let partner_node = partner.map(|partner| {

@@ -475,7 +475,7 @@ fn siblings_are_drawn_beside_the_selected_person_in_birth_order() {
     assert!(hidden.find(id(4)).is_none());
 
     let request = TreeViewRequest {
-        show_siblings: true,
+        show_close_relatives: true,
         ..TreeViewRequest::new(id(1), Some(Sosa::ROOT))
     };
     let layout = TreeLayout::build(&tree, &request, TreeViewConfig::default()).unwrap();
@@ -512,7 +512,7 @@ fn partners_are_placed_past_the_siblings() {
     tree.link_parent(id(8), First, id(1)).unwrap();
     tree.link_parent(id(8), Second, id(7)).unwrap();
     let request = TreeViewRequest {
-        show_siblings: true,
+        show_close_relatives: true,
         ..TreeViewRequest::new(id(1), Some(Sosa::ROOT))
     };
     let layout = TreeLayout::build(&tree, &request, TreeViewConfig::default()).unwrap();
@@ -526,6 +526,92 @@ fn partners_are_placed_past_the_siblings() {
     // The root person is in the first slot: the partner is on the right,
     // past the sibling born after them.
     assert!(x(7) > x(5));
+    let rows_overlap = layout.nodes().windows(2).any(|pair| {
+        pair[0].generation == pair[1].generation && pair[0].rect.intersects(&pair[1].rect)
+    });
+    assert!(!rows_overlap);
+}
+
+#[test]
+fn uncles_and_aunts_are_drawn_beside_the_parents() {
+    let mut tree = siblings_tree();
+    // The father 2 has a father 7; 8 is his full brother, 9 his
+    // half-sister through 7. The mother 3 has a sister 10, their parents
+    // unknown.
+    for raw in 7..=10 {
+        tree.apply(&Operation::InsertPerson(Person::new(id(raw))))
+            .unwrap();
+    }
+    tree.link_parent(id(2), First, id(7)).unwrap();
+    tree.apply(&Operation::SetChildFamily {
+        child: id(8),
+        old: None,
+        new: tree.family_of(id(2)),
+    })
+    .unwrap();
+    tree.link_parent(id(9), First, id(7)).unwrap();
+    let sisters = geneiced_core::Family::new(tree.new_family_id());
+    tree.apply_all(&[
+        Operation::InsertFamily(sisters),
+        Operation::SetChildFamily {
+            child: id(3),
+            old: None,
+            new: Some(sisters.id),
+        },
+        Operation::SetChildFamily {
+            child: id(10),
+            old: None,
+            new: Some(sisters.id),
+        },
+    ])
+    .unwrap();
+    for (raw, year) in [(8, 1820), (9, 1825)] {
+        let event = geneiced_core::Event {
+            date: Date::exact(year, 1, 1).unwrap(),
+            ..geneiced_core::Event::new(
+                tree.new_event_id(),
+                EventKind::Birth,
+                geneiced_core::Participants::single(id(raw)),
+            )
+        };
+        tree.apply(&Operation::InsertEvent(event)).unwrap();
+    }
+
+    let hidden = TreeLayout::build(
+        &tree,
+        &TreeViewRequest::new(id(1), Some(Sosa::ROOT)),
+        TreeViewConfig::default(),
+    )
+    .unwrap();
+    assert!(hidden.find(id(8)).is_none());
+
+    let request = TreeViewRequest {
+        show_close_relatives: true,
+        ..TreeViewRequest::new(id(1), Some(Sosa::ROOT))
+    };
+    let layout = TreeLayout::build(&tree, &request, TreeViewConfig::default()).unwrap();
+    let node = |raw| layout.node(layout.find(id(raw)).unwrap()).unwrap();
+    for raw in [8, 9, 10] {
+        assert_eq!(node(raw).role, Role::ParentSibling, "{raw}");
+        assert_eq!(node(raw).generation, 1);
+    }
+    let x = |raw| node(raw).rect.center_x();
+    // The father's siblings on his left in birth order, the mother's on
+    // her right.
+    assert!(x(8) < x(9) && x(9) < x(2));
+    assert!(x(10) > x(3));
+    // The full brother shares the grandfather's connector, the
+    // half-sister hangs from him.
+    for raw in [8, 9] {
+        let card = node(raw).rect;
+        assert!(
+            layout
+                .segments()
+                .iter()
+                .any(|segment| segment.to == Point::new(card.center_x(), card.y)),
+            "{raw}"
+        );
+    }
     let rows_overlap = layout.nodes().windows(2).any(|pair| {
         pair[0].generation == pair[1].generation && pair[0].rect.intersects(&pair[1].rect)
     });

@@ -1324,8 +1324,22 @@ fn an_existing_person_can_be_linked_as_a_child() {
 }
 
 #[test]
-fn the_siblings_tick_shows_the_siblings_of_the_selected_person() {
+fn the_close_relatives_tick_shows_siblings_uncles_and_aunts() {
     let mut fixture = Fixture::new();
+    let added = |fixture: &mut Fixture, parent: i64, name: &str| {
+        fixture.send(Message::AddChild(id(parent)));
+        fixture.send(Message::OtherParent(None));
+        fixture.send(input(Field::FirstNames, name));
+        fixture.send(Message::SaveForm);
+        fixture
+            .tree()
+            .persons()
+            .find(|person| person.first_names == [name])
+            .unwrap()
+            .id
+    };
+    // A brother of the root person, and a brother of the mother (a child
+    // of the grandmother Brune).
     fixture.send(Message::AddChild(id(2)));
     fixture.send(input(Field::FirstNames, "Jorel"));
     fixture.send(Message::SaveForm);
@@ -1335,32 +1349,27 @@ fn the_siblings_tick_shows_the_siblings_of_the_selected_person() {
         .find(|person| person.first_names == ["Jorel"])
         .unwrap()
         .id;
+    let uncle = added(&mut fixture, 4, "Corentin");
     assert!(fixture.layout().find(sibling).is_none());
-    assert!(shows(&fixture, "Siblings"));
+    assert!(fixture.layout().find(uncle).is_none());
+    assert!(shows(&fixture, "Close relatives"));
 
-    fixture.send(Message::SiblingsShown(true));
-    assert!(fixture.view.settings().show_siblings());
-    let node = fixture.layout().find(sibling).unwrap();
-    assert_eq!(
-        fixture.layout().node(node).unwrap().role,
-        geneiced_layout::Role::Sibling
-    );
+    fixture.send(Message::CloseRelativesShown(true));
+    assert!(fixture.view.settings().show_close_relatives());
+    let role = |fixture: &Fixture, person| {
+        let layout = fixture.layout();
+        layout.node(layout.find(person).unwrap()).unwrap().role
+    };
+    assert_eq!(role(&fixture, sibling), geneiced_layout::Role::Sibling);
+    assert_eq!(role(&fixture, uncle), geneiced_layout::Role::ParentSibling);
     // Only for the selected person: selecting the father shows his own
-    // siblings (none), not the root person's.
+    // close relatives, the root person's brother being his child.
     fixture.send(Message::Select(id(2)));
-    assert!(fixture.layout().find(sibling).is_some(), "as his child");
-    assert_eq!(
-        fixture
-            .layout()
-            .node(fixture.layout().find(sibling).unwrap())
-            .unwrap()
-            .role,
-        geneiced_layout::Role::Child
-    );
+    assert_eq!(role(&fixture, sibling), geneiced_layout::Role::Child);
 
     // The fan chart has no such option.
     fixture.send(Message::ShowView(ViewMode::Fan));
-    assert!(!shows(&fixture, "Siblings"));
+    assert!(!shows(&fixture, "Close relatives"));
 }
 
 #[test]
