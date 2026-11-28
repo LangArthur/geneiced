@@ -64,6 +64,11 @@ pub enum Operation {
         old: String,
         new: String,
     },
+    /// Makes another existing person the root person.
+    SetRoot {
+        old: PersonId,
+        new: PersonId,
+    },
     InsertPerson(Person),
     /// Removes a person that belongs to no family and has no event left.
     RemovePerson(Person),
@@ -122,6 +127,10 @@ impl Operation {
             Operation::RenameTree { old, new } => Operation::RenameTree {
                 old: new.clone(),
                 new: old.clone(),
+            },
+            Operation::SetRoot { old, new } => Operation::SetRoot {
+                old: *new,
+                new: *old,
             },
             Operation::InsertPerson(person) => Operation::RemovePerson(person.clone()),
             Operation::RemovePerson(person) => Operation::InsertPerson(person.clone()),
@@ -196,6 +205,10 @@ mod tests {
             Operation::RenameTree {
                 old: "a".into(),
                 new: "b".into(),
+            },
+            Operation::SetRoot {
+                old: PersonId::from_raw(1),
+                new: PersonId::from_raw(2),
             },
             Operation::InsertPerson(person.clone()),
             Operation::UpdatePerson {

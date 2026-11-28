@@ -58,6 +58,10 @@ pub enum EditError {
     SamePerson,
     #[error("the root person cannot be deleted")]
     RootPerson,
+    #[error("the person is already the root person")]
+    AlreadyRoot,
+    #[error("an outside person cannot become the root person")]
+    OutsideRoot,
 }
 
 /// Which event of a person a change is about. The birth and the death are

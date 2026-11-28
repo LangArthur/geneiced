@@ -1,7 +1,7 @@
 //! Layout of the application: menu bar, navigation bar, pages and overlays.
 
 use geneiced_core::{Language, ParentAges, Settings, ThemePreference};
-use geneiced_i18n::{Localizer, msg};
+use geneiced_i18n::{Localizer, MessageId, msg};
 use geneiced_storage::TreeState as StoredTreeState;
 use iced::widget::{
     Column, button, center, column, container, mouse_area, opaque, radio, row, scrollable, space,
@@ -9,7 +9,7 @@ use iced::widget::{
 };
 use iced::{Alignment, Element, Length, Padding, Theme};
 
-use crate::app::{App, Dialog, Message, Page, TreeState};
+use crate::app::{App, Dialog, Menu, Message, Page, TreeState};
 use crate::errors;
 use crate::icons;
 use crate::theme;
@@ -19,6 +19,10 @@ const MENU_BAR_HEIGHT: f32 = 40.0;
 const NAV_WIDTH: f32 = 230.0;
 /// Horizontal position of the File menu, right of the navigation button.
 const FILE_MENU_LEFT: f32 = 48.0;
+/// Width of the menus' buttons in the menu bar, the same for all, so that
+/// each menu opens under its button whatever the language.
+const MENU_BUTTON_WIDTH: f32 = 84.0;
+const MENU_BUTTON_SPACING: f32 = 4.0;
 /// Trees shown in the open dialog before its list scrolls.
 const TREE_LIST_VISIBLE: usize = 7;
 const TREE_LIST_HEIGHT: f32 = 420.0;
@@ -28,7 +32,6 @@ fn bar_text(theme: &Theme) -> iced::Color {
 }
 
 pub fn view(app: &App) -> Element<'_, Message> {
-    let l = app.localizer();
     let mut body = row![];
     if app.nav_open() && app.library_failure().is_none() {
         body = body.push(navigation(app));
@@ -37,8 +40,8 @@ pub fn view(app: &App) -> Element<'_, Message> {
     let base = column![menu_bar(app), body.height(Length::Fill)];
 
     let mut layers: Vec<Element<'_, Message>> = vec![base.into()];
-    if app.menu_open() {
-        layers.push(file_menu(l));
+    if let Some(menu) = app.menu() {
+        layers.push(menu_panel(app, menu));
     }
     if let Some(dialog) = app.dialog() {
         layers.push(dialog_overlay(app, dialog));
@@ -66,11 +69,26 @@ fn menu_bar(app: &App) -> Element<'_, Message> {
             .style(theme::panel),
         tooltip::Position::Bottom,
     );
-    let file = button(text(l.text(msg::MENU_FILE)).size(14))
+    let menu = |label: MessageId, menu: Menu| {
+        button(
+            text(l.text(label))
+                .size(14)
+                .width(Length::Fill)
+                .align_x(Alignment::Center),
+        )
         .padding([6, 12])
-        .style(theme::menu_entry(app.menu_open()))
-        .on_press_maybe(enabled.then_some(Message::ToggleMenu));
-    container(row![toggle, file].spacing(4).align_y(Alignment::Center))
+        .width(Length::Fixed(MENU_BUTTON_WIDTH))
+        .style(theme::menu_entry(app.menu() == Some(menu)))
+        .on_press_maybe(enabled.then_some(Message::ToggleMenu(menu)))
+    };
+    let menus = row![
+        toggle,
+        menu(msg::MENU_FILE, Menu::File),
+        menu(msg::MENU_TREE, Menu::Tree),
+    ]
+    .spacing(MENU_BUTTON_SPACING)
+    .align_y(Alignment::Center);
+    container(menus)
         .padding([0, 4])
         .height(Length::Fixed(MENU_BAR_HEIGHT))
         .width(Length::Fill)
@@ -79,31 +97,43 @@ fn menu_bar(app: &App) -> Element<'_, Message> {
         .into()
 }
 
-fn file_menu(l: &Localizer) -> Element<'_, Message> {
-    let entry = |label: String, message: Message| {
-        button(text(label).size(14))
+/// The entries of an open menu, under its button.
+fn menu_panel(app: &App, menu: Menu) -> Element<'_, Message> {
+    let l = app.localizer();
+    let entry = |label: MessageId, message: Option<Message>| {
+        button(text(l.text(label)).size(14))
             .width(Length::Fill)
             .padding([8, 12])
             .style(theme::menu_entry(false))
-            .on_press(message)
+            .on_press_maybe(message)
     };
-    let panel = container(
-        column![
-            entry(l.text(msg::MENU_FILE_NEW_TREE), Message::ShowNewTree),
-            entry(l.text(msg::MENU_FILE_OPEN_TREE), Message::ShowOpenTree),
-        ]
-        .spacing(2)
-        .width(Length::Fixed(240.0)),
-    )
-    .padding(4)
-    .style(theme::panel);
+    let (entries, position) = match menu {
+        Menu::File => (
+            column![
+                entry(msg::MENU_FILE_NEW_TREE, Some(Message::ShowNewTree)),
+                entry(msg::MENU_FILE_OPEN_TREE, Some(Message::ShowOpenTree)),
+            ],
+            0_u8,
+        ),
+        Menu::Tree => (
+            column![entry(
+                msg::MENU_TREE_CHANGE_ROOT,
+                app.can_change_root().then_some(Message::ShowChangeRoot),
+            )],
+            1_u8,
+        ),
+    };
+    let panel = container(entries.spacing(2).width(Length::Fixed(240.0)))
+        .padding(4)
+        .style(theme::panel);
 
     // A click anywhere outside the menu closes it.
     let dismiss = mouse_area(container(space()).width(Length::Fill).height(Length::Fill))
         .on_press(Message::CloseMenu);
+    let left = FILE_MENU_LEFT + f32::from(position) * (MENU_BUTTON_WIDTH + MENU_BUTTON_SPACING);
     let positioned = container(opaque(panel)).padding(Padding {
         top: MENU_BAR_HEIGHT,
-        left: FILE_MENU_LEFT,
+        left,
         ..Padding::ZERO
     });
     stack![dismiss, positioned].into()
@@ -327,6 +357,13 @@ fn dialog_overlay<'a>(app: &'a App, dialog: &'a Dialog) -> Element<'a, Message> 
     let card: Element<'a, Message> = match dialog {
         Dialog::NewTree(form) => form.view(l).map(Message::NewTree),
         Dialog::OpenTree(listing) => open_tree_dialog(app, listing.as_deref()),
+        Dialog::ChangeRoot(dialog) => match app.tree() {
+            TreeState::Open(workspace) => dialog
+                .view(workspace.document.tree(), l)
+                .map(Message::ChangeRoot),
+            // The dialog belongs to an open tree.
+            TreeState::Loading | TreeState::Closed { .. } => return space().into(),
+        },
     };
     opaque(center(card).style(theme::backdrop))
 }

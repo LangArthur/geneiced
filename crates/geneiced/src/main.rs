@@ -5,6 +5,7 @@
 
 mod app;
 mod background;
+mod change_root;
 mod check;
 mod click;
 mod clock;

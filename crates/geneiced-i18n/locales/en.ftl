@@ -12,6 +12,8 @@ menu-file = File
 menu-file-new-tree = New tree…
 menu-file-open-tree = Open tree…
 menu-toggle-navigation = Show or hide the navigation
+menu-tree = Tree
+menu-tree-change-root = Change the root person…
 
 ## Navigation bar
 
@@ -48,6 +50,26 @@ open-tree-title = Open a tree
 open-tree-empty = The library has no tree yet.
 open-tree-current = Open now
 open-tree-unavailable = Cannot be opened: { $reason }
+change-root-title = Change the root person
+change-root-current = Current root person: { $name }
+change-root-help = The root person is the person the tree is built from: Sosa numbers, the generations of the statistics and the order of the cards to complete start from them. Choose the new one among the persons of the family tree.
+change-root-new = New root person
+change-root-leaving = { $count ->
+    [0] Nobody will leave the family tree.
+    [one] { $count } person will leave the family tree and become an outside person.
+   *[other] { $count } persons will leave the family tree and become outside persons.
+}
+change-root-irreversible = This change cannot be undone, and it clears the undo history.
+change-root-confirm = Change
+change-root-done-title = The root person was changed
+change-root-done = { $name } is now the root person.
+change-root-left = { $count ->
+    [0] Nobody left the family tree.
+    [one] { $count } person left the family tree and is now an outside person.
+   *[other] { $count } persons left the family tree and are now outside persons.
+}
+change-root-show-list = Show the list
+change-root-hide-list = Hide the list
 
 ## Persons
 
@@ -639,6 +661,8 @@ edit-error-parents-differ = These two persons have different parents: merge thei
 edit-error-shared-child = These two persons are parents of the same child and cannot be merged.
 edit-error-same-person = A person cannot be merged with themselves.
 edit-error-root = The root person cannot be deleted.
+edit-error-already-root = This person is already the root person.
+edit-error-outside-root = An outside person cannot become the root person.
 
 ## Settings
 
@@ -731,6 +755,7 @@ command-edit-place = place update
 command-edit-event-type = event type update
 command-merge-persons = merge
 command-mark-distinct = marking as different persons
+command-change-root = root person change
 
 ## Dates
 

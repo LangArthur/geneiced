@@ -1210,17 +1210,29 @@ impl TreeView {
         self.warnings.apply(tree, operations);
         self.duplicates.apply(tree, operations);
         self.completeness.apply(tree, operations);
-        let structure_changed = operations.iter().any(|operation| {
-            matches!(
-                operation,
-                Operation::InsertPerson(_)
-                    | Operation::RemovePerson(_)
-                    | Operation::InsertFamily(_)
-                    | Operation::RemoveFamily(_)
-                    | Operation::SetFamilyParent { .. }
-                    | Operation::SetChildFamily { .. }
-            )
-        });
+        // A new root person changes every Sosa number, and who is in the
+        // family tree is decided from them.
+        let rerooted = operations
+            .iter()
+            .any(|operation| matches!(operation, Operation::SetRoot { .. }));
+        let structure_changed = rerooted
+            || operations.iter().any(|operation| {
+                matches!(
+                    operation,
+                    Operation::InsertPerson(_)
+                        | Operation::RemovePerson(_)
+                        | Operation::InsertFamily(_)
+                        | Operation::RemoveFamily(_)
+                        | Operation::SetFamilyParent { .. }
+                        | Operation::SetChildFamily { .. }
+                )
+            });
+        if rerooted {
+            // Its numbers no longer mean the same: the card closes (fields
+            // being typed are saved before the root person changes).
+            self.card = None;
+            self.delete = None;
+        }
         if structure_changed {
             self.membership = Membership::new(tree);
             if let Some(form) = &self.form
@@ -1233,8 +1245,9 @@ impl TreeView {
             }
             let person = self.selection.person;
             // A person who left the family tree (an undone link) is no
-            // longer shown there either.
-            let removed = tree.person(person).is_none() || !self.membership.in_tree(person);
+            // longer shown there either; a new root person is selected.
+            let removed =
+                rerooted || tree.person(person).is_none() || !self.membership.in_tree(person);
             if removed {
                 self.selection = Selection {
                     person: tree.root(),

@@ -1,6 +1,7 @@
 //! Data model and domain logic of Geneiced: persons, families, events,
 //! dates, the reversible operations that change a tree, the edits planned
-//! from the interface (changes, parents, deletions, merges), the undo
+//! from the interface (changes, parents, deletions, merges, a new root
+//! person), the undo
 //! history, data warnings, suspected duplicates, Sosa-Stradonitz numbering,
 //! the name search, statistics and the relationship calculator.
 //!
@@ -27,6 +28,7 @@ pub mod merge;
 pub mod operation;
 pub mod person;
 pub mod relationship;
+pub mod root;
 pub mod search;
 pub mod settings;
 pub mod sosa;

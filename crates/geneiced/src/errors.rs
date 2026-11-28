@@ -59,6 +59,8 @@ pub fn edit(l: &Localizer, error: &EditError) -> String {
         EditError::SharedChild => l.text(msg::EDIT_ERROR_SHARED_CHILD),
         EditError::SamePerson => l.text(msg::EDIT_ERROR_SAME_PERSON),
         EditError::RootPerson => l.text(msg::EDIT_ERROR_ROOT),
+        EditError::AlreadyRoot => l.text(msg::EDIT_ERROR_ALREADY_ROOT),
+        EditError::OutsideRoot => l.text(msg::EDIT_ERROR_OUTSIDE_ROOT),
         EditError::Model(ModelError::DuplicateUniqueEvent { kind, .. }) => l.format(
             msg::EDIT_ERROR_UNIQUE_EVENT,
             &[("event", l.event_kind(*kind, None).into())],

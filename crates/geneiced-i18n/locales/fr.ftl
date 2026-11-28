@@ -12,6 +12,8 @@ menu-file = Fichier
 menu-file-new-tree = Nouvel arbre…
 menu-file-open-tree = Ouvrir un arbre…
 menu-toggle-navigation = Afficher ou masquer la navigation
+menu-tree = Arbre
+menu-tree-change-root = Changer la personne racine…
 
 ## Navigation bar
 
@@ -47,6 +49,26 @@ new-tree-root-help = La personne à partir de laquelle l’arbre est construit. 
 open-tree-title = Ouvrir un arbre
 open-tree-empty = La bibliothèque ne contient encore aucun arbre.
 open-tree-current = Ouvert
+change-root-title = Changer la personne racine
+change-root-current = Personne racine actuelle : { $name }
+change-root-help = La personne racine est celle à partir de laquelle l’arbre est construit : les numéros Sosa, les générations des statistiques et l’ordre des fiches à compléter partent d’elle. Choisissez la nouvelle parmi les personnes de l’arbre généalogique.
+change-root-new = Nouvelle personne racine
+change-root-leaving = { $count ->
+    [0] Personne ne quittera l’arbre généalogique.
+    [one] { $count } personne quittera l’arbre généalogique et deviendra une personne extérieure.
+   *[other] { $count } personnes quitteront l’arbre généalogique et deviendront des personnes extérieures.
+}
+change-root-irreversible = Ce changement ne peut pas être annulé, et il vide l’historique d’annulation.
+change-root-confirm = Changer
+change-root-done-title = La personne racine a été changée
+change-root-done = { $name } est désormais la personne racine.
+change-root-left = { $count ->
+    [0] Personne n’a quitté l’arbre généalogique.
+    [one] { $count } personne a quitté l’arbre généalogique et est désormais une personne extérieure.
+   *[other] { $count } personnes ont quitté l’arbre généalogique et sont désormais des personnes extérieures.
+}
+change-root-show-list = Afficher la liste
+change-root-hide-list = Masquer la liste
 open-tree-unavailable = Impossible à ouvrir : { $reason }
 
 ## Persons
@@ -658,6 +680,8 @@ edit-error-parents-differ = Ces deux personnes ont des parents différents : fus
 edit-error-shared-child = Ces deux personnes sont les parents d’un même enfant et ne peuvent pas être fusionnées.
 edit-error-same-person = Une personne ne peut pas être fusionnée avec elle-même.
 edit-error-root = La personne racine ne peut pas être supprimée.
+edit-error-already-root = Cette personne est déjà la personne racine.
+edit-error-outside-root = Une personne extérieure ne peut pas devenir la personne racine.
 
 ## Settings
 
@@ -750,6 +774,7 @@ command-edit-place = modification d’un lieu
 command-edit-event-type = modification d’un type d’événement
 command-merge-persons = fusion
 command-mark-distinct = marquage comme personnes différentes
+command-change-root = changement de personne racine
 
 ## Dates
 

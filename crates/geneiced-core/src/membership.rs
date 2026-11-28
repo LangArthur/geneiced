@@ -74,7 +74,13 @@ pub struct Membership {
 
 impl Membership {
     pub fn new(tree: &FamilyTree) -> Self {
-        let in_tree = connected(tree, tree.root(), None);
+        Self::with_root(tree, tree.root())
+    }
+
+    /// The persons of the family tree if `root` were its root person, as
+    /// when the root person changes.
+    pub fn with_root(tree: &FamilyTree, root: PersonId) -> Self {
+        let in_tree = connected(tree, root, None);
         let outside = tree.person_count() - in_tree.len();
         Self { in_tree, outside }
     }

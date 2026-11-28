@@ -303,6 +303,47 @@ fn edits_merges_and_deletions_are_saved() {
 }
 
 #[test]
+fn a_new_root_person_is_saved() {
+    let dir = tempfile::tempdir().unwrap();
+    let library = library(dir.path());
+    let opened = library
+        .create_tree(
+            "Test",
+            person(PersonId::from_raw(0), "Ilda", "Corbel", Sex::Female),
+        )
+        .unwrap();
+    let id = opened.id.clone();
+    let autosaver = opened.autosaver;
+    let mut document = Document::new(opened.tree, History::DEFAULT_CAPACITY);
+    let former = document.tree().root();
+    let save = |applied: geneiced_core::Applied| {
+        block_on(autosaver.persist(applied.operations)).unwrap();
+    };
+    let father = document.new_person_id();
+    let draft = PersonDraft::new(father, Sex::Male);
+    let command = document
+        .with_ids(|tree, ids| plan_add_parent(tree, ids, former, &draft))
+        .unwrap();
+    save(document.execute(command).unwrap());
+
+    let (applied, leaving) = document.change_root(father).unwrap();
+    assert!(leaving.is_empty());
+    save(applied);
+    // The former root person is an ordinary person now: deleting them
+    // keeps their father, the root person.
+    let command = plan_delete(document.tree(), former).unwrap();
+    save(document.execute(command).unwrap());
+    block_on(autosaver.flush()).unwrap();
+    let expected = document.tree().clone();
+    drop(autosaver);
+
+    let reopened = library.open_tree(&id).unwrap();
+    assert_eq!(reopened.tree.root(), father);
+    assert_eq!(reopened.tree.person_count(), 1);
+    assert_same_tree(&reopened.tree, &expected);
+}
+
+#[test]
 fn undoing_changes_is_persisted() {
     let dir = tempfile::tempdir().unwrap();
     let library = library(dir.path());

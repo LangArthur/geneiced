@@ -4,13 +4,14 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use geneiced_core::{
-    Applied, Document, Language, ParentAges, Settings, ThemePreference, TreeSettings,
+    Applied, Document, Language, ParentAges, PersonId, Settings, ThemePreference, TreeSettings,
 };
 use geneiced_i18n::{Arg, Localizer, MessageId, msg};
 use geneiced_storage::{Autosaver, Library, OpenedTree, StorageError, TreeId, TreeSummary};
 use iced::{Subscription, Task, Theme, event, keyboard, mouse, system, time, widget, window};
 
 use crate::background;
+use crate::change_root;
 use crate::errors;
 use crate::export_page::{self, ExportView};
 use crate::handoff::Handoff;
@@ -157,6 +158,14 @@ pub enum Dialog {
     NewTree(new_tree::Form),
     /// `None` while the trees are being listed.
     OpenTree(Option<Vec<TreeSummary>>),
+    ChangeRoot(change_root::Dialog),
+}
+
+/// Menus of the menu bar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Menu {
+    File,
+    Tree,
 }
 
 /// Why the library could not be opened at start-up.
@@ -170,13 +179,16 @@ pub struct LibraryFailure {
 pub enum Message {
     SystemTheme(iced::theme::Mode),
     ToggleNavigation,
-    ToggleMenu,
+    ToggleMenu(Menu),
     CloseMenu,
     Navigate(Page),
     ShowNewTree,
     ShowOpenTree,
+    /// Opens the dialog changing the root person of the open tree.
+    ShowChangeRoot,
     CloseDialog,
     NewTree(new_tree::Message),
+    ChangeRoot(change_root::Message),
     TreesListed(Result<Vec<TreeSummary>, Arc<StorageError>>),
     OpenTree(TreeId),
     TreeOpened {
@@ -228,7 +240,7 @@ pub struct App {
     page: Page,
     tree: TreeState,
     nav_open: bool,
-    menu_open: bool,
+    menu: Option<Menu>,
     dialog: Option<Dialog>,
     toasts: Toasts,
     /// Closing was requested once while changes could not be saved.
@@ -321,7 +333,7 @@ impl App {
             page: Page::FamilyTree,
             tree,
             nav_open: true,
-            menu_open: false,
+            menu: None,
             dialog: None,
             toasts: Toasts::default(),
             close_warned: false,
@@ -354,8 +366,15 @@ impl App {
         self.nav_open
     }
 
-    pub fn menu_open(&self) -> bool {
-        self.menu_open
+    /// The open menu of the menu bar.
+    pub fn menu(&self) -> Option<Menu> {
+        self.menu
+    }
+
+    /// Whether the root person can be changed now: a tree is open, without
+    /// a dialog of the family tree page over it.
+    pub fn can_change_root(&self) -> bool {
+        matches!(&self.tree, TreeState::Open(workspace) if !workspace.view.has_dialog())
     }
 
     pub fn dialog(&self) -> Option<&Dialog> {
@@ -463,12 +482,12 @@ impl App {
                 self.nav_open = !self.nav_open;
                 Task::none()
             }
-            Message::ToggleMenu => {
-                self.menu_open = !self.menu_open && self.library.is_ok();
+            Message::ToggleMenu(menu) => {
+                self.menu = (self.menu != Some(menu) && self.library.is_ok()).then_some(menu);
                 Task::none()
             }
             Message::CloseMenu => {
-                self.menu_open = false;
+                self.menu = None;
                 Task::none()
             }
             Message::Navigate(page) => {
@@ -495,7 +514,7 @@ impl App {
                 Task::none()
             }
             Message::ShowNewTree => {
-                self.menu_open = false;
+                self.menu = None;
                 if self.library.is_err() {
                     return Task::none();
                 }
@@ -503,18 +522,42 @@ impl App {
                 widget::operation::focus(new_tree::NAME_INPUT)
             }
             Message::ShowOpenTree => {
-                self.menu_open = false;
+                self.menu = None;
                 let Ok(library) = &self.library else {
                     return Task::none();
                 };
                 self.dialog = Some(Dialog::OpenTree(None));
                 list_trees(library.clone())
             }
+            Message::ShowChangeRoot => {
+                self.menu = None;
+                if !self.can_change_root() {
+                    return Task::none();
+                }
+                let TreeState::Open(workspace) = &mut self.tree else {
+                    return Task::none();
+                };
+                // The field being typed in a full card is saved first.
+                let saved = workspace
+                    .view
+                    .commit_pending(&mut workspace.document, &self.localizer);
+                let dialog = change_root::Dialog::new(
+                    workspace.document.tree(),
+                    workspace.view.selected_person(),
+                    &self.localizer,
+                );
+                self.dialog = Some(Dialog::ChangeRoot(dialog));
+                Task::batch([
+                    self.tree_outcome(saved),
+                    widget::operation::focus(change_root::SEARCH_INPUT),
+                ])
+            }
             Message::CloseDialog => {
                 self.dialog = None;
                 Task::none()
             }
             Message::NewTree(message) => self.update_new_tree(message),
+            Message::ChangeRoot(message) => self.update_change_root(message),
             Message::TreesListed(result) => {
                 match result {
                     Ok(trees) => {
@@ -583,21 +626,7 @@ impl App {
             Message::Timeline(timeline_page::Message::ShowPerson(person))
             | Message::Statistics(statistics_page::Message::ShowPerson(person))
             | Message::Kinship(kinship_page::Message::ShowPerson(person)) => {
-                // An outside person is shown in their section.
-                let outside = match &self.tree {
-                    TreeState::Open(workspace) => workspace.view.is_outside(person),
-                    _ => false,
-                };
-                let (page, message) = if outside {
-                    (
-                        Page::OutsidePersons,
-                        tree_page::Message::OpenOutside(person),
-                    )
-                } else {
-                    (Page::FamilyTree, tree_page::Message::Select(person))
-                };
-                let shown = self.handle(Message::Navigate(page));
-                Task::batch([shown, self.handle(Message::Tree(message))])
+                self.show_person(person)
             }
             Message::Statistics(message) => {
                 if let TreeState::Open(workspace) = &mut self.tree {
@@ -794,6 +823,77 @@ impl App {
         }
     }
 
+    fn update_change_root(&mut self, message: change_root::Message) -> Task<Message> {
+        let (Some(Dialog::ChangeRoot(dialog)), TreeState::Open(workspace)) =
+            (&mut self.dialog, &self.tree)
+        else {
+            return Task::none();
+        };
+        let tree = workspace.document.tree();
+        let view = &workspace.view;
+        let candidate = |person| person != tree.root() && !view.is_outside(person);
+        let action = dialog.update(message, tree, view.name_index(), candidate, &self.localizer);
+        match action {
+            change_root::Action::None => Task::none(),
+            change_root::Action::Change(person) => self.change_root(person),
+            change_root::Action::ShowPerson(person) => {
+                self.dialog = None;
+                self.show_person(person)
+            }
+            change_root::Action::Close => {
+                self.dialog = None;
+                Task::none()
+            }
+        }
+    }
+
+    /// Makes `person` the root person of the open tree, then shows them,
+    /// selected, in the family tree, under the summary of the change.
+    fn change_root(&mut self, person: PersonId) -> Task<Message> {
+        let TreeState::Open(workspace) = &mut self.tree else {
+            return Task::none();
+        };
+        match workspace.document.change_root(person) {
+            Ok((applied, left)) => {
+                let save = workspace.persist(&applied);
+                let tree = workspace.document.tree();
+                workspace
+                    .view
+                    .tree_changed(tree, &applied.operations, &self.localizer);
+                if let Some(Dialog::ChangeRoot(dialog)) = &mut self.dialog {
+                    dialog.done(tree, left);
+                }
+                let shown = self.handle(Message::Navigate(Page::FamilyTree));
+                Task::batch([save, shown])
+            }
+            Err(error) => {
+                if let Some(Dialog::ChangeRoot(dialog)) = &mut self.dialog {
+                    dialog.failed(errors::edit(&self.localizer, &error));
+                }
+                Task::none()
+            }
+        }
+    }
+
+    /// Shows a person from another page: in the family tree, or in their
+    /// section for an outside person.
+    fn show_person(&mut self, person: PersonId) -> Task<Message> {
+        let outside = match &self.tree {
+            TreeState::Open(workspace) => workspace.view.is_outside(person),
+            _ => false,
+        };
+        let (page, message) = if outside {
+            (
+                Page::OutsidePersons,
+                tree_page::Message::OpenOutside(person),
+            )
+        } else {
+            (Page::FamilyTree, tree_page::Message::Select(person))
+        };
+        let shown = self.handle(Message::Navigate(page));
+        Task::batch([shown, self.handle(Message::Tree(message))])
+    }
+
     fn tree_opened(
         &mut self,
         created: bool,
@@ -894,8 +994,12 @@ impl App {
     fn shortcut(&mut self, shortcut: Shortcut) -> Task<Message> {
         match shortcut {
             Shortcut::Escape => {
-                if self.menu_open {
-                    self.menu_open = false;
+                if self.menu.is_some() {
+                    self.menu = None;
+                } else if let Some(Dialog::ChangeRoot(dialog)) = &mut self.dialog
+                    && dialog.escape()
+                {
+                    // Its search results closed first.
                 } else if self.dialog.is_some() {
                     self.dialog = None;
                 } else if let TreeState::Open(workspace) = &mut self.tree {
@@ -928,9 +1032,13 @@ impl App {
                 direction,
                 captured,
             } => {
+                if let Some(Dialog::ChangeRoot(dialog)) = &mut self.dialog {
+                    dialog.move_highlight(direction);
+                    return Task::none();
+                }
                 let localizer = &self.localizer;
                 let workspace = match &mut self.tree {
-                    TreeState::Open(workspace) if self.dialog.is_none() && !self.menu_open => {
+                    TreeState::Open(workspace) if self.dialog.is_none() && self.menu.is_none() => {
                         workspace
                     }
                     _ => return Task::none(),
@@ -1054,7 +1162,7 @@ impl App {
     /// The open tree, when its family tree page is shown without a dialog
     /// or menu over it.
     fn tree_page_workspace(&mut self) -> Option<&mut Workspace> {
-        if self.page != Page::FamilyTree || self.dialog.is_some() || self.menu_open {
+        if self.page != Page::FamilyTree || self.dialog.is_some() || self.menu.is_some() {
             return None;
         }
         match &mut self.tree {
@@ -1744,10 +1852,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (mut app, _) = start(dir.path());
         let _ = app.update(Message::ShowNewTree);
-        let _ = app.update(Message::ToggleMenu);
-        assert!(app.menu_open());
+        let _ = app.update(Message::ToggleMenu(Menu::File));
+        assert_eq!(app.menu(), Some(Menu::File));
         let _ = app.update(Message::Shortcut(Shortcut::Escape));
-        assert!(!app.menu_open());
+        assert_eq!(app.menu(), None);
         assert!(app.dialog().is_some());
         let _ = app.update(Message::Shortcut(Shortcut::Escape));
         assert!(app.dialog().is_none());
@@ -1758,15 +1866,123 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (mut app, _) = start(dir.path());
         let messages = click(&app, "File");
-        assert!(matches!(messages.as_slice(), [Message::ToggleMenu]));
-        let _ = app.update(Message::ToggleMenu);
+        assert!(matches!(
+            messages.as_slice(),
+            [Message::ToggleMenu(Menu::File)]
+        ));
+        let _ = app.update(Message::ToggleMenu(Menu::File));
         let messages = click(&app, "Open tree…");
         assert!(matches!(messages.as_slice(), [Message::ShowOpenTree]));
         let _ = app.update(Message::ShowOpenTree);
-        assert!(!app.menu_open());
+        assert_eq!(app.menu(), None);
         assert!(matches!(app.dialog(), Some(Dialog::OpenTree(None))));
         let _ = app.update(Message::TreesListed(Ok(Vec::new())));
         assert!(shows(&app, "The library has no tree yet."));
+    }
+
+    #[test]
+    fn the_tree_menu_needs_an_open_tree() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut app, _) = start(dir.path());
+        let messages = click(&app, "Tree");
+        assert!(matches!(
+            messages.as_slice(),
+            [Message::ToggleMenu(Menu::Tree)]
+        ));
+        let _ = app.update(Message::ToggleMenu(Menu::Tree));
+        assert_eq!(app.menu(), Some(Menu::Tree));
+        // Shown, but disabled.
+        assert!(click(&app, "Change the root person…").is_empty());
+        let _ = app.update(Message::ShowChangeRoot);
+        assert!(app.dialog().is_none());
+        // The other menu replaces it.
+        let _ = app.update(Message::ToggleMenu(Menu::File));
+        assert_eq!(app.menu(), Some(Menu::File));
+    }
+
+    #[test]
+    fn the_tree_menu_changes_the_root_person() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut app, library) = start(dir.path());
+        open_new_tree(&mut app, &library);
+        let father = add_father(&mut app);
+        let _ = app.update(Message::Navigate(Page::OutsidePersons));
+        let _ = app.update(Message::ToggleMenu(Menu::Tree));
+        let messages = click(&app, "Change the root person…");
+        assert!(matches!(messages.as_slice(), [Message::ShowChangeRoot]));
+        let _ = app.update(Message::ShowChangeRoot);
+        assert_eq!(app.menu(), None);
+        assert!(shows(&app, "Current root person: Aube Valbrume"));
+        // The selected person is the root person: nobody is proposed.
+        assert!(click(&app, "Change").is_empty());
+
+        // The root person is not offered.
+        let search = |app: &mut App, query: &str| {
+            let _ = app.update(Message::ChangeRoot(change_root::Message::Search(
+                query.into(),
+            )));
+        };
+        search(&mut app, "aube");
+        assert!(shows(&app, "No person found."));
+        search(&mut app, "odon");
+        let messages = click(&app, "Odon Valbrume");
+        assert!(matches!(
+            messages.as_slice(),
+            [Message::ChangeRoot(change_root::Message::Choose(_))]
+        ));
+        for message in messages {
+            let _ = app.update(message);
+        }
+        assert!(shows(&app, "Nobody will leave the family tree."));
+        assert!(shows(
+            &app,
+            "This change cannot be undone, and it clears the undo history."
+        ));
+        let messages = click(&app, "Change");
+        assert!(matches!(
+            messages.as_slice(),
+            [Message::ChangeRoot(change_root::Message::Confirm)]
+        ));
+        for message in messages {
+            let _ = app.update(message);
+        }
+
+        // The new root person is shown, selected, in the family tree, under
+        // the summary.
+        assert_eq!(app.page(), Page::FamilyTree);
+        assert!(shows(&app, "The root person was changed"));
+        assert!(shows(&app, "Odon Valbrume is now the root person."));
+        assert!(shows(&app, "Nobody left the family tree."));
+        assert!(!shows(&app, "Show the list"));
+        let TreeState::Open(workspace) = app.tree() else {
+            panic!("the tree should be open");
+        };
+        assert_eq!(workspace.document.tree().root(), father);
+        assert_eq!(workspace.view.selected_person(), father);
+        assert_eq!(workspace.next_save, 1, "the change is saved");
+        let _ = app.update(Message::ChangeRoot(change_root::Message::Close));
+        assert!(app.dialog().is_none());
+        // The addition of the father can no longer be undone.
+        let _ = app.update(Message::Shortcut(Shortcut::Undo));
+        assert!(shows(&app, "Nothing to undo."));
+    }
+
+    #[test]
+    fn escape_closes_the_search_of_the_new_root_person_first() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut app, library) = start(dir.path());
+        open_new_tree(&mut app, &library);
+        add_father(&mut app);
+        let _ = app.update(Message::ShowChangeRoot);
+        let _ = app.update(Message::ChangeRoot(change_root::Message::Search(
+            "valb".into(),
+        )));
+        assert!(shows(&app, "Odon Valbrume"));
+        let _ = app.update(Message::Shortcut(Shortcut::Escape));
+        assert!(app.dialog().is_some());
+        assert!(!shows(&app, "Odon Valbrume"));
+        let _ = app.update(Message::Shortcut(Shortcut::Escape));
+        assert!(app.dialog().is_none());
     }
 
     #[test]
@@ -1777,8 +1993,8 @@ mod tests {
         };
         let (mut app, _) = App::start(Err(failure), Settings::new(Language::English));
         assert!(shows(&app, "The library cannot be opened"));
-        let _ = app.update(Message::ToggleMenu);
-        assert!(!app.menu_open());
+        let _ = app.update(Message::ToggleMenu(Menu::File));
+        assert_eq!(app.menu(), None);
         let _ = app.update(Message::ShowNewTree);
         assert!(app.dialog().is_none());
     }

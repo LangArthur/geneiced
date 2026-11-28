@@ -22,6 +22,9 @@ pub enum CommandKind {
     EditEventType,
     MergePersons,
     MarkDistinct,
+    /// Another person became the root person. Never recorded in the
+    /// history: see [`Document::change_root`](crate::Document::change_root).
+    ChangeRoot,
 }
 
 /// One user action: a group of operations that is done and undone as a whole.

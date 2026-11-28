@@ -48,7 +48,7 @@ This file is the source of truth for requirements. Decisions taken during implem
 # Glossary
 
 - **Tree**: one family tree, like a project. The library holds several trees.
-- **Root person**: the person a tree is built from (Sosa number 1). Created together with the tree and cannot be changed.
+- **Root person**: the person a tree is built from (Sosa number 1). Created together with the tree; another person of the family tree can take their place later (see [Changing the root person](#changing-the-root-person)).
 - **Family**: a couple of parents, each possibly unknown, and their children, who are full siblings.
 - **Person of the family tree**: a person connected to the root person through parent and child links, whatever the number of steps up and down (ancestors, their other children, descendants, the other parents of children...).
 - **Outside person**: a person known to be related to the family, but not yet how: no parent or child link connects them to the root person. Giving them a parent or a child who is in the family tree makes them join it.
@@ -158,6 +158,19 @@ A menu bar at the top of the window, like the one in VS Code, with a **File** me
 
 - New tree.
 - Open tree (lists the trees of the library).
+
+and a **Tree** menu, for the actions on the whole open tree that are rarely needed:
+
+- Change the root person (see [Changing the root person](#changing-the-root-person)).
+
+## Changing the root person
+
+- "Change the root person…" in the Tree menu opens a dialog. It is available when a tree is open, but not while a dialog of the family tree page (a person form, a deletion) is open.
+- The dialog shows the current root person, says what the root person is used for, and offers a search of the new root person among the persons of the family tree: outside persons and the current root person are not offered. The selected person is proposed when they can be chosen.
+- Before anything changes, the dialog says how many persons will leave the family tree and become outside persons, and that the change cannot be undone: it clears the undo history.
+- The persons of the family tree are those linked to the root person (see [Glossary](#glossary)), so a new root person chosen among them is linked to the same persons and nobody leaves today. Who leaves is still computed and reported, so that the feature keeps working if the rule of who belongs to the family tree changes.
+- After the change, the new root person becomes the selected person and the family tree page shows them. Everything counted from the root person follows them: Sosa numbers, the generations of the statistics and the order of the cards to complete, deletions (what is cut off from the root person), the root person who cannot be deleted and keeps their record in a merge, and the first record of the GEDCOM export.
+- A summary then says who the root person is and how many persons left the family tree. When some did, "Show the list" lists them by name; a name opens their card in the outside persons section.
 
 ## Navigation bar
 
@@ -309,12 +322,13 @@ Each person in the tree is shown as a summary card with:
 
 # Undo and redo
 
-- Every change goes through a single command layer, so that every edit can be undone.
+- Every change goes through a single command layer, so that every edit can be undone (except the actions on the whole tree below).
 - One edit is one action (for example, saving the add-parent form, changing a field in a full card, or deleting a person with their ancestors).
 - Each undo or redo shows a notification summarising what changed, for example "Undo: description update".
 - The history size defaults to 20 actions and can be changed in Settings.
 - The history is kept in memory only. It is cleared when the application closes or when another tree is opened.
 - Imports, when they exist, are not undoable.
+- Changing the root person is not undoable either, and it clears the history: its actions were made around the former root person.
 
 # Keyboard shortcuts
 

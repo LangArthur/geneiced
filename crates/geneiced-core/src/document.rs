@@ -4,6 +4,7 @@ use crate::edit::{Change, ChangeEffect, EditError, plan_edit};
 use crate::history::{Command, CommandKind, History};
 use crate::id::{EventId, EventTypeId, Ids, PersonId, PlaceId};
 use crate::operation::Operation;
+use crate::root::{RootChange, plan_change_root};
 use crate::tree::{FamilyTree, ModelError};
 
 /// Operations that were applied to the tree and must now be persisted.
@@ -84,6 +85,24 @@ impl Document {
             return Ok(None);
         };
         Ok(Some((self.execute(command)?, effect)))
+    }
+
+    /// Makes `person` the root person (see [`plan_change_root`]). Returns
+    /// the operations to save and the persons who left the family tree.
+    ///
+    /// The change cannot be undone, and it clears the history: the commands
+    /// in it were planned around the former root person (an undone addition
+    /// could remove the new one).
+    pub fn change_root(&mut self, person: PersonId) -> Result<(Applied, Vec<PersonId>), EditError> {
+        let RootChange { command, leaving } = plan_change_root(&self.tree, person)?;
+        self.tree.apply_all(&command.operations)?;
+        self.history.clear();
+        self.revision += 1;
+        let applied = Applied {
+            kind: command.kind,
+            operations: command.operations,
+        };
+        Ok((applied, leaving))
     }
 
     /// Applies a command and records it in the history.
@@ -194,5 +213,49 @@ mod tests {
     fn undo_with_empty_history_does_nothing() {
         let mut document = document();
         assert_eq!(document.undo().unwrap(), None);
+    }
+
+    #[test]
+    fn a_new_root_person_cannot_be_undone() {
+        let mut document = document();
+        let root = document.tree().root();
+        let father = document.new_person_id();
+        let mut operations = vec![Operation::InsertPerson(Person::new(father))];
+        operations.extend(document.with_ids(|tree, ids| {
+            crate::families::parent_link_operations(
+                tree,
+                ids,
+                &[(root, crate::ParentSlot::First, father)],
+            )
+        }));
+        document
+            .execute(Command::new(CommandKind::AddParent, operations))
+            .unwrap();
+        document.execute(rename("Original", "Renamed")).unwrap();
+        document.undo().unwrap().unwrap();
+        assert!(document.history().can_redo());
+        let revision = document.revision();
+
+        // Undoing the addition would now remove the root person: the
+        // history is cleared.
+        let (applied, leaving) = document.change_root(father).unwrap();
+        assert_eq!(applied.kind, CommandKind::ChangeRoot);
+        assert_eq!(
+            applied.operations,
+            [Operation::SetRoot {
+                old: root,
+                new: father,
+            }]
+        );
+        assert!(leaving.is_empty());
+        assert_eq!(document.tree().root(), father);
+        assert_eq!(document.revision(), revision + 1);
+        assert!(!document.history().can_undo());
+        assert!(!document.history().can_redo());
+        assert_eq!(document.undo().unwrap(), None);
+
+        // A refused change changes nothing.
+        assert_eq!(document.change_root(father), Err(EditError::AlreadyRoot));
+        assert_eq!(document.revision(), revision + 1);
     }
 }

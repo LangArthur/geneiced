@@ -240,6 +240,13 @@ fn apply_one(tx: &Transaction<'_>, operation: &Operation) -> Result<()> {
             tx.execute("UPDATE tree SET name = ?1 WHERE id = 1", [new])?,
             "rename tree",
         ),
+        Operation::SetRoot { new, .. } => expect_one(
+            tx.execute(
+                "UPDATE tree SET root_person_id = ?1 WHERE id = 1",
+                [new.raw()],
+            )?,
+            "set root person",
+        ),
         Operation::InsertPerson(person) => insert_person(tx, person),
         Operation::RemovePerson(person) => expect_one(
             tx.execute("DELETE FROM person WHERE id = ?1", [person.id.raw()])?,

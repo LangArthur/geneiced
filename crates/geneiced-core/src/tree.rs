@@ -612,6 +612,16 @@ impl FamilyTree {
                 self.name.clone_from(new);
                 Ok(())
             }
+            Operation::SetRoot { old, new } => {
+                if *old != self.root {
+                    return Err(ModelError::Stale("root person"));
+                }
+                if !self.persons.contains_key(new) {
+                    return Err(ModelError::PersonNotFound(*new));
+                }
+                self.root = *new;
+                Ok(())
+            }
             Operation::InsertPerson(person) => self.insert_person(person.clone()),
             Operation::RemovePerson(person) => self.remove_person(person),
             Operation::UpdatePerson { old, new } => self.update_person(old, new),

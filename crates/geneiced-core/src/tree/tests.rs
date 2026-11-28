@@ -319,6 +319,49 @@ fn families_with_children_and_linked_persons_cannot_be_removed() {
 }
 
 #[test]
+fn another_person_can_become_the_root_person() {
+    let mut tree = small_tree();
+    // The operation must name the current root person and an existing one.
+    assert_eq!(
+        tree.apply(&Operation::SetRoot {
+            old: id(2),
+            new: id(3),
+        }),
+        Err(ModelError::Stale("root person"))
+    );
+    assert_eq!(
+        tree.apply(&Operation::SetRoot {
+            old: id(1),
+            new: id(9),
+        }),
+        Err(ModelError::PersonNotFound(id(9)))
+    );
+    assert_eq!(tree.root(), id(1));
+
+    let change = Operation::SetRoot {
+        old: id(1),
+        new: id(2),
+    };
+    tree.apply(&change).unwrap();
+    assert_eq!(tree.root(), id(2));
+    assert_eq!(tree.to_parts().root, Some(id(2)));
+    // The new root person cannot be removed; the former one is an ordinary
+    // person, kept here by their parents only.
+    let father = tree.person(id(2)).unwrap().clone();
+    assert_eq!(
+        tree.apply(&Operation::RemovePerson(father)),
+        Err(ModelError::RootPersonRemoval)
+    );
+    let former = tree.person(id(1)).unwrap().clone();
+    assert_eq!(
+        tree.apply(&Operation::RemovePerson(former)),
+        Err(ModelError::PersonStillLinked(id(1)))
+    );
+    tree.apply(&change.inverse()).unwrap();
+    assert_eq!(tree.root(), id(1));
+}
+
+#[test]
 fn apply_all_rolls_back_on_failure() {
     let mut tree = small_tree();
     let before = tree.to_parts();
