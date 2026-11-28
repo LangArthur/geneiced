@@ -5,7 +5,9 @@
 //! its own column; the person where the chain turns (the common ancestors
 //! at the top of an inverted V, the common descendant at the bottom of a V)
 //! is centred between the columns of the two runs they join. A couple of
-//! common ancestors takes a card as wide as both columns.
+//! common ancestors takes a card as wide as both columns. Spouses without a
+//! child stand side by side on the same row, one column apart, joined by a
+//! horizontal line.
 
 use geneiced_core::kinship::Step;
 
@@ -48,7 +50,7 @@ pub struct ChainLayout {
     /// the origin.
     pub cards: Vec<Rect>,
     /// The line drawn for each step, from the older card down to the
-    /// younger one.
+    /// younger one, or from the left card to the right one for spouses.
     pub links: Vec<Vec<Point>>,
     pub size: Size,
 }
@@ -65,34 +67,28 @@ pub fn layout_chain(steps: &[Step], couples: &[bool], config: ChainConfig) -> Ch
         level += match step {
             Step::Up => 1,
             Step::Down => -1,
+            Step::Spouse => 0,
         };
         levels.push(level);
     }
     let top = levels.iter().copied().max().unwrap_or(0);
 
-    // Run of each step: a new run starts where the direction changes.
-    let mut runs = Vec::with_capacity(steps.len());
+    // Centre of each node, in columns, from left to right: a run of steps in
+    // the same direction stays in its column; where the direction changes,
+    // the next run is one column further and the person where the chain
+    // turns is centred between both; a spouse is one column further.
+    let mut columns = vec![0.0_f32; nodes];
     for (index, step) in steps.iter().enumerate() {
-        let run = match index {
-            0 => 0,
-            _ => runs[index - 1] + usize::from(steps[index - 1] != *step),
+        let here = columns[index];
+        columns[index + 1] = match step {
+            Step::Spouse => here + 1.0,
+            _ if index > 0 && steps[index - 1] != Step::Spouse && steps[index - 1] != *step => {
+                columns[index] = here + 0.5;
+                here + 1.0
+            }
+            _ => here,
         };
-        runs.push(run);
     }
-    let column = |run: usize| run as f32 * config.pitch();
-    let center_x = |node: usize| -> f32 {
-        if steps.is_empty() {
-            return 0.0;
-        }
-        if node == 0 {
-            return column(runs[0]);
-        }
-        if node == nodes - 1 {
-            return column(runs[node - 1]);
-        }
-        let (before, after) = (runs[node - 1], runs[node]);
-        (column(before) + column(after)) / 2.0
-    };
 
     let row_pitch = config.card.height + config.row_gap;
     let mut cards: Vec<Rect> = (0..nodes)
@@ -104,7 +100,7 @@ pub fn layout_chain(steps: &[Step], couples: &[bool], config: ChainConfig) -> Ch
             };
             let row = (top - levels[node]) as f32;
             Rect::new(
-                center_x(node) - width / 2.0,
+                columns[node] * config.pitch() - width / 2.0,
                 row * row_pitch,
                 width,
                 config.card.height,
@@ -133,6 +129,12 @@ pub fn layout_chain(steps: &[Step], couples: &[bool], config: ChainConfig) -> Ch
             let (older, younger) = match step {
                 Step::Up => (cards[index + 1], cards[index]),
                 Step::Down => (cards[index], cards[index + 1]),
+                Step::Spouse => {
+                    // Side by side: from the edge of one card to the other.
+                    let (left, right) = (cards[index], cards[index + 1]);
+                    let y = left.center().y;
+                    return vec![Point::new(left.right(), y), Point::new(right.x, y)];
+                }
             };
             let start = Point::new(older.center().x, older.bottom());
             let end = Point::new(younger.center().x, younger.y);
@@ -161,7 +163,7 @@ pub fn layout_chain(steps: &[Step], couples: &[bool], config: ChainConfig) -> Ch
 mod tests {
     use super::*;
 
-    use Step::{Down, Up};
+    use Step::{Down, Spouse, Up};
 
     fn config() -> ChainConfig {
         ChainConfig {
@@ -248,6 +250,80 @@ mod tests {
         assert_eq!(
             layout.cards[1].center().x,
             (layout.cards[0].center().x + layout.cards[2].center().x) / 2.0
+        );
+    }
+
+    /// The card centres of a layout, and the rows of its cards.
+    fn centres_and_rows(layout: &ChainLayout) -> (Vec<f32>, Vec<f32>) {
+        layout
+            .cards
+            .iter()
+            .map(|card| (card.center().x, card.y))
+            .unzip()
+    }
+
+    #[test]
+    fn spouses_stand_side_by_side() {
+        let layout = layout_chain(&[Spouse], &[false; 2], config());
+        assert_eq!(
+            layout.cards,
+            [
+                Rect::new(0.0, 0.0, 100.0, 40.0),
+                Rect::new(120.0, 0.0, 100.0, 40.0)
+            ]
+        );
+        // A horizontal line between the two cards.
+        assert_eq!(
+            layout.links,
+            [vec![Point::new(100.0, 20.0), Point::new(120.0, 20.0)]]
+        );
+        assert_eq!(layout.size, Size::new(220.0, 40.0));
+    }
+
+    #[test]
+    fn in_laws_continue_beside_the_spouse() {
+        // A step-parent: up to the father, then beside him to his wife.
+        let layout = layout_chain(&[Up, Spouse], &[false; 3], config());
+        assert_apart(&layout);
+        assert_eq!(
+            centres_and_rows(&layout),
+            (vec![50.0, 50.0, 170.0], vec![50.0, 0.0, 0.0])
+        );
+
+        // A parent-in-law: beside to the wife, then up to her father.
+        let layout = layout_chain(&[Spouse, Up], &[false; 3], config());
+        assert_apart(&layout);
+        assert_eq!(
+            centres_and_rows(&layout),
+            (vec![50.0, 170.0, 170.0], vec![50.0, 50.0, 0.0])
+        );
+
+        // A sibling-in-law from either side: the common parent is centred
+        // above the wife and her sister.
+        let layout = layout_chain(&[Spouse, Up, Down], &[false; 4], config());
+        assert_apart(&layout);
+        assert_eq!(
+            centres_and_rows(&layout),
+            (vec![50.0, 170.0, 230.0, 290.0], vec![50.0, 50.0, 0.0, 50.0])
+        );
+        let layout = layout_chain(&[Up, Down, Spouse], &[false; 4], config());
+        assert_apart(&layout);
+        assert_eq!(
+            centres_and_rows(&layout),
+            (vec![50.0, 110.0, 170.0, 290.0], vec![50.0, 0.0, 50.0, 50.0])
+        );
+
+        // A child-in-law: down to the daughter, then beside her to her
+        // husband; the line between them is horizontal.
+        let layout = layout_chain(&[Down, Spouse], &[false; 3], config());
+        assert_apart(&layout);
+        assert_eq!(
+            centres_and_rows(&layout),
+            (vec![50.0, 50.0, 170.0], vec![0.0, 50.0, 50.0])
+        );
+        assert_eq!(
+            layout.links[1],
+            [Point::new(100.0, 70.0), Point::new(120.0, 70.0)]
         );
     }
 

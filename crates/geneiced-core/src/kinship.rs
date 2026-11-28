@@ -153,15 +153,29 @@ pub enum Step {
     Up,
     /// To a child.
     Down,
+    /// To a spouse with no child in common, in the same generation.
+    /// Partners with a common child are linked through that child instead.
+    Spouse,
+}
+
+impl Step {
+    /// How far the step takes a chain, to find the closest tie: a marriage
+    /// without a child is as close as one with a child (down to the child,
+    /// then up to the other parent).
+    fn cost(self) -> usize {
+        match self {
+            Step::Up | Step::Down => 1,
+            Step::Spouse => 2,
+        }
+    }
 }
 
 /// A place of a chain: one person, or the two common ancestors of a full
-/// relationship, or the two persons of a married couple without a child.
+/// relationship.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ChainNode {
     Person(PersonId),
-    /// The first is in the first parent slot of the child below them; for
-    /// a couple without a child, the first person of the chain.
+    /// The first is in the first parent slot of the child below them.
     Couple(PersonId, PersonId),
 }
 
@@ -176,8 +190,7 @@ impl ChainNode {
 }
 
 /// The persons linking a first person to a second one: `nodes[0]` is the
-/// first person, and `steps[i]` goes from `nodes[i]` to `nodes[i + 1]`. A
-/// married couple without a child is a single couple node, without steps.
+/// first person, and `steps[i]` goes from `nodes[i]` to `nodes[i + 1]`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Chain {
     nodes: Vec<ChainNode>,
@@ -209,12 +222,9 @@ impl Chain {
         })
     }
 
-    /// The chain of two partners side by side, with no child between them.
-    fn of_couple(first: PersonId, second: PersonId) -> Option<Chain> {
-        (first != second).then(|| Chain {
-            nodes: vec![ChainNode::Couple(first, second)],
-            steps: Vec::new(),
-        })
+    /// How far the chain goes, to find the closest tie.
+    fn cost(&self) -> usize {
+        self.steps.iter().map(|step| step.cost()).sum()
     }
 }
 
@@ -639,21 +649,45 @@ impl Flow {
     }
 }
 
-/// The partners of a person (the other parents of their children), each
-/// with their common child of smallest identifier, sorted by partner.
-fn partners(tree: &FamilyTree, person: PersonId) -> Vec<(PersonId, PersonId)> {
-    let mut partners: Vec<(PersonId, PersonId)> = Vec::new();
+/// The partners of a person, sorted by partner: the other parents of their
+/// children, each with their common child of smallest identifier, and the
+/// partners of their marriages without a common child (`None`).
+fn partners(tree: &FamilyTree, person: PersonId) -> Vec<(PersonId, Option<PersonId>)> {
+    let mut partners: Vec<(PersonId, Option<PersonId>)> = Vec::new();
     for &child in tree.children(person) {
         let Some(partner) = tree.parents(child).partner_of(person) else {
             continue;
         };
         match partners.iter_mut().find(|(known, _)| *known == partner) {
-            Some((_, common)) => *common = (*common).min(child),
-            None => partners.push((partner, child)),
+            Some((_, Some(common))) => *common = (*common).min(child),
+            _ => partners.push((partner, Some(child))),
+        }
+    }
+    for event in tree.events_of(person) {
+        if event.kind != EventKind::Marriage {
+            continue;
+        }
+        for spouse in event.participants.others(person) {
+            if !partners.iter().any(|(known, _)| *known == spouse) {
+                partners.push((spouse, None));
+            }
         }
     }
     partners.sort();
     partners
+}
+
+/// The persons and steps from `person` to their partner: down to their
+/// common child and up to the partner, or side by side without one.
+fn partner_link(
+    person: PersonId,
+    partner: PersonId,
+    child: Option<PersonId>,
+) -> (Vec<PersonId>, Vec<Step>) {
+    match child {
+        Some(child) => (vec![person, child, partner], vec![Step::Down, Step::Up]),
+        None => (vec![person, partner], vec![Step::Spouse]),
+    }
 }
 
 fn married(tree: &FamilyTree, a: PersonId, b: PersonId) -> bool {
@@ -734,96 +768,85 @@ fn affinity(tree: &FamilyTree, first: PersonId, second: PersonId) -> Option<Tie>
     let second_partners = partners(tree, second);
 
     if let Some(&(_, child)) = first_partners.iter().find(|(p, _)| *p == second) {
+        let (persons, steps) = partner_link(first, second, child);
         candidates.push((
             Relation::Partner {
                 married: married(tree, first, second),
             },
-            Chain::of_persons(vec![first, child, second], vec![Down, Up]),
-        ));
-    } else if married(tree, first, second) {
-        candidates.push((
-            Relation::Partner { married: true },
-            Chain::of_couple(first, second),
+            Chain::of_persons(persons, steps),
         ));
     }
-    // The second person is a relative of the first one's partner.
+    // The second person is a relative of the first one's partner: the chain
+    // goes to the partner, then along their line.
     for &(partner, child) in &first_partners {
         if partner == second {
             continue;
         }
-        let start = vec![first, child, partner];
-        if let Some(line) = line_up(tree, partner, second) {
-            let generations = generations(line.len());
+        let (start, start_steps) = partner_link(first, partner, child);
+        let through_partner = |rest: &[PersonId], rest_steps: &[Step]| {
             let mut persons = start.clone();
-            persons.extend(&line[1..]);
-            let mut steps = vec![Down, Up];
-            steps.extend(std::iter::repeat_n(Up, line.len() - 1));
+            persons.extend_from_slice(rest);
+            let mut steps = start_steps.clone();
+            steps.extend_from_slice(rest_steps);
+            Chain::of_persons(persons, steps)
+        };
+        if let Some(line) = line_up(tree, partner, second) {
             candidates.push((
-                Relation::ParentInLaw(generations),
-                Chain::of_persons(persons, steps),
+                Relation::ParentInLaw(generations(line.len())),
+                through_partner(&line[1..], &vec![Up; line.len() - 1]),
             ));
         }
         if let Some(parent) = shared_parent(tree, partner, second) {
-            let mut persons = start.clone();
-            persons.extend([parent, second]);
             candidates.push((
                 Relation::SiblingInLaw,
-                Chain::of_persons(persons, vec![Down, Up, Up, Down]),
+                through_partner(&[parent, second], &[Up, Down]),
             ));
         }
         if let Some(line) = line_down(tree, partner, second) {
-            let generations = generations(line.len());
-            let mut persons = start.clone();
-            persons.extend(&line[1..]);
-            let mut steps = vec![Down, Up];
-            steps.extend(std::iter::repeat_n(Down, line.len() - 1));
             candidates.push((
-                Relation::StepChild(generations),
-                Chain::of_persons(persons, steps),
+                Relation::StepChild(generations(line.len())),
+                through_partner(&line[1..], &vec![Down; line.len() - 1]),
             ));
         }
     }
-    // The second person is the partner of a relative of the first one.
+    // The second person is the partner of a relative of the first one: the
+    // chain goes along the first one's line to that relative, then to their
+    // partner.
     for &(partner, child) in &second_partners {
         if partner == first {
             continue;
         }
-        let end = [child, second];
+        let (end, end_steps) = partner_link(partner, second, child);
+        let to_partner = |mut persons: Vec<PersonId>, mut steps: Vec<Step>| {
+            persons.extend_from_slice(&end[1..]);
+            steps.extend_from_slice(&end_steps);
+            Chain::of_persons(persons, steps)
+        };
         if let Some(line) = line_down(tree, first, partner) {
-            let generations = generations(line.len());
-            let mut persons = line.clone();
-            persons.extend(end);
-            let mut steps = vec![Down; line.len() - 1];
-            steps.extend([Down, Up]);
+            let steps = vec![Down; line.len() - 1];
             candidates.push((
-                Relation::ChildInLaw(generations),
-                Chain::of_persons(persons, steps),
+                Relation::ChildInLaw(generations(line.len())),
+                to_partner(line, steps),
             ));
         }
         if let Some(parent) = shared_parent(tree, first, partner) {
-            let mut persons = vec![first, parent, partner];
-            persons.extend(end);
             candidates.push((
                 Relation::SiblingInLaw,
-                Chain::of_persons(persons, vec![Up, Down, Down, Up]),
+                to_partner(vec![first, parent, partner], vec![Up, Down]),
             ));
         }
         if let Some(line) = line_up(tree, first, partner) {
-            let generations = generations(line.len());
-            let mut persons = line.clone();
-            persons.extend(end);
-            let mut steps = vec![Up; line.len() - 1];
-            steps.extend([Down, Up]);
+            let steps = vec![Up; line.len() - 1];
             candidates.push((
-                Relation::StepParent(generations),
-                Chain::of_persons(persons, steps),
+                Relation::StepParent(generations(line.len())),
+                to_partner(line, steps),
             ));
         }
     }
     candidates
         .into_iter()
         .filter_map(|(relation, chain)| Some((relation, chain?)))
-        .min_by_key(|(_, chain)| chain.steps.len())
+        .min_by_key(|(_, chain)| chain.cost())
         .map(|(relation, chain)| Tie::new(relation, chain))
 }
 

@@ -290,7 +290,7 @@ Each person in the tree is shown as a summary card with:
 # Relationship calculator page
 
 - The user picks two persons (using the same search as the family tree page, outside persons included).
-- The page shows how they are related (for example "second cousin"), in the selected language, and the chain of persons that links them; for an outside person, that no relationship is known. A married couple without a child are husband and wife.
+- The page shows how they are related (for example "second cousin"), in the selected language, and the chain of persons that links them; for an outside person, that no relationship is known. A marriage without a child links the spouses and their in-laws too: a father's second wife who had no child with him is a stepmother.
 
 # Export page
 

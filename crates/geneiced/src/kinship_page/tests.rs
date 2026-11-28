@@ -200,6 +200,52 @@ fn in_laws_and_unrelated_persons() {
 }
 
 #[test]
+fn a_marriage_without_a_child_links_in_laws() {
+    let mut fixture = Fixture::new();
+    // Odon married Maëlle, an outside person, without a child.
+    let spouse = fixture.document.new_person_id();
+    let marriage = fixture.document.new_event_id();
+    fixture
+        .document
+        .execute(Command::new(
+            CommandKind::AddSpouse,
+            vec![
+                Operation::InsertPerson(Person {
+                    first_names: vec!["Maëlle".into()],
+                    last_name: "Ardal".into(),
+                    sex: Sex::Female,
+                    ..Person::new(spouse)
+                }),
+                Operation::InsertEvent(geneiced_core::Event::new(
+                    marriage,
+                    EventKind::Marriage,
+                    geneiced_core::Participants::couple(id(2), spouse),
+                )),
+            ],
+        ))
+        .unwrap();
+    fixture.index = NameIndex::new(fixture.document.tree());
+    fixture.page.refresh(&fixture.document, &fixture.localizer);
+
+    fixture.compare(2, spouse.raw());
+    assert!(fixture.shows("Maëlle Ardal is the wife of Odon Valbrume."));
+    // The two cards side by side, on the same row.
+    let layout = fixture.page.layout.as_ref().unwrap();
+    assert_eq!(layout.cards.len(), 2);
+    assert_eq!(layout.cards[0].y, layout.cards[1].y);
+    assert!(layout.cards[0].right() < layout.cards[1].x);
+
+    fixture.compare(1, spouse.raw());
+    assert!(fixture.shows("Maëlle Ardal is the stepmother of Aube Valbrume."));
+    assert!(fixture.shows("Aube Valbrume is the stepdaughter of Maëlle Ardal."));
+    let layout = fixture.page.layout.as_ref().unwrap();
+    assert_eq!(layout.cards.len(), 3);
+    // Odon above his daughter, his wife beside him.
+    assert!(layout.cards[1].y < layout.cards[0].y);
+    assert_eq!(layout.cards[1].y, layout.cards[2].y);
+}
+
+#[test]
 fn the_calculator_follows_the_tree() {
     let mut fixture = Fixture::new();
     fixture.compare(1, 7);

@@ -7,7 +7,7 @@ use crate::relationship::ParentSlot;
 use crate::tree::TreeParts;
 
 use ParentSlot::{First, Second};
-use Step::{Down, Up};
+use Step::{Down, Spouse, Up};
 
 fn id(raw: i64) -> PersonId {
     PersonId::from_raw(raw)
@@ -376,30 +376,141 @@ fn partners_are_the_parents_of_a_child() {
     assert_eq!(tie.relation, Relation::Partner { married: true });
 }
 
+/// 1's father 2 married 3 (not 1's mother) and 1 married 6, both without a
+/// child. 3's parents are 4 and 5, also the parents of 7; 3 is the mother of
+/// 8 by someone else.
+fn childless_marriages() -> FamilyTree {
+    let marriage = |raw, a, b| {
+        Event::new(
+            EventId::from_raw(raw),
+            EventKind::Marriage,
+            Participants::couple(id(a), id(b)),
+        )
+    };
+    tree_with_events(
+        8,
+        &[
+            (1, First, 2),
+            (3, First, 4),
+            (3, Second, 5),
+            (7, First, 4),
+            (7, Second, 5),
+            (8, Second, 3),
+        ],
+        vec![marriage(1, 2, 3), marriage(2, 1, 6)],
+    )
+}
+
 #[test]
-fn a_married_couple_without_a_child_are_spouses() {
-    // 1's father 2 married 3, who is not 1's mother.
-    let marriage = Event::new(
-        EventId::from_raw(1),
-        EventKind::Marriage,
-        Participants::couple(id(2), id(3)),
-    );
-    let tree = tree_with_events(3, &[(1, First, 2)], vec![marriage]);
+fn spouses_without_a_child_are_side_by_side() {
+    let tree = childless_marriages();
     for (first, second) in [(2, 3), (3, 2)] {
         let tie = affinity_tie(&tree, first, second);
         assert_eq!(tie.relation, Relation::Partner { married: true });
         assert_eq!(tie.inverse, Relation::Partner { married: true });
-        assert_eq!(
-            tie.chain.nodes(),
-            [ChainNode::Couple(id(first), id(second))]
-        );
-        assert!(tie.chain.steps().is_empty());
+        assert_eq!(tie.chain.nodes(), person_nodes(&[first, second]));
+        assert_eq!(tie.chain.steps(), [Spouse]);
     }
-    // Their in-laws are not named: the marriage has no child to go through.
-    assert_eq!(
-        kinship(&tree, id(1), id(3)),
-        Some(Kinship::Unrelated { chain: None })
+}
+
+#[test]
+fn in_laws_are_named_through_a_marriage_without_a_child() {
+    let tree = childless_marriages();
+    let cases = [
+        // 1's father's wife, and back.
+        (
+            1,
+            3,
+            Relation::StepParent(1),
+            vec![1, 2, 3],
+            vec![Up, Spouse],
+        ),
+        (
+            3,
+            1,
+            Relation::StepChild(1),
+            vec![3, 2, 1],
+            vec![Spouse, Down],
+        ),
+        // 2's wife's father and sister.
+        (
+            2,
+            4,
+            Relation::ParentInLaw(1),
+            vec![2, 3, 4],
+            vec![Spouse, Up],
+        ),
+        (
+            2,
+            7,
+            Relation::SiblingInLaw,
+            vec![2, 3, 4, 7],
+            vec![Spouse, Up, Down],
+        ),
+        (
+            7,
+            2,
+            Relation::SiblingInLaw,
+            vec![7, 4, 3, 2],
+            vec![Up, Down, Spouse],
+        ),
+        (
+            4,
+            2,
+            Relation::ChildInLaw(1),
+            vec![4, 3, 2],
+            vec![Down, Spouse],
+        ),
+        // 2's wife's son.
+        (
+            2,
+            8,
+            Relation::StepChild(1),
+            vec![2, 3, 8],
+            vec![Spouse, Down],
+        ),
+        // 2's daughter's husband, and back.
+        (
+            2,
+            6,
+            Relation::ChildInLaw(1),
+            vec![2, 1, 6],
+            vec![Down, Spouse],
+        ),
+        (
+            6,
+            2,
+            Relation::ParentInLaw(1),
+            vec![6, 1, 2],
+            vec![Spouse, Up],
+        ),
+    ];
+    for (first, second, relation, persons, steps) in cases {
+        let tie = affinity_tie(&tree, first, second);
+        assert_eq!(tie.relation, relation, "{first} → {second}");
+        assert_eq!(tie.chain.nodes(), person_nodes(&persons));
+        assert_eq!(tie.chain.steps(), steps.as_slice());
+    }
+}
+
+#[test]
+fn a_marriage_without_a_child_is_as_close_as_one_with_a_child() {
+    // 2 has a child 1 with 3, and married 4 without a child; 5 is the
+    // father of both 3 and 4. 2 is 5's son-in-law through either wife: the
+    // first wife, of smaller identifier, wins the tie.
+    let marriage = Event::new(
+        EventId::from_raw(1),
+        EventKind::Marriage,
+        Participants::couple(id(2), id(4)),
     );
+    let tree = tree_with_events(
+        5,
+        &[(1, First, 2), (1, Second, 3), (3, First, 5), (4, First, 5)],
+        vec![marriage],
+    );
+    let tie = affinity_tie(&tree, 5, 2);
+    assert_eq!(tie.relation, Relation::ChildInLaw(1));
+    assert_eq!(tie.chain.nodes(), person_nodes(&[5, 3, 1, 2]));
 }
 
 #[test]
