@@ -91,6 +91,7 @@ struct Fixture {
     document: Document,
     localizer: Localizer,
     view: TimelineView,
+    index: NameIndex,
 }
 
 impl Fixture {
@@ -99,10 +100,12 @@ impl Fixture {
         let localizer = Localizer::new(Language::English);
         let mut view = TimelineView::new(TimelineSettings::default());
         view.refresh(&document, &localizer);
+        let index = NameIndex::new(document.tree());
         let mut fixture = Self {
             document,
             localizer,
             view,
+            index,
         };
         fixture.send(Message::Viewport(VIEWPORT));
         fixture
@@ -113,7 +116,9 @@ impl Fixture {
     }
 
     fn send(&mut self, message: Message) {
-        self.view.update(message, &self.document, &self.localizer);
+        let _ = self
+            .view
+            .update(message, &self.document, &self.index, &self.localizer);
     }
 
     /// Ends the running animation.
@@ -210,7 +215,7 @@ fn chips_are_labelled_with_the_type_and_the_persons() {
 fn hidden_types_are_left_out_and_saved_in_the_settings() {
     let mut fixture = Fixture::new();
     fixture.send(Message::ToggleFilter);
-    assert!(fixture.view.filter_open);
+    assert_eq!(fixture.view.panel, Some(Panel::Types));
     assert!(fixture.shows("Show all"));
 
     fixture.send(Message::TypeToggled(EventKind::Custom(CENSUS), false));
@@ -278,13 +283,104 @@ fn the_card_stays_while_the_pointer_is_over_it() {
 }
 
 #[test]
+fn the_person_filter_keeps_the_events_of_the_chosen_persons() {
+    let mut tree = tree();
+    // Odon was present at Aube's census.
+    let census = tree
+        .events()
+        .find(|event| event.kind == EventKind::Custom(CENSUS))
+        .unwrap()
+        .clone();
+    tree.apply(&Operation::UpdateEvent {
+        old: census.clone(),
+        new: Event {
+            associates: vec![id(2)],
+            ..census
+        },
+    })
+    .unwrap();
+    let mut fixture = Fixture::with_tree(tree);
+    assert_eq!(fixture.view.layout.len(), 4);
+    fixture.send(Message::TogglePersons);
+    assert_eq!(fixture.view.panel, Some(Panel::Persons));
+    assert!(fixture.shows("Show only the events of some persons."));
+
+    // Enter adds the highlighted match and closes the search.
+    fixture.send(Message::OpenPersonSearch);
+    fixture.send(Message::PersonQuery("odon".into()));
+    assert!(fixture.shows("Odon Valbrume"));
+    fixture.send(Message::PersonSubmit);
+    assert_eq!(fixture.view.persons, [id(2)]);
+    assert!(fixture.view.person_search.is_none());
+    // His birth and his marriage.
+    assert_eq!(fixture.view.layout.len(), 2);
+    assert!(fixture.shows("Events of 1 person"));
+    assert!(fixture.shows("Only the events of these persons are shown."));
+    // All related events: also the census where he was present.
+    fixture.send(Message::RelatedToggled(true));
+    assert_eq!(fixture.view.layout.len(), 3);
+
+    // A click adds a match; the chosen persons are not listed again.
+    fixture.send(Message::OpenPersonSearch);
+    fixture.send(Message::PersonQuery("valbrume".into()));
+    assert_eq!(
+        fixture.view.person_search.as_ref().unwrap().results,
+        [id(1)]
+    );
+    fixture.send(Message::AddPerson(id(1)));
+    assert_eq!(fixture.view.persons, [id(2), id(1)]);
+    assert_eq!(fixture.view.layout.len(), 4);
+
+    // Escape closes the search, then the list; the filter stays.
+    fixture.send(Message::OpenPersonSearch);
+    assert!(fixture.view.escape());
+    assert!(fixture.view.person_search.is_none());
+    assert!(fixture.view.escape());
+    assert!(fixture.view.panel.is_none());
+    assert_eq!(fixture.view.persons.len(), 2);
+
+    fixture.send(Message::RemovePerson(id(1)));
+    assert_eq!(fixture.view.layout.len(), 3);
+    fixture.send(Message::AllTypes(false));
+    assert!(fixture.shows("No event of the chosen persons and types has an exact date."));
+    fixture.send(Message::AllTypes(true));
+    fixture.send(Message::ShowEveryone);
+    assert!(fixture.view.persons.is_empty());
+    assert_eq!(fixture.view.layout.len(), 4);
+}
+
+#[test]
+fn a_chosen_outside_person_shows_their_events() {
+    let mut tree = tree();
+    let outside = tree.new_person_id();
+    let birth = Event {
+        date: "1870-01-02".parse().unwrap(),
+        ..Event::new(
+            tree.new_event_id(),
+            EventKind::Birth,
+            Participants::single(outside),
+        )
+    };
+    tree.apply_all(&[
+        Operation::InsertPerson(Person::new(outside)),
+        Operation::InsertEvent(birth),
+    ])
+    .unwrap();
+    let mut fixture = Fixture::with_tree(tree);
+    assert!(!fixture.view.settings().include_outside());
+    assert_eq!(fixture.view.layout.len(), 4);
+    fixture.send(Message::AddPerson(outside));
+    assert_eq!(fixture.view.layout.len(), 1);
+}
+
+#[test]
 fn escape_closes_the_type_list_then_the_card() {
     let mut fixture = Fixture::new();
     let birth = fixture.index_of(EventKind::Birth, id(1));
     fixture.open_card(birth);
-    fixture.view.filter_open = true;
+    fixture.view.panel = Some(Panel::Types);
     assert!(fixture.view.escape());
-    assert!(!fixture.view.filter_open);
+    assert!(fixture.view.panel.is_none());
     assert!(fixture.view.card.is_some());
     assert!(fixture.view.escape());
     assert!(fixture.view.card.is_none());

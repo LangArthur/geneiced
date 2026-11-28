@@ -632,13 +632,19 @@ impl App {
                     return Task::none();
                 };
                 let before = workspace.timeline.settings().clone();
-                workspace
+                let task = workspace
                     .timeline
-                    .update(message, &workspace.document, &self.localizer);
+                    .update(
+                        message,
+                        &workspace.document,
+                        workspace.view.name_index(),
+                        &self.localizer,
+                    )
+                    .map(Message::Timeline);
                 if *workspace.timeline.settings() == before {
-                    Task::none()
+                    task
                 } else {
-                    workspace.save_view_settings()
+                    Task::batch([task, workspace.save_view_settings()])
                 }
             }
             Message::PointerPressed => match self.tree_page_workspace() {
@@ -930,6 +936,9 @@ impl App {
                     _ => return Task::none(),
                 };
                 if self.page == Page::Timeline {
+                    if workspace.timeline.move_highlight(direction) {
+                        return Task::none();
+                    }
                     if !captured {
                         workspace
                             .timeline

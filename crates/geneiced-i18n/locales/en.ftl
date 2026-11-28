@@ -130,6 +130,18 @@ timeline-couple = { $first } & { $second }
 timeline-include-outside = Include outside persons
 timeline-group = { $first } and { $count } others
 timeline-card-help = Click a name to show the person in the family tree.
+timeline-persons = Persons
+timeline-persons-help = Show only the events of some persons.
+timeline-persons-chosen = Only the events of these persons are shown.
+timeline-persons-count = { $count ->
+    [one] Events of 1 person
+   *[other] Events of { $count } persons
+}
+timeline-remove-person = Remove from the filter
+timeline-related-events = All related events
+timeline-related-events-help = Also the events where they are listed as other persons (witnesses, godparents…).
+timeline-show-everyone = Show everyone
+timeline-empty-persons = No event of the chosen persons and types has an exact date.
 
 ## Statistics page
 

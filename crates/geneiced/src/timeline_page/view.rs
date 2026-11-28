@@ -1,16 +1,19 @@
-//! Layout of the timeline page: toolbar, timeline, event card and the list
-//! of event types.
+//! Layout of the timeline page: toolbar, timeline, event card, the list of
+//! event types and the person filter.
 
 use geneiced_core::{Event, EventPlace, FamilyTree, PersonId};
 use geneiced_i18n::{Localizer, MessageId, msg};
 use iced::widget::{
     Column, button, canvas, center, checkbox, column, container, mouse_area, opaque, pin, row,
-    rule, scrollable, space, stack, text,
+    rule, scrollable, space, stack, text, text_input, tooltip,
 };
 use iced::{Alignment, Element, Length, Padding};
 
 use super::canvas::TimelineCanvas;
-use super::{Message, TimelineView, event_kind_name, event_name, event_types};
+use super::{
+    Message, PERSON_SEARCH_INPUT, Panel, TimelineView, event_kind_name, event_name, event_types,
+};
+use crate::person_search;
 use crate::selectable::selectable;
 use crate::theme;
 
@@ -32,8 +35,10 @@ pub fn view<'a>(
 ) -> Element<'a, Message> {
     let content = column![toolbar(page, l), body(page, tree, l)];
     let mut layers: Vec<Element<'a, Message>> = vec![content.into()];
-    if page.filter_open {
-        layers.push(filter_panel(page, tree, l));
+    match page.panel {
+        Some(Panel::Types) => layers.push(filter_panel(page, tree, l)),
+        Some(Panel::Persons) => layers.push(persons_panel(page, tree, l)),
+        None => {}
     }
     stack(layers)
         .width(Length::Fill)
@@ -59,17 +64,35 @@ fn toolbar<'a>(page: &'a TimelineView, l: &'a Localizer) -> Element<'a, Message>
                 .style(theme::muted),
         );
     }
-    let types_style = if page.filter_open {
-        button::primary
-    } else {
-        button::secondary
+    if !page.persons.is_empty() {
+        bar = bar.push(
+            text(l.format(
+                msg::TIMELINE_PERSONS_COUNT,
+                &[("count", page.persons.len().into())],
+            ))
+            .size(13)
+            .style(theme::muted),
+        );
+    }
+    let style = |panel: Panel| {
+        if page.panel == Some(panel) {
+            button::primary
+        } else {
+            button::secondary
+        }
     };
     bar = bar
         .push(
             button(text(l.text(msg::TIMELINE_TYPES)).size(14))
                 .padding([6, 12])
-                .style(types_style)
+                .style(style(Panel::Types))
                 .on_press(Message::ToggleFilter),
+        )
+        .push(
+            button(text(l.text(msg::TIMELINE_PERSONS)).size(14))
+                .padding([6, 12])
+                .style(style(Panel::Persons))
+                .on_press(Message::TogglePersons),
         )
         .push(
             button(text(l.text(msg::TIMELINE_FIT)).size(14))
@@ -94,10 +117,12 @@ fn body<'a>(
     let stack_state = match &page.stack {
         Some(stack_state) if !page.layout.is_empty() => stack_state,
         _ => {
-            let message = if page.has_dated_events {
-                msg::TIMELINE_EMPTY_FILTERED
-            } else {
+            let message = if !page.has_dated_events {
                 msg::TIMELINE_EMPTY
+            } else if !page.persons.is_empty() {
+                msg::TIMELINE_EMPTY_PERSONS
+            } else {
+                msg::TIMELINE_EMPTY_FILTERED
             };
             return center(text(l.text(message)).style(theme::muted)).into();
         }
@@ -308,8 +333,98 @@ fn filter_panel<'a>(
     .padding(8)
     .width(Length::Fixed(FILTER_WIDTH))
     .style(theme::panel);
+    under_toolbar(panel.into())
+}
 
-    // A click anywhere outside the list closes it.
+/// The person filter: the chosen persons, each removable, the link opening
+/// the search that adds one (or the search itself), and the tick showing
+/// the events where they are other persons too.
+fn persons_panel<'a>(
+    page: &'a TimelineView,
+    tree: &'a FamilyTree,
+    l: &'a Localizer,
+) -> Element<'a, Message> {
+    let help = if page.persons.is_empty() {
+        msg::TIMELINE_PERSONS_HELP
+    } else {
+        msg::TIMELINE_PERSONS_CHOSEN
+    };
+    let mut content = column![text(l.text(help)).size(13).style(theme::muted)].spacing(8);
+    let name = |person: PersonId| {
+        tree.person(person)
+            .map_or_else(|| l.text(msg::UNKNOWN), |person| l.person_name(person))
+    };
+    for &person in &page.persons {
+        content = content.push(
+            row![
+                text(name(person)).size(14),
+                space::horizontal(),
+                tooltip(
+                    button(text("×").size(14))
+                        .padding([0, 6])
+                        .style(theme::link)
+                        .on_press(Message::RemovePerson(person)),
+                    container(text(l.text(msg::TIMELINE_REMOVE_PERSON)).size(13))
+                        .padding(6)
+                        .style(theme::panel),
+                    tooltip::Position::Top,
+                ),
+            ]
+            .align_y(Alignment::Center),
+        );
+    }
+    content = match &page.person_search {
+        None => content.push(
+            button(text(l.text(msg::EVENT_ADD_PERSON)).size(13))
+                .padding([2, 4])
+                .style(theme::link)
+                .on_press(Message::OpenPersonSearch),
+        ),
+        Some(search) => {
+            let mut content = content.push(
+                text_input(&l.text(msg::EVENT_PERSON_SEARCH_PLACEHOLDER), &search.query)
+                    .id(PERSON_SEARCH_INPUT)
+                    .on_input(Message::PersonQuery)
+                    .on_submit(Message::PersonSubmit)
+                    .padding([4, 8])
+                    .size(14)
+                    .style(theme::field_input),
+            );
+            if search.open {
+                content = content.push(person_search::results(search, tree, l, Message::AddPerson));
+            }
+            content
+        }
+    };
+    let related = column![
+        checkbox(page.related_events)
+            .label(l.text(msg::TIMELINE_RELATED_EVENTS))
+            .text_size(14)
+            .on_toggle(Message::RelatedToggled),
+        text(l.text(msg::TIMELINE_RELATED_EVENTS_HELP))
+            .size(12)
+            .style(theme::muted),
+    ]
+    .spacing(4);
+    content = content.push(rule::horizontal(1)).push(related);
+    if !page.persons.is_empty() {
+        content = content.push(
+            button(text(l.text(msg::TIMELINE_SHOW_EVERYONE)).size(13))
+                .padding([4, 8])
+                .style(button::text)
+                .on_press(Message::ShowEveryone),
+        );
+    }
+    let panel = container(content)
+        .padding(12)
+        .width(Length::Fixed(person_search::RESULTS_WIDTH + 24.0))
+        .style(theme::panel);
+    under_toolbar(panel.into())
+}
+
+/// A list under the toolbar on the right; a click anywhere outside it
+/// closes it.
+fn under_toolbar(panel: Element<'_, Message>) -> Element<'_, Message> {
     let dismiss = mouse_area(container(space()).width(Length::Fill).height(Length::Fill))
         .on_press(Message::CloseFilter);
     let positioned = container(opaque(panel))

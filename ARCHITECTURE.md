@@ -284,6 +284,7 @@ Each person in the tree is shown as a summary card with:
 - Only events with an exact date (day, month and year) are placed. Events with a vague or unknown date are not shown.
 - Events are filtered by type: the user chooses which event types (built-in and custom) are shown.
 - The timeline moves like the tree: click and hold to pan. A fit-to-screen option shows the whole range.
+- A person filter shows only the events of the chosen persons (chosen like the other persons of an event, "+ Add a person" opening a search of every person); an "All related events" tick adds the events where they are listed as other persons. It is not saved.
 - An "Include outside persons" filter, saved per tree, shows or hides the events of outside persons (those whose persons, other persons aside, are all outside persons).
 - Hovering an event shows a card, after a short delay; clicking it shows the card at once. The card links to the family tree page, centred on the person concerned, and lists the other persons of the event, also as links (for an outside person, to their card in the outside persons section).
 

@@ -1,5 +1,5 @@
 //! The timeline page: the events of the tree that have an exact date, on a
-//! horizontal time axis, filtered by type.
+//! horizontal time axis, filtered by type and, on request, by person.
 //!
 //! Events are drawn as labelled chips stacked in rows above the axis, or as
 //! dots when the chips would pile up too high. The stacking only depends on
@@ -18,14 +18,16 @@ use std::ops::{Range, RangeInclusive};
 use std::time::{Duration, Instant};
 
 use geneiced_core::{
-    Document, Event, EventId, EventKind, FamilyTree, Membership, PersonId, TimelineSettings,
+    Document, Event, EventId, EventKind, FamilyTree, Membership, NameIndex, PersonId,
+    TimelineSettings,
 };
 use geneiced_i18n::{Localizer, msg};
 use geneiced_layout::{Stacking, TimeCamera, TimeTransition, TimelineLayout};
-use iced::{Font, Rectangle, Size, Subscription, Vector, time, window};
+use iced::{Font, Rectangle, Size, Subscription, Task, Vector, time, window};
 
 pub use view::view;
 
+use crate::person_search::PersonSearch;
 use crate::shortcuts::Direction;
 use crate::tree_page::labels::fit;
 
@@ -98,7 +100,11 @@ pub enum Message {
     Frame(Instant),
     HoverTick(Instant),
     Fit,
+    /// The button of the list of event types.
     ToggleFilter,
+    /// The button of the person filter.
+    TogglePersons,
+    /// Closes the open list.
     CloseFilter,
     /// An event type was shown (`true`) or hidden.
     TypeToggled(EventKind, bool),
@@ -106,10 +112,33 @@ pub enum Message {
     OutsideToggled(bool),
     /// Every event type was shown (`true`) or hidden.
     AllTypes(bool),
+    /// The link opening the search of a person to add to the filter.
+    OpenPersonSearch,
+    PersonQuery(String),
+    /// Enter in the search: adds the highlighted person.
+    PersonSubmit,
+    /// A person found by the search was chosen.
+    AddPerson(PersonId),
+    RemovePerson(PersonId),
+    /// The events where the chosen persons are other persons were shown
+    /// (`true`) or hidden.
+    RelatedToggled(bool),
+    /// Removes every person from the filter.
+    ShowEveryone,
     /// A name in an event card: the application shows the person on the
     /// family tree page.
     ShowPerson(PersonId),
 }
+
+/// A list opened from the toolbar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Panel {
+    Types,
+    Persons,
+}
+
+/// Identifier of the search adding a person to the filter.
+pub const PERSON_SEARCH_INPUT: &str = "timeline-person-search";
 
 /// How events are drawn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -258,7 +287,15 @@ pub struct TimelineView {
     /// pointer leaves it.
     dismissed: Option<usize>,
     card: Option<EventCard>,
-    filter_open: bool,
+    /// The list open under the toolbar.
+    panel: Option<Panel>,
+    /// The persons whose events are shown; empty, everybody's. Not saved.
+    persons: Vec<PersonId>,
+    /// Whether the events where the chosen persons are other persons are
+    /// shown too.
+    related_events: bool,
+    /// The search adding a person to the filter, while it is open.
+    person_search: Option<PersonSearch>,
     /// Chip labels, shortened to fit, by event.
     labels: HashMap<EventId, String>,
 }
@@ -282,7 +319,10 @@ impl TimelineView {
             hovered_since: None,
             dismissed: None,
             card: None,
-            filter_open: false,
+            panel: None,
+            persons: Vec::new(),
+            related_events: false,
+            person_search: None,
             labels: HashMap::new(),
         }
     }
@@ -303,7 +343,7 @@ impl TimelineView {
             .card
             .as_ref()
             .is_some_and(|card| card.left_at.is_some());
-        if (hover_pending || closing) && !self.filter_open {
+        if (hover_pending || closing) && self.panel.is_none() {
             subscriptions.push(time::every(Duration::from_millis(50)).map(Message::HoverTick));
         }
         Subscription::batch(subscriptions)
@@ -317,8 +357,17 @@ impl TimelineView {
         }
     }
 
-    pub fn update(&mut self, message: Message, document: &Document, localizer: &Localizer) {
+    /// Handles a message; the task focuses the search of a person when it
+    /// opens. `index` holds the names searched to add a person.
+    pub fn update(
+        &mut self,
+        message: Message,
+        document: &Document,
+        index: &NameIndex,
+        localizer: &Localizer,
+    ) -> Task<Message> {
         let now = Instant::now();
+        let mut task = Task::none();
         match message {
             Message::Viewport(size) => {
                 self.viewport = Some(size);
@@ -328,7 +377,7 @@ impl TimelineView {
                 self.clamp_scroll();
             }
             Message::Pressed => {
-                self.filter_open = false;
+                self.close_panel();
                 self.card = None;
             }
             Message::Pan(delta) => {
@@ -345,7 +394,7 @@ impl TimelineView {
             }
             Message::Hover(index) => self.hover(index, now),
             Message::OpenCard(index) => {
-                if !self.filter_open {
+                if self.panel.is_none() {
                     self.dismissed = None;
                     self.show_card(index, document.tree(), now);
                 }
@@ -370,11 +419,9 @@ impl TimelineView {
                 self.fit(Some(MOVE_DURATION), now);
                 self.card = None;
             }
-            Message::ToggleFilter => {
-                self.filter_open = !self.filter_open;
-                self.card = None;
-            }
-            Message::CloseFilter => self.filter_open = false,
+            Message::ToggleFilter => self.toggle_panel(Panel::Types),
+            Message::TogglePersons => self.toggle_panel(Panel::Persons),
+            Message::CloseFilter => self.close_panel(),
             Message::OutsideToggled(included) => {
                 self.settings.set_include_outside(included);
                 self.rebuild(document);
@@ -389,10 +436,85 @@ impl TimelineView {
                 }
                 self.rebuild(document);
             }
+            Message::OpenPersonSearch => {
+                self.person_search = Some(PersonSearch::default());
+                task = iced::widget::operation::focus(PERSON_SEARCH_INPUT);
+            }
+            Message::PersonQuery(query) => {
+                let chosen = &self.persons;
+                self.person_search
+                    .get_or_insert_with(PersonSearch::default)
+                    .search_where(query, index, |person| !chosen.contains(&person));
+            }
+            Message::PersonSubmit => {
+                // Enter adds the highlighted person; on an empty search, it
+                // closes the search.
+                if let Some(search) = self.person_search.as_ref() {
+                    match search.highlighted() {
+                        Some(person) => self.add_person(person, document),
+                        None if search.query.trim().is_empty() => self.person_search = None,
+                        None => {}
+                    }
+                }
+            }
+            Message::AddPerson(person) => self.add_person(person, document),
+            Message::RemovePerson(person) => {
+                self.persons.retain(|chosen| *chosen != person);
+                self.rebuild(document);
+            }
+            Message::RelatedToggled(related) => {
+                self.related_events = related;
+                if !self.persons.is_empty() {
+                    self.rebuild(document);
+                }
+            }
+            Message::ShowEveryone => {
+                self.persons.clear();
+                self.person_search = None;
+                self.rebuild(document);
+            }
             // Handled by the application.
             Message::ShowPerson(_) => {}
         }
         self.prepare_labels(document.tree(), localizer);
+        task
+    }
+
+    /// Adds `person` to the filter and closes the search.
+    fn add_person(&mut self, person: PersonId, document: &Document) {
+        self.person_search = None;
+        if document.tree().person(person).is_some() && !self.persons.contains(&person) {
+            self.persons.push(person);
+            self.rebuild(document);
+        }
+    }
+
+    fn toggle_panel(&mut self, panel: Panel) {
+        if self.panel == Some(panel) {
+            self.close_panel();
+        } else {
+            self.panel = Some(panel);
+            self.person_search = None;
+            self.card = None;
+        }
+    }
+
+    fn close_panel(&mut self) {
+        self.panel = None;
+        self.person_search = None;
+    }
+
+    /// Moves the highlighted result of the search of a person. Returns
+    /// `false` when no result is listed.
+    pub fn move_highlight(&mut self, direction: Direction) -> bool {
+        let down = match direction {
+            Direction::Up => false,
+            Direction::Down => true,
+            Direction::Left | Direction::Right => return false,
+        };
+        self.person_search
+            .as_mut()
+            .is_some_and(|search| search.move_highlight(down))
     }
 
     /// Moves the timeline with the arrow keys.
@@ -412,11 +534,13 @@ impl TimelineView {
         self.prepare_labels(tree, localizer);
     }
 
-    /// Closes the filter list, else the event card. Returns whether
-    /// something was closed.
+    /// Closes the search of a person, else the open list, else the event
+    /// card. Returns whether something was closed.
     pub fn escape(&mut self) -> bool {
-        if self.filter_open {
-            self.filter_open = false;
+        if self.person_search.take().is_some() {
+            return true;
+        }
+        if self.panel.take().is_some() {
             return true;
         }
         if let Some(card) = self.card.take() {
@@ -434,10 +558,26 @@ impl TimelineView {
 
     fn rebuild(&mut self, document: &Document) {
         let tree = document.tree();
-        // Events of outside persons only are shown on request.
-        let membership = (!self.settings.include_outside()).then(|| Membership::new(tree));
+        self.persons.retain(|person| tree.person(*person).is_some());
+        // Events of outside persons only are shown on request, unless
+        // persons are chosen: their events are shown, whoever they are.
+        let membership = (self.persons.is_empty() && !self.settings.include_outside())
+            .then(|| Membership::new(tree));
+        let persons = &self.persons;
+        let related = self.related_events;
         self.layout = TimelineLayout::build(tree, |event| {
-            self.settings.is_shown(event.kind)
+            let chosen = persons.is_empty()
+                || event
+                    .participants
+                    .iter()
+                    .any(|person| persons.contains(&person))
+                || (related
+                    && event
+                        .associates
+                        .iter()
+                        .any(|person| persons.contains(person)));
+            chosen
+                && self.settings.is_shown(event.kind)
                 && membership.as_ref().is_none_or(|membership| {
                     event
                         .participants
@@ -591,7 +731,7 @@ impl TimelineView {
     }
 
     fn hover_tick(&mut self, tree: &FamilyTree, now: Instant) {
-        if self.filter_open {
+        if self.panel.is_some() {
             return;
         }
         if let Some(card) = &self.card

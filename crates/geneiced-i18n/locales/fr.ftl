@@ -129,6 +129,18 @@ timeline-couple = { $first } et { $second }
 timeline-include-outside = Inclure les personnes extérieures
 timeline-group = { $first } et { $count } autres
 timeline-card-help = Cliquez sur un nom pour afficher la personne dans l’arbre.
+timeline-persons = Personnes
+timeline-persons-help = N’afficher que les événements de certaines personnes.
+timeline-persons-chosen = Seuls les événements de ces personnes sont affichés.
+timeline-persons-count = { $count ->
+    [one] Événements d’une personne
+   *[other] Événements de { $count } personnes
+}
+timeline-remove-person = Retirer du filtre
+timeline-related-events = Tous les événements liés
+timeline-related-events-help = Aussi les événements où elles figurent parmi les autres personnes (témoins, parrains…).
+timeline-show-everyone = Afficher tout le monde
+timeline-empty-persons = Aucun événement des personnes et des types choisis n’a de date exacte.
 
 ## Statistics page
 
