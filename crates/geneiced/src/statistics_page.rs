@@ -7,7 +7,7 @@
 //! so that a language change needs nothing else.
 
 use geneiced_core::statistics::{AgeFigures, Average, GenerationRow, Statistics};
-use geneiced_core::{Document, EventKind, FamilyTree, PersonId};
+use geneiced_core::{Document, EventKind, FamilyTree, ParentAges, PersonId};
 use geneiced_i18n::{Localizer, MessageId, msg};
 use iced::alignment::Horizontal;
 use iced::widget::{Column, button, column, container, row, scrollable, space, text};
@@ -41,16 +41,19 @@ pub enum Message {
 #[derive(Debug, Default)]
 pub struct StatisticsView {
     statistics: Option<Statistics>,
-    /// Revision of the document the figures were computed from.
-    built_from: Option<u64>,
+    /// Revision of the document and parent ages the figures were computed
+    /// from.
+    built_from: Option<(u64, ParentAges)>,
 }
 
 impl StatisticsView {
-    /// Computes the figures again if the tree changed since.
-    pub fn refresh(&mut self, document: &Document) {
-        if self.built_from != Some(document.revision()) {
-            self.statistics = Some(Statistics::of(document.tree()));
-            self.built_from = Some(document.revision());
+    /// Computes the figures again if the tree or the parent ages changed
+    /// since.
+    pub fn refresh(&mut self, document: &Document, ages: ParentAges) {
+        let source = (document.revision(), ages);
+        if self.built_from != Some(source) {
+            self.statistics = Some(Statistics::of(document.tree(), ages));
+            self.built_from = Some(source);
         }
     }
 

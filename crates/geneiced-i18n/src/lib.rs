@@ -627,6 +627,11 @@ mod tests {
             ("greats", FluentValue::from(5)),
             ("degree", FluentValue::from(12)),
             ("removed", FluentValue::from(3)),
+            ("age", FluentValue::from(80)),
+            ("youngest_min", FluentValue::from(1)),
+            ("youngest_max", FluentValue::from(40)),
+            ("oldest_min", FluentValue::from(20)),
+            ("oldest_max", FluentValue::from(120)),
         ])
         .collect();
         let args = FluentArgs::from_iter(args);

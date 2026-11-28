@@ -127,7 +127,10 @@ This file is the source of truth for requirements. Decisions taken during implem
 - Impossible or suspicious data is flagged with a warning but never blocked (except cycles, see [Relationships](#relationships)). Initial checks:
   - death before birth;
   - an event dated before birth or after death;
-  - a parent born after their child.
+  - a parent born after their child;
+  - a parent younger than 10 or older than 80 at the birth of their child (both ages can be changed in the settings);
+  - a parent who died more than a year before the birth of their child.
+- The checks between a parent and a child flag both of them. Vague dates are flagged only when the data cannot be right.
 - Warnings show as an icon on the summary card, with details in the full card.
 - Suspected duplicates are highlighted, and the user decides what to do with them (for example merge them, or mark them as distinct persons).
 - Two persons are suspected duplicates when they have the same first names, the same last name, the same birth date and the same death date.
@@ -173,6 +176,7 @@ A navigation bar on the left side, opened with a hamburger icon (as in most web 
 - Language: English or French.
 - Theme: light or dark. Defaults to the operating system's theme when it can be detected, otherwise light.
 - Undo history size (default 20).
+- Ages of parents: the youngest (default 10) and oldest (default 80) ages a parent is expected to have at the birth of their child.
 
 ## Notifications
 

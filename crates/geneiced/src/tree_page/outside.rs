@@ -156,7 +156,7 @@ fn card_panel<'a>(
     });
     let info = CardInfo {
         sosa: None,
-        warnings: geneiced_core::warnings::warnings_of(tree, person),
+        warnings: geneiced_core::warnings::warnings_of(tree, person, page.warnings.ages()),
         suspects: page.duplicates.suspects(tree, person),
     };
     let content = card::view(

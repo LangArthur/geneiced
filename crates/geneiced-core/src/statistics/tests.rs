@@ -128,7 +128,7 @@ fn family() -> FamilyTree {
 
 #[test]
 fn the_overview_counts_persons_events_and_places() {
-    let overview = Statistics::of(&family()).overview;
+    let overview = Statistics::of(&family(), ParentAges::default()).overview;
     assert_eq!(overview.persons, 6);
     assert_eq!(
         (overview.men, overview.women, overview.unknown_sex),
@@ -153,7 +153,7 @@ fn the_overview_counts_persons_events_and_places() {
 
 #[test]
 fn data_quality_counts_persons() {
-    let quality = Statistics::of(&family()).quality;
+    let quality = Statistics::of(&family(), ParentAges::default()).quality;
     assert_eq!(
         quality,
         Quality {
@@ -169,7 +169,7 @@ fn data_quality_counts_persons() {
 
 #[test]
 fn generations_count_the_places_of_repeated_ancestors() {
-    let generations = Statistics::of(&family()).generations;
+    let generations = Statistics::of(&family(), ParentAges::default()).generations;
     assert_eq!(
         generations.rows,
         [
@@ -223,7 +223,7 @@ fn deep_lines_are_listed_up_to_the_limit() {
 #[test]
 fn a_root_without_parents_has_no_generation() {
     let tree = FamilyTree::new("Alone", Person::new(id(1)));
-    let statistics = Statistics::of(&tree);
+    let statistics = Statistics::of(&tree, ParentAges::default());
     assert!(statistics.generations.rows.is_empty());
     assert_eq!(statistics.generations.deepest, 0);
     assert_eq!(statistics.generations.collapse(), 0.0);
@@ -267,7 +267,7 @@ fn only_dates_known_to_the_year_give_ages() {
 
 #[test]
 fn life_figures_by_sex_and_century() {
-    let life = Statistics::of(&family()).life;
+    let life = Statistics::of(&family(), ParentAges::default()).life;
     let average = |total, count| Average { total, count };
     // Lifespans: 2 lived 59 years, 4 lived 85 years; 5's birth is too
     // vague. First children: 2 at 30, 3 at 28, 4 at 61 (2 is born before
@@ -310,7 +310,7 @@ fn life_figures_by_sex_and_century() {
 
 #[test]
 fn rankings_group_spellings_and_count_persons() {
-    let rankings = Statistics::of(&family()).rankings;
+    let rankings = Statistics::of(&family(), ParentAges::default()).rankings;
     let owned = |entries: &[(&str, usize)]| -> Vec<(String, usize)> {
         entries
             .iter()
@@ -369,7 +369,7 @@ fn statistics_are_fast_on_large_trees() {
     })
     .unwrap();
     let start = std::time::Instant::now();
-    let statistics = Statistics::of(&tree);
+    let statistics = Statistics::of(&tree, ParentAges::default());
     let elapsed = start.elapsed();
     assert_eq!(statistics.overview.persons, 32_767);
     assert_eq!(statistics.generations.rows.len(), 14);
@@ -388,7 +388,7 @@ fn statistics_are_fast_on_large_trees() {
 #[test]
 fn outside_persons_are_only_counted() {
     let mut tree = family();
-    let before = Statistics::of(&tree);
+    let before = Statistics::of(&tree, ParentAges::default());
     assert_eq!(before.overview.outside, 0);
     // An outside man born in a new place, present at the root person's
     // census; the root person is present at his.
@@ -437,7 +437,7 @@ fn outside_persons_are_only_counted() {
         Operation::InsertEvent(his_census),
     ])
     .unwrap();
-    let after = Statistics::of(&tree);
+    let after = Statistics::of(&tree, ParentAges::default());
     assert_eq!(after.overview.outside, 1);
     assert_eq!(after.overview.persons, before.overview.persons);
     assert_eq!(after.overview.men, before.overview.men);

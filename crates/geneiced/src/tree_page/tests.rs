@@ -75,6 +75,7 @@ impl Fixture {
             document.tree(),
             TreeViewSettings::default(),
             dir.path().to_owned(),
+            ParentAges::default(),
         );
         view.update(
             Message::Viewport(Size::new(1000.0, 700.0)),
@@ -702,6 +703,47 @@ fn warnings_and_duplicates_are_flagged() {
     let outcome = fixture.send(Message::Distinct(id(5), id(3)));
     assert_eq!(outcome.applied[0].kind, CommandKind::MarkDistinct);
     assert!(!fixture.view.duplicates.is_suspected(fixture.tree(), id(5)));
+}
+
+#[test]
+fn parents_too_old_or_dead_before_the_birth_are_flagged() {
+    let mut fixture = Fixture::new();
+    // Odon was 90 at the birth of Aube, and Ilda died long before it.
+    edit_elsewhere(&mut fixture, 2, born(1800));
+    edit_elsewhere(&mut fixture, 1, born(1890));
+    edit_elsewhere(
+        &mut fixture,
+        3,
+        Change::Date(EventRef::Death, "1880".parse().unwrap()),
+    );
+    assert!(fixture.view.warnings.has_warnings(id(1)));
+    assert!(fixture.view.warnings.has_warnings(id(2)));
+    fixture.open_card(1);
+    assert!(shows(
+        &fixture,
+        "Their parent Odon Valbrume was older than 80 at their birth."
+    ));
+    assert!(shows(
+        &fixture,
+        "Their parent Ilda Corbel died more than a year before their birth."
+    ));
+    fixture.send(Message::CloseCard);
+    fixture.open_card(2);
+    assert!(shows(
+        &fixture,
+        "Older than 80 at the birth of their child Aube Valbrume."
+    ));
+
+    // Older parents allowed by the settings: Odon is no longer flagged.
+    let ages = ParentAges::new(10, 95).unwrap();
+    fixture.view.set_parent_ages(fixture.document.tree(), ages);
+    assert!(!fixture.view.warnings.has_warnings(id(2)));
+    assert!(!shows(
+        &fixture,
+        "Older than 80 at the birth of their child Aube Valbrume."
+    ));
+    // Ilda's death still is.
+    assert!(fixture.view.warnings.has_warnings(id(1)));
 }
 
 #[test]

@@ -33,8 +33,8 @@ use geneiced_core::merge::{plan_mark_distinct, plan_merge};
 use geneiced_core::sosa::smallest_number;
 use geneiced_core::{
     Applied, Change, Command, Document, DuplicateIndex, EditError, EventId, FamilyTree, Membership,
-    NameIndex, Operation, ParentSlot, PersonDraft, PersonId, PersonRecord, PictureFile, Sex, Sosa,
-    TreeViewSettings, WarningIndex,
+    NameIndex, Operation, ParentAges, ParentSlot, PersonDraft, PersonId, PersonRecord, PictureFile,
+    Sex, Sosa, TreeViewSettings, WarningIndex,
 };
 use geneiced_i18n::{Localizer, msg};
 use geneiced_layout::{
@@ -529,7 +529,13 @@ pub struct TreeView {
 
 impl TreeView {
     /// The view of a tree that was just opened, showing its root person.
-    pub fn new(tree: &FamilyTree, settings: TreeViewSettings, pictures_dir: PathBuf) -> Self {
+    /// Data warnings check parents against `ages`.
+    pub fn new(
+        tree: &FamilyTree,
+        settings: TreeViewSettings,
+        pictures_dir: PathBuf,
+        ages: ParentAges,
+    ) -> Self {
         let mut view = Self {
             settings,
             selection: Selection {
@@ -558,7 +564,7 @@ impl TreeView {
             picture_target: None,
             index: NameIndex::new(tree),
             membership: Membership::new(tree),
-            warnings: WarningIndex::new(tree),
+            warnings: WarningIndex::new(tree, ages),
             duplicates: DuplicateIndex::new(tree),
             labels: Labels::default(),
             pictures: Pictures::new(),
@@ -1264,6 +1270,15 @@ impl TreeView {
             self.menu = None;
         }
         self.prepare_labels(tree, localizer);
+    }
+
+    /// Checks the data warnings again against new parent ages.
+    pub fn set_parent_ages(&mut self, tree: &FamilyTree, ages: ParentAges) {
+        if ages != self.warnings.ages() {
+            self.warnings.set_ages(tree, ages);
+            // The warning badges are drawn in the cached cells.
+            self.fan_cache.clear();
+        }
     }
 
     /// Texts depend on the language.

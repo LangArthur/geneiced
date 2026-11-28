@@ -54,4 +54,4 @@ pub use settings::{
 };
 pub use sosa::Sosa;
 pub use tree::{FamilyTree, ModelError, Sibling, TreeParts};
-pub use warnings::{Warning, WarningIndex};
+pub use warnings::{ParentAges, Warning, WarningIndex};

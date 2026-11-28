@@ -1,6 +1,6 @@
 //! Layout of the application: menu bar, navigation bar, pages and overlays.
 
-use geneiced_core::{Language, Settings, ThemePreference};
+use geneiced_core::{Language, ParentAges, Settings, ThemePreference};
 use geneiced_i18n::{Localizer, msg};
 use geneiced_storage::TreeState as StoredTreeState;
 use iced::widget::{
@@ -275,11 +275,47 @@ fn settings_page(app: &App) -> Element<'_, Message> {
     ]
     .spacing(6);
 
+    let (youngest, oldest) = app.parent_age_drafts();
+    let age_input = |label: String, draft: &str, is_oldest: bool| {
+        column![
+            text(label).size(13),
+            text_input("", draft)
+                .on_input(move |draft| Message::ParentAgeChanged {
+                    oldest: is_oldest,
+                    draft,
+                })
+                .padding(8)
+                .width(Length::Fixed(120.0)),
+        ]
+        .spacing(4)
+    };
+    let (young_range, old_range) = (ParentAges::YOUNGEST_RANGE, ParentAges::OLDEST_RANGE);
+    let parent_ages = column![
+        row![
+            age_input(l.text(msg::SETTINGS_PARENT_YOUNGEST), youngest, false),
+            age_input(l.text(msg::SETTINGS_PARENT_OLDEST), oldest, true),
+        ]
+        .spacing(16),
+        text(l.format(
+            msg::SETTINGS_PARENT_AGES_HELP,
+            &[
+                ("youngest_min", i64::from(*young_range.start()).into()),
+                ("youngest_max", i64::from(*young_range.end()).into()),
+                ("oldest_min", i64::from(*old_range.start()).into()),
+                ("oldest_max", i64::from(*old_range.end()).into()),
+            ],
+        ))
+        .size(13)
+        .style(theme::muted),
+    ]
+    .spacing(6);
+
     let page = column![
         text(l.text(msg::SETTINGS_TITLE)).size(28),
         section(l.text(msg::SETTINGS_LANGUAGE), languages.into()),
         section(l.text(msg::SETTINGS_THEME), themes.into()),
         section(l.text(msg::SETTINGS_UNDO_HISTORY), undo.into()),
+        section(l.text(msg::SETTINGS_PARENT_AGES), parent_ages.into()),
     ]
     .spacing(28)
     .max_width(640);

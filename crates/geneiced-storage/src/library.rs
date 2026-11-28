@@ -14,7 +14,9 @@
 use std::fmt;
 use std::path::{Path, PathBuf};
 
-use geneiced_core::{FamilyTree, Language, Person, Settings, ThemePreference, TreeSettings};
+use geneiced_core::{
+    FamilyTree, Language, ParentAges, Person, Settings, ThemePreference, TreeSettings,
+};
 use rusqlite::{Connection, OptionalExtension, params};
 use uuid::Uuid;
 
@@ -35,6 +37,8 @@ const PARTIAL_SUFFIX: &str = ".partial";
 const KEY_LANGUAGE: &str = "language";
 const KEY_THEME: &str = "theme";
 const KEY_UNDO_HISTORY_SIZE: &str = "undo_history_size";
+const KEY_PARENT_AGE_YOUNGEST: &str = "parent_age_youngest";
+const KEY_PARENT_AGE_OLDEST: &str = "parent_age_oldest";
 const KEY_LAST_TREE: &str = "last_tree";
 
 /// Identifies a tree of the library. It is also the name of its folder.
@@ -314,6 +318,20 @@ impl Library {
                 Err(_) => tracing::warn!(size, "ignoring invalid undo history size"),
             }
         }
+        let youngest = get_setting(&connection, KEY_PARENT_AGE_YOUNGEST)?;
+        let oldest = get_setting(&connection, KEY_PARENT_AGE_OLDEST)?;
+        if youngest.is_some() || oldest.is_some() {
+            let parse = |value: Option<String>, default: u32| {
+                value.map_or(Some(default), |value| value.parse().ok())
+            };
+            let ages = parse(youngest, settings.parent_ages.youngest())
+                .zip(parse(oldest, settings.parent_ages.oldest()))
+                .and_then(|(youngest, oldest)| ParentAges::new(youngest, oldest));
+            match ages {
+                Some(ages) => settings.parent_ages = ages,
+                None => tracing::warn!("ignoring invalid parent ages"),
+            }
+        }
         Ok(settings)
     }
 
@@ -331,6 +349,16 @@ impl Library {
             &transaction,
             KEY_UNDO_HISTORY_SIZE,
             &settings.undo_history_size().to_string(),
+        )?;
+        set_setting(
+            &transaction,
+            KEY_PARENT_AGE_YOUNGEST,
+            &settings.parent_ages.youngest().to_string(),
+        )?;
+        set_setting(
+            &transaction,
+            KEY_PARENT_AGE_OLDEST,
+            &settings.parent_ages.oldest().to_string(),
         )?;
         transaction.commit()?;
         Ok(())

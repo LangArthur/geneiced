@@ -27,7 +27,7 @@ use crate::relationship::ParentSlot;
 use crate::search::fold;
 use crate::sosa::Sosa;
 use crate::tree::FamilyTree;
-use crate::warnings::WarningIndex;
+use crate::warnings::{ParentAges, WarningIndex};
 
 /// Entries of each ranking.
 pub const TOP_ENTRIES: usize = 10;
@@ -50,22 +50,23 @@ pub struct Statistics {
 
 impl Statistics {
     /// The figures of the persons of the family tree; outside persons are
-    /// only counted ([`Overview::outside`]).
-    pub fn of(tree: &FamilyTree) -> Self {
+    /// only counted ([`Overview::outside`]). Data warnings check parents
+    /// against `ages`.
+    pub fn of(tree: &FamilyTree, ages: ParentAges) -> Self {
         let membership = Membership::new(tree);
         let outside = membership.outside_count();
         let mut statistics = match outside {
-            0 => Self::compute(tree),
-            _ => Self::compute(&family_part(tree, &membership)),
+            0 => Self::compute(tree, ages),
+            _ => Self::compute(&family_part(tree, &membership), ages),
         };
         statistics.overview.outside = outside;
         statistics
     }
 
-    fn compute(tree: &FamilyTree) -> Self {
+    fn compute(tree: &FamilyTree, ages: ParentAges) -> Self {
         Self {
             overview: Overview::of(tree),
-            quality: Quality::of(tree),
+            quality: Quality::of(tree, ages),
             generations: Generations::of(tree),
             life: LifeFigures::of(tree),
             rankings: Rankings::of(tree),
@@ -206,7 +207,7 @@ pub struct Quality {
 }
 
 impl Quality {
-    fn of(tree: &FamilyTree) -> Self {
+    fn of(tree: &FamilyTree, ages: ParentAges) -> Self {
         let dated = |person: PersonId, kind: EventKind| {
             tree.unique_event(person, kind)
                 .is_some_and(|event| !event.date.is_unknown())
@@ -216,7 +217,7 @@ impl Quality {
             with_death_date: 0,
             with_place: 0,
             with_source: 0,
-            with_warnings: WarningIndex::new(tree).len(),
+            with_warnings: WarningIndex::new(tree, ages).len(),
             suspected_duplicates: 0,
         };
         let duplicates = DuplicateIndex::new(tree);

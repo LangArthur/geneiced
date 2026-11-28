@@ -6,6 +6,7 @@ use std::collections::BTreeSet;
 use crate::event::EventKind;
 use crate::history::History;
 use crate::tree::FamilyTree;
+use crate::warnings::ParentAges;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum Language {
@@ -60,6 +61,8 @@ pub struct Settings {
     /// be detected.
     pub theme: Option<ThemePreference>,
     undo_history_size: usize,
+    /// The ages checked by the data warnings about parents.
+    pub parent_ages: ParentAges,
 }
 
 impl Settings {
@@ -70,6 +73,7 @@ impl Settings {
             language,
             theme: None,
             undo_history_size: History::DEFAULT_CAPACITY,
+            parent_ages: ParentAges::default(),
         }
     }
 

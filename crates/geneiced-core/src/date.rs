@@ -331,6 +331,19 @@ pub fn compare_chronologically(a: &Date, b: &Date) -> Ordering {
     }
 }
 
+/// The day number `years` years after the day number `day`, on the same
+/// day of the same month; 29 February gives 28 February of a common year.
+pub fn add_years(day: i64, years: u32) -> i64 {
+    let (year, month, day_of_month) = civil_from_days(day);
+    let year = i32::try_from(year + i64::from(years)).unwrap_or(i32::MAX);
+    let day_of_month = if month == 2 && day_of_month == 29 && !is_leap_year(year) {
+        28
+    } else {
+        day_of_month
+    };
+    days_from_civil(year, month, day_of_month)
+}
+
 pub fn is_leap_year(year: i32) -> bool {
     (year % 4 == 0 && year % 100 != 0) || year % 400 == 0
 }
@@ -439,6 +452,26 @@ mod tests {
         assert_eq!(days_from_civil(1969, 12, 31), -1);
         assert_eq!(days_from_civil(2000, 3, 1), 11_017);
         assert_eq!(days_from_civil(1, 1, 1), -719_162);
+    }
+
+    #[test]
+    fn years_are_added_on_the_calendar() {
+        assert_eq!(
+            add_years(days_from_civil(1800, 3, 10), 10),
+            days_from_civil(1810, 3, 10)
+        );
+        assert_eq!(
+            add_years(days_from_civil(1804, 2, 29), 1),
+            days_from_civil(1805, 2, 28)
+        );
+        assert_eq!(
+            add_years(days_from_civil(1804, 2, 29), 4),
+            days_from_civil(1808, 2, 29)
+        );
+        assert_eq!(
+            add_years(days_from_civil(1999, 12, 31), 0),
+            days_from_civil(1999, 12, 31)
+        );
     }
 
     #[test]

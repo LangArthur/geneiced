@@ -3,7 +3,9 @@
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use geneiced_core::{Applied, Document, Language, Settings, ThemePreference, TreeSettings};
+use geneiced_core::{
+    Applied, Document, Language, ParentAges, Settings, ThemePreference, TreeSettings,
+};
 use geneiced_i18n::{Arg, Localizer, MessageId, msg};
 use geneiced_storage::{Autosaver, Library, OpenedTree, StorageError, TreeId, TreeSummary};
 use iced::{Subscription, Task, Theme, event, keyboard, mouse, system, time, widget, window};
@@ -202,6 +204,11 @@ pub enum Message {
     LanguageSelected(Language),
     ThemeSelected(ThemePreference),
     UndoHistorySizeChanged(String),
+    /// The youngest (`false`) or oldest (`true`) parent age was typed.
+    ParentAgeChanged {
+        oldest: bool,
+        draft: String,
+    },
     SettingsSaved(Result<(), Arc<StorageError>>),
     Shortcut(Shortcut),
     /// A mouse button was pressed anywhere in the window.
@@ -227,6 +234,8 @@ pub struct App {
     /// Closing was requested once while changes could not be saved.
     close_warned: bool,
     undo_history_size_draft: String,
+    /// The youngest and oldest parent ages as typed.
+    parent_age_drafts: (String, String),
     settings_saves: SettingsSaves,
 }
 
@@ -303,6 +312,10 @@ impl App {
             theme: theme::theme(settings.theme.unwrap_or(ThemePreference::Light)),
             localizer: Localizer::new(settings.language),
             undo_history_size_draft: settings.undo_history_size().to_string(),
+            parent_age_drafts: (
+                settings.parent_ages.youngest().to_string(),
+                settings.parent_ages.oldest().to_string(),
+            ),
             settings,
             system_theme: None,
             page: Page::FamilyTree,
@@ -365,6 +378,11 @@ impl App {
         &self.undo_history_size_draft
     }
 
+    /// The youngest and oldest parent ages as typed.
+    pub fn parent_age_drafts(&self) -> (&str, &str) {
+        (&self.parent_age_drafts.0, &self.parent_age_drafts.1)
+    }
+
     /// The theme actually applied: the chosen one, else the operating
     /// system's, else light.
     pub fn effective_theme(&self) -> ThemePreference {
@@ -419,7 +437,9 @@ impl App {
             let document = &workspace.document;
             match self.page {
                 Page::Timeline => workspace.timeline.refresh(document, &self.localizer),
-                Page::Statistics => workspace.statistics.refresh(document),
+                Page::Statistics => workspace
+                    .statistics
+                    .refresh(document, self.settings.parent_ages),
                 Page::Relationship => workspace.kinship.refresh(document, &self.localizer),
                 Page::Export => workspace.export.refresh(document),
                 Page::FamilyTree | Page::OutsidePersons | Page::Settings => {}
@@ -666,6 +686,34 @@ impl App {
                     _ => Task::none(),
                 }
             }
+            Message::ParentAgeChanged { oldest, draft } => {
+                let draft: String = draft.chars().filter(char::is_ascii_digit).take(3).collect();
+                if oldest {
+                    self.parent_age_drafts.1 = draft;
+                } else {
+                    self.parent_age_drafts.0 = draft;
+                }
+                // Both ages are kept as long as the pair is not valid.
+                let ages = self
+                    .parent_age_drafts
+                    .0
+                    .parse()
+                    .ok()
+                    .zip(self.parent_age_drafts.1.parse().ok())
+                    .and_then(|(youngest, oldest)| ParentAges::new(youngest, oldest));
+                match ages {
+                    Some(ages) if ages != self.settings.parent_ages => {
+                        self.settings.parent_ages = ages;
+                        if let TreeState::Open(workspace) = &mut self.tree {
+                            workspace
+                                .view
+                                .set_parent_ages(workspace.document.tree(), ages);
+                        }
+                        self.save_settings()
+                    }
+                    _ => Task::none(),
+                }
+            }
             Message::SettingsSaved(result) => {
                 if let Err(error) = result {
                     self.notify_error(msg::NOTIFY_SETTINGS_FAILED, &error);
@@ -743,8 +791,12 @@ impl App {
             Ok(opened) => {
                 let name = opened.tree.name().to_owned();
                 let export = ExportView::new(opened.pictures_dir.clone());
-                let view =
-                    TreeView::new(&opened.tree, opened.settings.tree_view, opened.pictures_dir);
+                let view = TreeView::new(
+                    &opened.tree,
+                    opened.settings.tree_view,
+                    opened.pictures_dir,
+                    self.settings.parent_ages,
+                );
                 let mut timeline_settings = opened.settings.timeline;
                 // Identifiers of removed custom types may be reused by now.
                 let pruned = timeline_settings.retain_existing(&opened.tree);
@@ -1254,6 +1306,34 @@ mod tests {
         // Saving it is covered by the storage tests; the pick list draws
         // its own label, which the simulator cannot find.
         assert_eq!(workspace.view.settings().max_generations(), Some(4));
+    }
+
+    #[test]
+    fn parent_ages_accept_only_valid_pairs() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut app, _) = start(dir.path());
+        let _ = app.update(Message::Navigate(Page::Settings));
+        assert!(shows(&app, "Ages of parents"));
+        assert_eq!(app.parent_age_drafts(), ("10", "80"));
+        let age = |app: &mut App, oldest: bool, draft: &str| {
+            let _ = app.update(Message::ParentAgeChanged {
+                oldest,
+                draft: draft.into(),
+            });
+        };
+        age(&mut app, true, "9x5");
+        assert_eq!(app.parent_age_drafts(), ("10", "95"));
+        assert_eq!(app.settings().parent_ages, ParentAges::new(10, 95).unwrap());
+        // Out of range, or not below the oldest: the settings keep the last
+        // valid pair while the typed text stays.
+        age(&mut app, false, "0");
+        assert_eq!(app.parent_age_drafts(), ("0", "95"));
+        assert_eq!(app.settings().parent_ages.youngest(), 10);
+        age(&mut app, true, "15");
+        age(&mut app, false, "16");
+        assert_eq!(app.settings().parent_ages, ParentAges::new(10, 95).unwrap());
+        age(&mut app, true, "60");
+        assert_eq!(app.settings().parent_ages, ParentAges::new(16, 60).unwrap());
     }
 
     #[test]

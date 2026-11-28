@@ -137,6 +137,42 @@ pub fn warning_text(l: &Localizer, tree: &FamilyTree, warning: Warning) -> Strin
             msg::WARNING_PARENT_BORN_AFTER,
             &[("name", person_name(id).into())],
         ),
+        Warning::TooYoungAtBirthOf { child, youngest } => l.format(
+            msg::WARNING_TOO_YOUNG_AT_BIRTH,
+            &[
+                ("name", person_name(child).into()),
+                ("age", i64::from(youngest).into()),
+            ],
+        ),
+        Warning::TooOldAtBirthOf { child, oldest } => l.format(
+            msg::WARNING_TOO_OLD_AT_BIRTH,
+            &[
+                ("name", person_name(child).into()),
+                ("age", i64::from(oldest).into()),
+            ],
+        ),
+        Warning::ParentTooYoung { parent, youngest } => l.format(
+            msg::WARNING_PARENT_TOO_YOUNG,
+            &[
+                ("name", person_name(parent).into()),
+                ("age", i64::from(youngest).into()),
+            ],
+        ),
+        Warning::ParentTooOld { parent, oldest } => l.format(
+            msg::WARNING_PARENT_TOO_OLD,
+            &[
+                ("name", person_name(parent).into()),
+                ("age", i64::from(oldest).into()),
+            ],
+        ),
+        Warning::DiedBeforeBirthOf(id) => l.format(
+            msg::WARNING_DIED_BEFORE_CHILD,
+            &[("name", person_name(id).into())],
+        ),
+        Warning::ParentDiedBefore(id) => l.format(
+            msg::WARNING_PARENT_DIED_BEFORE,
+            &[("name", person_name(id).into())],
+        ),
     }
 }
 
