@@ -949,6 +949,7 @@ impl Fixture {
                 localizer: &self.localizer,
                 warnings: &view.warnings,
                 duplicates: &view.duplicates,
+                completeness: &view.completeness,
                 cache: &view.fan_cache,
             },
             revision: view.revision,

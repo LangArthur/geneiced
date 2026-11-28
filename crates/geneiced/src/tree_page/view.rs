@@ -229,6 +229,7 @@ fn body<'a>(page: &'a TreeView, tree: &'a FamilyTree, l: &'a Localizer) -> Eleme
                 localizer: l,
                 warnings: &page.warnings,
                 duplicates: &page.duplicates,
+                completeness: &page.completeness,
                 cache: &page.fan_cache,
             };
             // The painter draws, the canvas over it handles the pointer.

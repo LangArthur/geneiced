@@ -19,7 +19,9 @@ use std::collections::hash_map::Entry;
 use std::fmt;
 use std::time::{Duration, Instant};
 
-use geneiced_core::{DuplicateIndex, EventKind, FamilyTree, PersonId, Sex, WarningIndex};
+use geneiced_core::{
+    CompletenessIndex, DuplicateIndex, EventKind, FamilyTree, PersonId, Sex, WarningIndex,
+};
 use geneiced_i18n::{Localizer, msg};
 use geneiced_layout::fan_chart::polar;
 use geneiced_layout::{Camera, Cell, FanHit, FanLayout, FanNode, LabelBox, NodeId, Rect};
@@ -35,7 +37,9 @@ use iced::{
     Vector, alignment, mouse, window,
 };
 
-use super::canvas::{draw_duplicate_badge, draw_pill, draw_warning_badge, zoom_message};
+use super::canvas::{
+    draw_complete_check, draw_duplicate_badge, draw_pill, draw_warning_badge, zoom_message,
+};
 use super::labels::{BOLD, fit};
 use super::{Message, layout_size};
 use crate::click::PendingClick;
@@ -57,6 +61,8 @@ mod metrics {
     pub const EMPTY_OUTLINE: f32 = 1.5;
     pub const SELECTED_RING: f32 = 4.0;
     pub const BADGE: f32 = 18.0;
+    /// The check of a complete card.
+    pub const CHECK: f32 = 13.0;
     pub const MARKER_WIDTH: f32 = 40.0;
     pub const MARKER_HEIGHT: f32 = 16.0;
     pub const MARKER_TEXT: f32 = 10.0;
@@ -88,6 +94,7 @@ pub struct FanScene<'a> {
     pub localizer: &'a Localizer,
     pub warnings: &'a WarningIndex,
     pub duplicates: &'a DuplicateIndex,
+    pub completeness: &'a CompletenessIndex,
     pub cache: &'a FanCache,
 }
 
@@ -112,6 +119,7 @@ impl FanScene<'_> {
             MarkFlags {
                 warning: self.warnings.has_warnings(node.person),
                 duplicate: self.duplicates.is_suspected(self.tree, node.person),
+                complete: self.completeness.is_complete(node.person),
                 repeated: !self.layout.occurrences(node.person).is_empty(),
             },
         );
@@ -198,37 +206,43 @@ impl Tier {
 struct MarkFlags {
     warning: bool,
     duplicate: bool,
+    /// The person's card is complete.
+    complete: bool,
     repeated: bool,
 }
 
-/// The warning and duplicate badges and the repeated-node marker, stacked at
-/// the end of the texts, in the label box's own coordinates.
+/// The warning and duplicate badges, the check of a complete card and the
+/// repeated-node marker, stacked at the end of the texts, in the label box's
+/// own coordinates.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 struct Marks {
     /// Length kept for the marks at the end of the label box.
     strip: f32,
     warning: Option<Rect>,
     duplicate: Option<Rect>,
+    complete: Option<Rect>,
     marker: Option<Rect>,
 }
 
 impl Marks {
     fn place(label: &LabelBox, tier: Tier, flags: MarkFlags) -> Marks {
-        if matches!(tier, Tier::Name(_)) || !(flags.warning || flags.duplicate || flags.repeated) {
+        // Each mark present, as its width and height.
+        let sizes = [
+            flags.warning.then_some((metrics::BADGE, metrics::BADGE)),
+            flags.duplicate.then_some((metrics::BADGE, metrics::BADGE)),
+            flags.complete.then_some((metrics::CHECK, metrics::CHECK)),
+            flags
+                .repeated
+                .then_some((metrics::MARKER_WIDTH, metrics::MARKER_HEIGHT)),
+        ];
+        let present = || sizes.iter().flatten();
+        if matches!(tier, Tier::Name(_)) || present().next().is_none() {
             return Marks::default();
         }
-        let width = if flags.repeated {
-            metrics::MARKER_WIDTH
-        } else {
-            metrics::BADGE
-        };
-        let heights = [
-            flags.warning.then_some(metrics::BADGE),
-            flags.duplicate.then_some(metrics::BADGE),
-            flags.repeated.then_some(metrics::MARKER_HEIGHT),
-        ];
-        let count = heights.iter().flatten().count() as f32;
-        let height = heights.iter().flatten().sum::<f32>() + (count - 1.0) * metrics::GAP;
+        let width = present().map(|(width, _)| *width).fold(0.0, f32::max);
+        let count = present().count() as f32;
+        let height =
+            present().map(|(_, height)| *height).sum::<f32>() + (count - 1.0) * metrics::GAP;
         if height > label.thickness || 2.0 * width > label.length {
             return Marks::default();
         }
@@ -249,6 +263,7 @@ impl Marks {
         let duplicate = flags
             .duplicate
             .then(|| next(metrics::BADGE, metrics::BADGE));
+        let complete = flags.complete.then(|| next(metrics::CHECK, metrics::CHECK));
         let marker = flags
             .repeated
             .then(|| next(metrics::MARKER_WIDTH, metrics::MARKER_HEIGHT));
@@ -256,6 +271,7 @@ impl Marks {
             strip: width + metrics::GAP,
             warning,
             duplicate,
+            complete,
             marker,
         }
     }
@@ -542,6 +558,9 @@ fn draw_label_into(
             }
             if let Some(rect) = marks.duplicate {
                 draw_duplicate_badge(frame, Point::new(rect.x, rect.y), rect.width, colors);
+            }
+            if let Some(rect) = marks.complete {
+                draw_complete_check(frame, Point::new(rect.x, rect.y), rect.width, colors);
             }
             if let (Some(rect), Some(occurrence)) = (marks.marker, &occurrence) {
                 draw_pill(
@@ -977,16 +996,20 @@ mod tests {
         let all = MarkFlags {
             warning: true,
             duplicate: true,
+            complete: true,
             repeated: true,
         };
         let marks = Marks::place(&label, Tier::Full, all);
-        let (warning, duplicate, marker) = (
+        let (warning, duplicate, complete, marker) = (
             marks.warning.unwrap(),
             marks.duplicate.unwrap(),
+            marks.complete.unwrap(),
             marks.marker.unwrap(),
         );
-        assert!(warning.bottom() <= duplicate.y && duplicate.bottom() <= marker.y);
-        for rect in [warning, duplicate, marker] {
+        assert!(warning.bottom() <= duplicate.y && duplicate.bottom() <= complete.y);
+        assert!(complete.bottom() <= marker.y);
+        assert_eq!(complete.width, metrics::CHECK);
+        for rect in [warning, duplicate, complete, marker] {
             assert!(rect.right() <= label.length / 2.0 + 1e-3);
             assert!(rect.x >= label.length / 2.0 - marks.strip);
             assert!(rect.y >= -label.thickness / 2.0 && rect.bottom() <= label.thickness / 2.0);
@@ -1005,6 +1028,17 @@ mod tests {
         );
         assert_eq!(badge.strip, metrics::BADGE + metrics::GAP);
         assert!(badge.duplicate.is_none() && badge.marker.is_none());
+        // The check alone takes its own width.
+        let check = Marks::place(
+            &label,
+            Tier::Full,
+            MarkFlags {
+                complete: true,
+                ..MarkFlags::default()
+            },
+        );
+        assert_eq!(check.strip, metrics::CHECK + metrics::GAP);
+        assert!(check.complete.is_some() && check.warning.is_none());
         assert_eq!(
             Marks::place(&label, Tier::Full, MarkFlags::default()),
             Marks::default()
