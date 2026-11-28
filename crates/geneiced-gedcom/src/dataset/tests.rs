@@ -84,6 +84,7 @@ fn a_tree_is_written_whole() {
 1 WIFE @I3@
 1 CHIL @I1@
 1 MARR
+2 TYPE Civil
 2 DATE ABT 1945
 2 ASSO @I4@
 3 ROLE OTHER
@@ -94,6 +95,7 @@ fn a_tree_is_written_whole() {
 0 @F3@ FAM
 1 HUSB @I2@
 1 MARR
+2 TYPE Religious
 2 DATE BEF 1940
 0 @S1@ SOUR
 1 TITL Civil register

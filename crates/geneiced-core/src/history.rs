@@ -11,6 +11,8 @@ pub enum CommandKind {
     AddParent,
     AddChild,
     AddOutsidePerson,
+    /// A new person as the partner of a marriage.
+    AddSpouse,
     DeletePersons,
     EditPerson,
     AddEvent,

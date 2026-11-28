@@ -13,7 +13,7 @@ use geneiced_core::edit::{
 use geneiced_core::generator::{GeneratorConfig, generate};
 use geneiced_core::merge::{plan_mark_distinct, plan_merge};
 use geneiced_core::{
-    Change, Date, Document, Event, EventKind, EventPlace, EventRef, EventTypeId, Family,
+    Ceremony, Change, Date, Document, Event, EventKind, EventPlace, EventRef, EventTypeId, Family,
     FamilyTree, History, KindInput, Language, Operation, ParentSlot, Participants, Person,
     PersonDraft, PersonId, Place, PlaceInput, Settings, Sex, ThemePreference, TreeSettings,
 };
@@ -158,6 +158,7 @@ fn autosaved_changes_survive_reopening() {
     let marriage = Event {
         date: "BET 1910 AND 1912".parse().unwrap(),
         place: Some(EventPlace::FreeText("at sea".into())),
+        ceremony: Some(Ceremony::Religious),
         ..Event::new(
             tree.new_event_id(),
             EventKind::Marriage,

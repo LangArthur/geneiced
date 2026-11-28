@@ -5,18 +5,20 @@
 //! the card closes; each saved field is one [`Change`]. Dates are typed as a
 //! qualifier and one or two numeric dates; places are picked among the
 //! places of the tree, created, or kept as free text. The other persons of
-//! an event are listed by name; a link opens a search adding one.
+//! an event are listed by name; a link opens a search adding one. The
+//! partner of a marriage is shown the same way, a search choosing them when
+//! the marriage has none.
 
 use std::fmt;
 
 use geneiced_core::date_input::{self, DateInputError, DateMode};
 use geneiced_core::search::fold;
 use geneiced_core::{
-    Change, CustomEventType, Date, Event, EventId, EventKind, EventPlace, EventRef, FamilyTree,
-    KindInput, LifeEntry, NameIndex, PersonDraft, PersonId, PersonRecord, Place, PlaceId,
-    PlaceInput, Sex,
+    Ceremony, Change, CustomEventType, Date, Event, EventId, EventKind, EventPlace, EventRef,
+    FamilyTree, KindInput, LifeEntry, NameIndex, PersonDraft, PersonId, PersonRecord, Place,
+    PlaceId, PlaceInput, Sex,
 };
-use geneiced_i18n::{Localizer, msg};
+use geneiced_i18n::{Localizer, MessageId, msg};
 use iced::widget::{
     Column, Id, button, column, container, mouse_area, row, rule, space, text, text_editor,
     text_input, tooltip,
@@ -31,7 +33,8 @@ use crate::theme;
 
 /// Place suggestions listed under a place being typed.
 const MAX_PLACE_SUGGESTIONS: usize = 6;
-/// Persons listed under the search adding a person to an event.
+/// Persons listed under the search adding a person to an event, or choosing
+/// the partner of a marriage.
 const MAX_PERSON_SUGGESTIONS: usize = 6;
 const NOTES_HEIGHT: f32 = 96.0;
 
@@ -55,6 +58,8 @@ pub enum Field {
     NewType(Option<EventId>),
     /// The search of a person to add to the other persons of an event.
     Person(EventRef),
+    /// The search choosing the partner of a marriage.
+    Partner(EventId),
 }
 
 impl Field {
@@ -81,7 +86,14 @@ impl Field {
             Field::NewType(None) => "new-type".to_owned(),
             Field::NewType(Some(id)) => format!("type-{}", id.raw()),
             Field::Person(target) => format!("person-{}", event(target)),
+            Field::Partner(id) => format!("partner-event-{}", id.raw()),
         }
+    }
+
+    /// Whether the field is the search of a person (an other person or a
+    /// partner).
+    fn is_person_search(self) -> bool {
+        matches!(self, Field::Person(_) | Field::Partner(_))
     }
 
     /// Identifier of the field's input.
@@ -121,7 +133,15 @@ pub enum EditorMessage {
     Suggestion(EventRef, PlaceInput),
     /// A type was chosen for an event, or for the event to add (`None`).
     Type(Option<EventId>, TypeChoice),
+    /// The partner of a marriage was chosen in its search (`Some`) or
+    /// removed (`None`).
     Partner(EventId, Option<PersonId>),
+    /// The link opening the search choosing the partner of a marriage.
+    OpenPartnerSearch(EventId),
+    /// The "New person…" entry of the search of a partner: the owner of the
+    /// editor opens the form of the new spouse.
+    NewPartner(EventId),
+    Ceremony(EventId, Option<Ceremony>),
     /// The link opening the search of a person to add to an event.
     OpenPersonSearch(EventRef),
     /// A person found by the search of an event was chosen.
@@ -184,6 +204,62 @@ impl<'a> Lookup<'a> {
                 person != record.person.id && !event.is_some_and(|event| event.involves(person))
             })
             .persons
+    }
+
+    /// The partners of the record's person, the latest first: for a draft,
+    /// the persons of the tree it will be a partner of.
+    fn known_partners(&self, record: &PersonRecord) -> Vec<PersonId> {
+        match self.draft {
+            Some(draft) => draft.partners().to_vec(),
+            None => self.tree.partners_by_recency(record.person.id),
+        }
+    }
+
+    /// The persons who can become the partner of the marriage `id`: when
+    /// nothing is typed, the known partners, the latest first; else the
+    /// persons matching `query`, the known partners first. The person and
+    /// the current partner are left out.
+    fn partners_for(&self, record: &PersonRecord, id: EventId, query: &str) -> Vec<PersonId> {
+        let owner = record.person.id;
+        let current = record
+            .event(EventRef::Event(id))
+            .and_then(|event| event.participants.others(owner).next());
+        let allowed = |person: PersonId| person != owner && Some(person) != current;
+        let known = self.known_partners(record);
+        if query.trim().is_empty() {
+            return known
+                .into_iter()
+                .filter(|person| allowed(*person))
+                .take(MAX_PERSON_SUGGESTIONS)
+                .collect();
+        }
+        let mut found = self
+            .names
+            .search_where(query, MAX_PERSON_SUGGESTIONS, |person| {
+                allowed(person) && known.contains(&person)
+            })
+            .persons;
+        found.extend(
+            self.names
+                .search_where(query, MAX_PERSON_SUGGESTIONS, |person| {
+                    allowed(person) && !known.contains(&person)
+                })
+                .persons,
+        );
+        found.truncate(MAX_PERSON_SUGGESTIONS);
+        found
+    }
+
+    /// Whether the search of a partner ends with "New person…": not in a
+    /// form, whose own person is not saved yet.
+    fn offers_new_person(&self) -> bool {
+        self.draft.is_none()
+    }
+
+    /// The number of entries listed under the search of the partner of the
+    /// marriage `id`, "New person…" included.
+    fn partner_entries(&self, record: &PersonRecord, id: EventId, query: &str) -> usize {
+        self.partners_for(record, id, query).len() + usize::from(self.offers_new_person())
     }
 
     pub fn place_name(&self, place: &EventPlace) -> String {
@@ -276,6 +352,9 @@ pub struct EditorOutput {
     pub choose_picture: bool,
     /// An input to focus.
     pub focus: Option<Id>,
+    /// The marriage whose "New person…" entry was chosen: its owner opens
+    /// the form of the new spouse.
+    pub new_partner: Option<EventId>,
 }
 
 impl EditorOutput {
@@ -296,8 +375,9 @@ pub struct Editor {
     highlighted: usize,
     /// The type list whose "Other…" entry was chosen.
     naming_type: Option<Option<EventId>>,
-    /// The event whose search of a person to add is open.
-    adding_person: Option<EventRef>,
+    /// The open search of a person ([`Field::Person`] or
+    /// [`Field::Partner`]).
+    person_search: Option<Field>,
     /// The field whose suggestions are under the pointer: a press there
     /// takes the focus away from the field without leaving it, since the
     /// suggestion is chosen when the button is released.
@@ -312,7 +392,7 @@ impl Editor {
             error: None,
             highlighted: 0,
             naming_type: None,
-            adding_person: None,
+            person_search: None,
             pointer_on_suggestions: None,
             notes: text_editor::Content::with_text(&record.person.notes),
         }
@@ -330,24 +410,37 @@ impl Editor {
         {
             self.notes = text_editor::Content::with_text(&record.person.notes);
         }
-        // The search of an event that is gone closes.
-        if let Some(target @ EventRef::Event(_)) = self.adding_person
-            && record.event(target).is_none()
-        {
+        // The search of an event that is gone closes, and so does the search
+        // of a partner once the event has one or is no longer a marriage.
+        let stale = match self.person_search {
+            Some(Field::Person(target @ EventRef::Event(_))) => record.event(target).is_none(),
+            Some(Field::Partner(id)) => record.event(EventRef::Event(id)).is_none_or(|event| {
+                !event.kind.allows_several() || !event.participants.is_only(record.person.id)
+            }),
+            _ => false,
+        };
+        if stale {
             self.close_person_search();
         }
     }
 
-    /// Closes the search of a person to add to an event, adding nobody.
-    /// Returns `false` when no search is open.
+    /// Closes the search of a person (to add to an event, or the partner of
+    /// a marriage), choosing nobody. Returns `false` when no search is open.
     pub fn close_person_search(&mut self) -> bool {
-        let Some(target) = self.adding_person.take() else {
+        let Some(field) = self.person_search.take() else {
             return false;
         };
-        if self.editing() == Some(Field::Person(target)) {
+        if self.editing() == Some(field) {
             self.draft = None;
         }
         true
+    }
+
+    /// Closes the search of a person in `field`, if it is the one open.
+    fn close_search_of(&mut self, field: Field) {
+        if self.person_search == Some(field) {
+            self.close_person_search();
+        }
     }
 
     /// A task checking whether the field being typed still has the focus;
@@ -408,8 +501,8 @@ impl Editor {
         match message {
             EditorMessage::Input(field, text) => {
                 self.switch_to(field, record, lookup, &mut output);
-                if let Field::Person(target) = field {
-                    self.adding_person = Some(target);
+                if field.is_person_search() {
+                    self.person_search = Some(field);
                 }
                 if let Some(draft) = &mut self.draft {
                     draft.text = text;
@@ -444,6 +537,25 @@ impl Editor {
                         output.changes.push(Change::AddAssociate(target, *person));
                     }
                     if close {
+                        self.close_person_search();
+                    }
+                }
+            }
+            EditorMessage::Submit(Field::Partner(id)) => {
+                // Enter chooses the highlighted entry; with none listed, an
+                // empty search closes.
+                if let Some(draft) = self.draft_of(Field::Partner(id)) {
+                    let found = lookup.partners_for(record, id, &draft.text);
+                    let count = lookup.partner_entries(record, id, &draft.text);
+                    let empty = draft.text.trim().is_empty();
+                    let index = self.highlighted.min(count.saturating_sub(1));
+                    if let Some(person) = found.get(index) {
+                        output.changes.push(Change::Partner(id, Some(*person)));
+                        self.close_person_search();
+                    } else if count > 0 {
+                        output.new_partner = Some(id);
+                        self.close_person_search();
+                    } else if empty {
                         self.close_person_search();
                     }
                 }
@@ -508,14 +620,30 @@ impl Editor {
                 output.focus = Some(Field::NewType(target).id());
             }
             EditorMessage::Partner(id, partner) => {
-                output.changes.extend(self.commit(record, lookup));
+                let field = Field::Partner(id);
+                if self.editing() != Some(field) {
+                    output.changes.extend(self.commit(record, lookup));
+                }
+                self.close_search_of(field);
                 output.changes.push(Change::Partner(id, partner));
             }
+            EditorMessage::OpenPartnerSearch(id) => {
+                self.open_person_search(Field::Partner(id), record, lookup, &mut output);
+            }
+            EditorMessage::NewPartner(id) => {
+                let field = Field::Partner(id);
+                if self.editing() != Some(field) {
+                    output.changes.extend(self.commit(record, lookup));
+                }
+                self.close_search_of(field);
+                output.new_partner = Some(id);
+            }
+            EditorMessage::Ceremony(id, ceremony) => {
+                output.changes.extend(self.commit(record, lookup));
+                output.changes.push(Change::Ceremony(id, ceremony));
+            }
             EditorMessage::OpenPersonSearch(target) => {
-                let field = Field::Person(target);
-                self.switch_to(field, record, lookup, &mut output);
-                self.adding_person = Some(target);
-                output.focus = Some(field.id());
+                self.open_person_search(Field::Person(target), record, lookup, &mut output);
             }
             EditorMessage::AddAssociate(target, person) => {
                 if self.editing() != Some(Field::Person(target)) {
@@ -538,12 +666,14 @@ impl Editor {
                 }
             }
             EditorMessage::RemoveEvent(target) => {
+                let id = event_id(target);
                 let about_it = self.draft.as_ref().is_some_and(|draft| {
                     matches!(draft.field,
                         Field::Date(t) | Field::Place(t) | Field::Description(t)
                         | Field::Source(t) | Field::Person(t)
                         if t == target)
-                        || draft.field == Field::NewType(event_id(target))
+                        || draft.field == Field::NewType(id)
+                        || matches!(draft.field, Field::Partner(event) if Some(event) == id)
                 });
                 if about_it {
                     self.draft = None;
@@ -551,8 +681,9 @@ impl Editor {
                 } else {
                     output.changes.extend(self.commit(record, lookup));
                 }
-                if self.adding_person == Some(target) {
-                    self.adding_person = None;
+                self.close_search_of(Field::Person(target));
+                if let Some(id) = id {
+                    self.close_search_of(Field::Partner(id));
                 }
                 output.changes.push(Change::RemoveEvent(target));
             }
@@ -573,6 +704,19 @@ impl Editor {
             }
         }
         output
+    }
+
+    /// Opens the search of a person in `field` and focuses it.
+    fn open_person_search(
+        &mut self,
+        field: Field,
+        record: &PersonRecord,
+        lookup: Lookup<'_>,
+        output: &mut EditorOutput,
+    ) {
+        self.switch_to(field, record, lookup, output);
+        self.person_search = Some(field);
+        output.focus = Some(field.id());
     }
 
     /// Starts typing in `field`, saving the field typed before.
@@ -654,10 +798,10 @@ impl Editor {
                     .map_or(PlaceInput::None, Suggestion::input);
                 Change::Place(target, input)
             }
-            // A search left unfinished adds nobody, and closes.
-            Field::Person(target) => {
-                if self.adding_person == Some(target) {
-                    self.adding_person = None;
+            // A search left unfinished chooses nobody, and closes.
+            Field::Person(_) | Field::Partner(_) => {
+                if self.person_search == Some(draft.field) {
+                    self.person_search = None;
                 }
                 return None;
             }
@@ -696,6 +840,7 @@ fn suggestion_count(draft: &Draft, record: &PersonRecord, lookup: Lookup<'_>) ->
     match draft.field {
         Field::Place(_) => suggestions(&lookup.places(), &draft.text).len(),
         Field::Person(target) => lookup.persons_for(record, target, &draft.text).len(),
+        Field::Partner(id) => lookup.partner_entries(record, id, &draft.text),
         _ => 0,
     }
 }
@@ -757,8 +902,6 @@ pub struct Fields<'a> {
     pub record: &'a PersonRecord,
     pub lookup: Lookup<'a>,
     pub l: &'a Localizer,
-    /// Persons who can share an event with this person.
-    pub partners: Vec<PersonId>,
 }
 
 pub fn label<'a, M: 'a>(content: String) -> Element<'a, M> {
@@ -1111,7 +1254,7 @@ impl<'a> Fields<'a> {
         }
         content = content.push(self.date(target)).push(self.place(target));
         if event.kind == EventKind::Marriage {
-            content = content.push(self.partner(event));
+            content = content.push(self.partner(event)).push(self.ceremony(event));
         }
         content
             .push(self.persons(target))
@@ -1119,42 +1262,139 @@ impl<'a> Fields<'a> {
             .into()
     }
 
+    fn name(&self, person: PersonId) -> String {
+        self.lookup.tree.person(person).map_or_else(
+            || self.l.text(msg::UNKNOWN),
+            |person| self.l.person_name(person),
+        )
+    }
+
+    /// A person of an event: their name (a link to them, except in a form)
+    /// and a "×" button sending `remove`, with the tooltip `remove_label`.
+    fn person_row(
+        &self,
+        person: PersonId,
+        remove: EditorMessage,
+        remove_label: MessageId,
+    ) -> Element<'a, EditorMessage> {
+        let shown: Element<'a, EditorMessage> = if self.lookup.draft.is_none() {
+            button(text(self.name(person)).size(14))
+                .padding([1, 4])
+                .style(theme::link)
+                .on_press(EditorMessage::ShowPerson(person))
+                .into()
+        } else {
+            // Leaving the form would lose the new person.
+            container(text(self.name(person)).size(14))
+                .padding([1, 4])
+                .into()
+        };
+        row![
+            shown,
+            space::horizontal(),
+            tooltip(
+                button(text("×").size(14))
+                    .padding([0, 6])
+                    .style(theme::link)
+                    .on_press(remove),
+                container(text(self.l.text(remove_label)).size(13))
+                    .padding(6)
+                    .style(theme::panel),
+                tooltip::Position::Top,
+            ),
+        ]
+        .align_y(Alignment::Center)
+        .into()
+    }
+
+    /// The partner of a marriage: their name with a button removing them;
+    /// without one, a link opening the search that chooses them, or the
+    /// search itself: the known partners, then the matches of the typed
+    /// name, then "New person…" (except in a form).
     fn partner(&self, event: &Event) -> Element<'a, EditorMessage> {
         let l = self.l;
-        let owner = self.record.person.id;
-        let current_partner = event.participants.others(owner).next();
-        let mut candidates: Vec<PersonId> = self.partners.clone();
-        if let Some(partner) = current_partner
-            && !candidates.contains(&partner)
-        {
-            candidates.push(partner);
+        let id = event.id;
+        let mut content = column![label(l.text(msg::EVENT_FIELD_PARTNER))].spacing(2);
+        if let Some(partner) = event.participants.others(self.record.person.id).next() {
+            return content
+                .push(self.person_row(
+                    partner,
+                    EditorMessage::Partner(id, None),
+                    msg::EVENT_REMOVE_PARTNER,
+                ))
+                .into();
         }
-        let mut choices = vec![Choice {
-            value: None,
-            label: l.text(msg::EVENT_PARTNER_NONE),
-        }];
-        choices.extend(candidates.into_iter().map(|partner| {
-            Choice {
-                value: Some(partner),
-                label: self
-                    .lookup
-                    .tree
-                    .person(partner)
-                    .map_or_else(|| l.text(msg::UNKNOWN), |person| l.person_name(person)),
-            }
-        }));
+        let field = Field::Partner(id);
+        if self.editor.person_search != Some(field) {
+            return content
+                .push(
+                    button(text(l.text(msg::EVENT_CHOOSE_PARTNER)).size(13))
+                        .padding([2, 4])
+                        .style(theme::link)
+                        .on_press(EditorMessage::OpenPartnerSearch(id)),
+                )
+                .into();
+        }
+        content = content.push(self.input(
+            field,
+            String::new(),
+            l.text(msg::EVENT_PERSON_SEARCH_PLACEHOLDER),
+        ));
+        let query = self
+            .draft_for(field)
+            .map_or("", |draft| draft.text.as_str());
+        let found = self.lookup.partners_for(self.record, id, query);
+        let highlighted = self.editor.highlighted;
+        let mut entries =
+            found
+                .iter()
+                .enumerate()
+                .fold(Column::new().spacing(1), |entries, (index, person)| {
+                    entries.push(
+                        button(text(self.name(*person)).size(13))
+                            .width(Length::Fill)
+                            .padding([3, 8])
+                            .style(theme::list_entry(index == highlighted))
+                            .on_press(EditorMessage::Partner(id, Some(*person))),
+                    )
+                });
+        if self.lookup.offers_new_person() {
+            entries = entries.push(
+                button(text(l.text(msg::EVENT_PARTNER_NEW)).size(13))
+                    .width(Length::Fill)
+                    .padding([3, 8])
+                    .style(theme::list_entry(highlighted >= found.len()))
+                    .on_press(EditorMessage::NewPartner(id)),
+            );
+        }
+        if !found.is_empty() || self.lookup.offers_new_person() {
+            content = content.push(suggestion_list(field, entries));
+        }
+        content.into()
+    }
+
+    /// Whether a marriage was civil or religious.
+    fn ceremony(&self, event: &Event) -> Element<'a, EditorMessage> {
+        let l = self.l;
+        let choices: Vec<Choice<Option<Ceremony>>> = std::iter::once(None)
+            .chain(Ceremony::ALL.map(Some))
+            .map(|ceremony| Choice {
+                value: ceremony,
+                label: l.ceremony(ceremony),
+            })
+            .collect();
         let current = choices
             .iter()
-            .find(|choice| choice.value == current_partner)
+            .find(|choice| choice.value == event.ceremony)
             .cloned();
         let id = event.id;
-        let list = select(choices, current, move |choice: Choice<Option<PersonId>>| {
-            EditorMessage::Partner(id, choice.value)
+        let list = select(choices, current, move |choice: Choice<Option<Ceremony>>| {
+            EditorMessage::Ceremony(id, choice.value)
         })
         .padding([4, 8])
         .text_size(14)
         .width(Length::Fill);
-        column![label(l.text(msg::EVENT_FIELD_PARTNER)), list]
+        column![label(l.text(msg::EVENT_FIELD_CEREMONY)), list]
             .spacing(2)
             .into()
     }
@@ -1164,12 +1404,6 @@ impl<'a> Fields<'a> {
     /// one, or the search itself.
     fn persons(&self, target: EventRef) -> Element<'a, EditorMessage> {
         let l = self.l;
-        let name = |person: PersonId| {
-            self.lookup
-                .tree
-                .person(person)
-                .map_or_else(|| l.text(msg::UNKNOWN), |person| l.person_name(person))
-        };
         let associates = self
             .record
             .event(target)
@@ -1179,37 +1413,13 @@ impl<'a> Fields<'a> {
             content = content.push(label(l.text(msg::EVENT_FIELD_PERSONS)));
         }
         for &person in associates {
-            let shown: Element<'a, EditorMessage> = if self.lookup.draft.is_none() {
-                button(text(name(person)).size(14))
-                    .padding([1, 4])
-                    .style(theme::link)
-                    .on_press(EditorMessage::ShowPerson(person))
-                    .into()
-            } else {
-                // Leaving the form would lose the new person.
-                container(text(name(person)).size(14))
-                    .padding([1, 4])
-                    .into()
-            };
-            content = content.push(
-                row![
-                    shown,
-                    space::horizontal(),
-                    tooltip(
-                        button(text("×").size(14))
-                            .padding([0, 6])
-                            .style(theme::link)
-                            .on_press(EditorMessage::RemoveAssociate(target, person)),
-                        container(text(l.text(msg::EVENT_REMOVE_PERSON)).size(13))
-                            .padding(6)
-                            .style(theme::panel),
-                        tooltip::Position::Top,
-                    ),
-                ]
-                .align_y(Alignment::Center),
-            );
+            content = content.push(self.person_row(
+                person,
+                EditorMessage::RemoveAssociate(target, person),
+                msg::EVENT_REMOVE_PERSON,
+            ));
         }
-        if self.editor.adding_person != Some(target) {
+        if self.editor.person_search != Some(Field::Person(target)) {
             return content
                 .push(
                     button(text(l.text(msg::EVENT_ADD_PERSON)).size(13))
@@ -1232,7 +1442,7 @@ impl<'a> Fields<'a> {
                     Column::new().spacing(1),
                     |entries, (index, person)| {
                         entries.push(
-                            button(text(name(person)).size(13))
+                            button(text(self.name(person)).size(13))
                                 .width(Length::Fill)
                                 .padding([3, 8])
                                 .style(theme::list_entry(index == self.editor.highlighted))

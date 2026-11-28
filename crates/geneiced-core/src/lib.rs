@@ -41,7 +41,7 @@ pub use edit::{
     Change, ChangeEffect, EditError, EventRef, KindInput, LifeEntry, PersonDraft, PersonRecord,
     PlaceInput,
 };
-pub use event::{CustomEventType, Event, EventKind, EventPlace, Participants, Place};
+pub use event::{Ceremony, CustomEventType, Event, EventKind, EventPlace, Participants, Place};
 pub use history::{Command, CommandKind, History};
 pub use id::{EventId, EventTypeId, FamilyId, Ids, PersonId, PlaceId};
 pub use membership::Membership;

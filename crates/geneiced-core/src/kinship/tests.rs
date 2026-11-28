@@ -377,6 +377,32 @@ fn partners_are_the_parents_of_a_child() {
 }
 
 #[test]
+fn a_married_couple_without_a_child_are_spouses() {
+    // 1's father 2 married 3, who is not 1's mother.
+    let marriage = Event::new(
+        EventId::from_raw(1),
+        EventKind::Marriage,
+        Participants::couple(id(2), id(3)),
+    );
+    let tree = tree_with_events(3, &[(1, First, 2)], vec![marriage]);
+    for (first, second) in [(2, 3), (3, 2)] {
+        let tie = affinity_tie(&tree, first, second);
+        assert_eq!(tie.relation, Relation::Partner { married: true });
+        assert_eq!(tie.inverse, Relation::Partner { married: true });
+        assert_eq!(
+            tie.chain.nodes(),
+            [ChainNode::Couple(id(first), id(second))]
+        );
+        assert!(tie.chain.steps().is_empty());
+    }
+    // Their in-laws are not named: the marriage has no child to go through.
+    assert_eq!(
+        kinship(&tree, id(1), id(3)),
+        Some(Kinship::Unrelated { chain: None })
+    );
+}
+
+#[test]
 fn parents_and_children_in_law() {
     let tree = in_laws();
     let tie = affinity_tie(&tree, 2, 6);

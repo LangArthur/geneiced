@@ -308,6 +308,226 @@ fn shared_events_have_a_partner() {
     );
 }
 
+/// Adds a marriage to `person` from their card, returning it.
+fn add_marriage(document: &mut Document, person: i64) -> Event {
+    let (_, effect) = document
+        .edit(
+            id(person),
+            Change::AddEvent(KindInput::Existing(EventKind::Marriage)),
+        )
+        .unwrap()
+        .unwrap();
+    document
+        .tree()
+        .event(effect.added_event.unwrap())
+        .unwrap()
+        .clone()
+}
+
+/// The document with a mother 3 (female) for the root person 1.
+fn document_with_mother() -> Document {
+    let mut document = document();
+    let draft = PersonDraft::new(document.new_person_id(), Sex::Female);
+    let command = document
+        .with_ids(|tree, ids| plan_add_parent(tree, ids, id(1), &draft))
+        .unwrap();
+    document.execute(command).unwrap();
+    document
+}
+
+#[test]
+fn a_new_marriage_is_shared_with_the_latest_partner() {
+    let mut document = document_with_mother();
+    // The root person has no partner: she marries nobody yet.
+    assert_eq!(
+        add_marriage(&mut document, 1).participants,
+        Participants::single(id(1))
+    );
+    let civil = add_marriage(&mut document, 2);
+    assert_eq!(civil.participants, Participants::couple(id(2), id(3)));
+    assert_eq!(document.tree().events_of(id(3)), [&civil]);
+    // A second ceremony of the same couple, from the other partner's card.
+    let religious = add_marriage(&mut document, 3);
+    assert_eq!(religious.participants, Participants::couple(id(3), id(2)));
+    assert_eq!(document.tree().events_of(id(2)).len(), 2);
+
+    // A later spouse becomes the latest partner.
+    let spouse = document.new_person_id();
+    let command =
+        plan_add_outside_person(document.tree(), &PersonDraft::new(spouse, Sex::Female)).unwrap();
+    document.execute(command).unwrap();
+    let third = add_marriage(&mut document, 2);
+    edit(&mut document, 2, Change::Partner(third.id, Some(spouse)));
+    edit(
+        &mut document,
+        2,
+        Change::Date(EventRef::Event(third.id), date("1880")),
+    );
+    assert_eq!(document.tree().partners_by_recency(id(2))[0], spouse);
+    assert_eq!(
+        add_marriage(&mut document, 2).participants,
+        Participants::couple(id(2), spouse)
+    );
+    // Undoing the addition removes the marriage for both.
+    document.undo().unwrap();
+    assert_eq!(document.tree().events_of(spouse).len(), 1);
+}
+
+#[test]
+fn an_event_becoming_a_marriage_is_shared_with_the_latest_partner() {
+    let mut document = document_with_mother();
+    let (_, effect) = document
+        .edit(
+            id(2),
+            Change::AddEvent(KindInput::NewCustom("Engagement".into())),
+        )
+        .unwrap()
+        .unwrap();
+    let event = effect.added_event.unwrap();
+    edit(
+        &mut document,
+        2,
+        Change::AddAssociate(EventRef::Event(event), id(3)),
+    );
+    edit(
+        &mut document,
+        2,
+        Change::Kind(event, KindInput::Existing(EventKind::Marriage)),
+    );
+    let marriage = document.tree().event(event).unwrap();
+    assert_eq!(marriage.participants, Participants::couple(id(2), id(3)));
+    assert!(marriage.associates.is_empty());
+    assert!(document.tree().event_types().next().is_none());
+
+    // A marriage left alone stays alone when its type is chosen again.
+    edit(&mut document, 2, Change::Partner(event, None));
+    assert!(
+        edit(
+            &mut document,
+            2,
+            Change::Kind(event, KindInput::Existing(EventKind::Marriage)),
+        )
+        .is_none()
+    );
+}
+
+#[test]
+fn marriages_can_be_civil_or_religious() {
+    let mut document = document_with_mother();
+    let marriage = add_marriage(&mut document, 2).id;
+    let applied = edit(
+        &mut document,
+        3,
+        Change::Ceremony(marriage, Some(Ceremony::Religious)),
+    )
+    .unwrap();
+    assert_eq!(applied.kind, CommandKind::EditEvent);
+    assert_eq!(
+        document.tree().event(marriage).unwrap().ceremony,
+        Some(Ceremony::Religious)
+    );
+    // Another type has no ceremony.
+    edit(
+        &mut document,
+        2,
+        Change::Kind(marriage, KindInput::Existing(EventKind::Baptism)),
+    );
+    assert_eq!(document.tree().event(marriage).unwrap().ceremony, None);
+    assert_eq!(
+        document
+            .edit(id(2), Change::Ceremony(marriage, Some(Ceremony::Civil)))
+            .err(),
+        Some(EditError::Model(ModelError::CeremonyNotAllowed(marriage)))
+    );
+    document.undo().unwrap();
+    assert_eq!(
+        document.tree().event(marriage).unwrap().ceremony,
+        Some(Ceremony::Religious)
+    );
+}
+
+/// Adds a marriage to a draft, returning its persons.
+fn add_draft_marriage(document: &mut Document, draft: &mut PersonDraft) -> Participants {
+    let effect = document
+        .with_ids(|tree, ids| {
+            draft.apply(
+                tree,
+                ids,
+                Change::AddEvent(KindInput::Existing(EventKind::Marriage)),
+            )
+        })
+        .unwrap();
+    let id = effect.added_event.unwrap();
+    draft
+        .record()
+        .events
+        .iter()
+        .find(|event| event.id == id)
+        .unwrap()
+        .participants
+        .clone()
+}
+
+#[test]
+fn a_marriage_of_a_draft_is_shared_with_its_partners() {
+    let mut document = document_with_mother();
+    let new = document.new_person_id();
+    let mut alone = PersonDraft::new(new, Sex::Male);
+    assert_eq!(
+        add_draft_marriage(&mut document, &mut alone),
+        Participants::single(new)
+    );
+    // Partners that do not exist, or the person themselves, are skipped.
+    let mut partnered =
+        PersonDraft::new(new, Sex::Male).with_partners(vec![new, id(99), id(3), id(2)]);
+    assert_eq!(partnered.partners(), [new, id(99), id(3), id(2)]);
+    assert_eq!(
+        add_draft_marriage(&mut document, &mut partnered),
+        Participants::couple(new, id(3))
+    );
+}
+
+#[test]
+fn a_new_spouse_is_saved_with_the_marriage() {
+    let mut document = document();
+    let marriage = add_marriage(&mut document, 1);
+    let spouse = document.new_person_id();
+    let mut draft = PersonDraft::new(spouse, Sex::Male).with_partners(vec![id(1)]);
+    document
+        .with_ids(|tree, ids| draft.apply(tree, ids, Change::LastName("Corbel".into())))
+        .unwrap();
+    let command = plan_add_spouse(document.tree(), id(1), marriage.id, &draft).unwrap();
+    assert_eq!(command.kind, CommandKind::AddSpouse);
+    document.execute(command).unwrap();
+    let tree = document.tree();
+    assert_eq!(tree.person(spouse).unwrap().last_name, "Corbel");
+    assert_eq!(
+        tree.event(marriage.id).unwrap().participants,
+        Participants::couple(id(1), spouse)
+    );
+    assert_eq!(tree.partners(id(1)), [spouse]);
+    // Linked by the marriage only, the spouse is an outside person.
+    assert!(!crate::Membership::new(tree).in_tree(spouse));
+    document.undo().unwrap();
+    assert!(document.tree().person(spouse).is_none());
+    assert_eq!(document.tree().event(marriage.id), Some(&marriage));
+
+    // Only a marriage of the person gets a spouse.
+    let (_, effect) = document
+        .edit(
+            id(1),
+            Change::AddEvent(KindInput::Existing(EventKind::Baptism)),
+        )
+        .unwrap()
+        .unwrap();
+    for (person, event) in [(1, effect.added_event.unwrap()), (2, marriage.id)] {
+        assert_eq!(
+            plan_add_spouse(document.tree(), id(person), event, &draft).err(),
+            Some(EditError::PartnerNotAllowed)
+        );
+    }
+}
+
 #[test]
 fn a_sex_change_moves_the_parent_to_the_matching_free_slot() {
     let mut document = document();

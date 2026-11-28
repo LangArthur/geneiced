@@ -409,8 +409,10 @@ impl Program<Message> for Links<'_> {
             });
             frame.stroke(&path, stroke);
         }
-        // A couple: a line between both cards, down to the lines below.
+        // A couple: a line between both cards, down to the lines below (a
+        // couple without a child, alone in its chain, has none).
         let config = chain_config();
+        let has_lines = !self.chain.steps().is_empty();
         for (node, rect) in self.chain.nodes().iter().zip(&self.layout.cards) {
             if matches!(node, ChainNode::Couple(..)) {
                 let middle = rect.y + rect.height / 2.0;
@@ -418,8 +420,10 @@ impl Program<Message> for Links<'_> {
                 let path = Path::new(|builder| {
                     builder.move_to(Point::new(rect.x + config.card.width, middle));
                     builder.line_to(Point::new(rect.right() - config.card.width, middle));
-                    builder.move_to(Point::new(center, middle));
-                    builder.line_to(Point::new(center, rect.bottom()));
+                    if has_lines {
+                        builder.move_to(Point::new(center, middle));
+                        builder.line_to(Point::new(center, rect.bottom()));
+                    }
                 });
                 frame.stroke(&path, stroke);
             }

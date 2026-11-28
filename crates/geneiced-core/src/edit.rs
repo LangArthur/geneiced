@@ -19,7 +19,7 @@ use thiserror::Error;
 
 use crate::couple::couple_order_fixes;
 use crate::date::{Date, compare_chronologically};
-use crate::event::{CustomEventType, Event, EventKind, EventPlace, Participants, Place};
+use crate::event::{Ceremony, CustomEventType, Event, EventKind, EventPlace, Participants, Place};
 use crate::families::{self, family_of_couple, with_added};
 use crate::history::{Command, CommandKind};
 use crate::id::{EventId, EventTypeId, Ids, PersonId, PlaceId};
@@ -117,11 +117,15 @@ pub enum Change {
     /// former partner leaves the event; a partner who was one of its other
     /// persons stops being one.
     Partner(EventId, Option<PersonId>),
+    /// Whether a marriage was civil or religious, `None` when unknown.
+    Ceremony(EventId, Option<Ceremony>),
     /// Adds a person to the other persons of an event (the birth or death is
     /// created when it does not exist yet).
     AddAssociate(EventRef, PersonId),
     /// Removes a person from the other persons of an event.
     RemoveAssociate(EventRef, PersonId),
+    /// Adds an event. A marriage is shared at once with the person's latest
+    /// partner, if they have one.
     AddEvent(KindInput),
     RemoveEvent(EventRef),
     /// Renames a place record, for every event that takes place there.
@@ -239,7 +243,7 @@ pub fn plan_edit(
     let mut new = old.clone();
     let mut created = Created::default();
     let kind = command_kind(&change);
-    let effect = apply_change(tree, ids, &mut new, &mut created, change)?;
+    let effect = apply_change(tree, ids, &mut new, &mut created, None, change)?;
 
     let mut operations: Vec<Operation> = Vec::new();
     operations.extend(
@@ -318,6 +322,7 @@ fn command_kind(change: &Change) -> CommandKind {
         | Change::Source(..)
         | Change::Kind(..)
         | Change::Partner(..)
+        | Change::Ceremony(..)
         | Change::AddAssociate(..)
         | Change::RemoveAssociate(..) => CommandKind::EditEvent,
     }
@@ -433,6 +438,9 @@ pub(crate) fn orphan_removals(
 pub struct PersonDraft {
     record: PersonRecord,
     created: Created,
+    /// The persons of the tree the new person will be a partner of, the
+    /// latest first.
+    partners: Vec<PersonId>,
 }
 
 impl PersonDraft {
@@ -447,11 +455,26 @@ impl PersonDraft {
                 events: Vec::new(),
             },
             created: Created::default(),
+            partners: Vec::new(),
         }
+    }
+
+    /// The draft of a person who will be a partner of `partners` (for
+    /// example the other parent of the child they are added to), the latest
+    /// first: a marriage added to the draft is shared with the first one.
+    pub fn with_partners(mut self, partners: Vec<PersonId>) -> Self {
+        self.partners = partners;
+        self
     }
 
     pub fn record(&self) -> &PersonRecord {
         &self.record
+    }
+
+    /// The persons of the tree the new person will be a partner of, the
+    /// latest first.
+    pub fn partners(&self) -> &[PersonId] {
+        &self.partners
     }
 
     /// A place record of the tree or created in the draft.
@@ -517,7 +540,14 @@ impl PersonDraft {
         }
         let mut record = self.record.clone();
         let mut created = self.created.clone();
-        let effect = apply_change(tree, ids, &mut record, &mut created, change)?;
+        let effect = apply_change(
+            tree,
+            ids,
+            &mut record,
+            &mut created,
+            Some(&self.partners),
+            change,
+        )?;
         self.record = record;
         self.created = created;
         Ok(effect)
@@ -669,6 +699,34 @@ pub fn plan_add_outside_person(
     Ok(Command::new(CommandKind::AddOutsidePerson, operations))
 }
 
+/// Plans adding the person of `draft` as the partner of `person` in their
+/// marriage `marriage`, in place of its partner if it has one. The marriage
+/// links the new spouse to nobody else: without other links to the family
+/// tree, they are an outside person.
+pub fn plan_add_spouse(
+    tree: &FamilyTree,
+    person: PersonId,
+    marriage: EventId,
+    draft: &PersonDraft,
+) -> Result<Command, EditError> {
+    let event = tree
+        .event(marriage)
+        .ok_or(ModelError::EventNotFound(marriage))?;
+    if !event.kind.allows_several() || !event.participants.contains(person) {
+        return Err(EditError::PartnerNotAllowed);
+    }
+    let mut operations = draft_person_operations(tree, draft)?;
+    operations.push(Operation::UpdateEvent {
+        old: event.clone(),
+        new: Event {
+            participants: Participants::couple(person, draft.record.person.id),
+            ..event.clone()
+        },
+    });
+    operations.extend(draft_event_operations(draft));
+    Ok(Command::new(CommandKind::AddSpouse, operations))
+}
+
 /// The parents of a new family of `parent` and `other_parent`, each in the
 /// slot of their sex.
 fn couple(
@@ -781,11 +839,32 @@ pub fn suggested_parent_sex(tree: &FamilyTree, child: PersonId) -> Sex {
     }
 }
 
+/// The partner a new marriage of `owner` is shared with: the first of
+/// `draft_partners` for a draft, else the latest partner of the person of the
+/// tree.
+fn default_partner(
+    tree: &FamilyTree,
+    owner: PersonId,
+    draft_partners: Option<&[PersonId]>,
+) -> Option<PersonId> {
+    match draft_partners {
+        Some(partners) => partners
+            .iter()
+            .copied()
+            .find(|partner| *partner != owner && tree.person(*partner).is_some()),
+        None => tree.partners_by_recency(owner).into_iter().next(),
+    }
+}
+
+/// Applies `change` to `record`. `draft_partners` holds the partners of a
+/// draft's person (see [`PersonDraft::with_partners`]), `None` for a person
+/// of the tree.
 fn apply_change(
     tree: &FamilyTree,
     ids: &mut Ids<'_>,
     record: &mut PersonRecord,
     created: &mut Created,
+    draft_partners: Option<&[PersonId]>,
     change: Change,
 ) -> Result<ChangeEffect, EditError> {
     let person = &mut record.person;
@@ -850,8 +929,23 @@ fn apply_change(
             let index = record
                 .index(EventRef::Event(id))
                 .ok_or(ModelError::EventNotFound(id))?;
+            // An event becoming a marriage is shared with the latest
+            // partner, as a new one would be.
+            let becomes_marriage = kind == EventKind::Marriage
+                && record.events[index].kind != EventKind::Marriage
+                && record.events[index].participants.is_only(owner);
+            let partner = becomes_marriage
+                .then(|| default_partner(tree, owner, draft_partners))
+                .flatten();
             let event = &mut record.events[index];
             event.kind = kind;
+            if kind != EventKind::Marriage {
+                event.ceremony = None;
+            }
+            if let Some(partner) = partner {
+                event.associates.retain(|id| *id != partner);
+                event.participants = Participants::couple(owner, partner);
+            }
             if !kind.allows_participants(event.participants.len()) {
                 // The owner first, then the others while the kind allows;
                 // those left over become the first other persons.
@@ -889,6 +983,16 @@ fn apply_change(
                 }
             };
         }
+        Change::Ceremony(id, ceremony) => {
+            let index = record
+                .index(EventRef::Event(id))
+                .ok_or(ModelError::EventNotFound(id))?;
+            let event = &mut record.events[index];
+            if ceremony.is_some() && event.kind != EventKind::Marriage {
+                return Err(ModelError::CeremonyNotAllowed(id).into());
+            }
+            event.ceremony = ceremony;
+        }
         Change::AddAssociate(target, person) => {
             if tree.person(person).is_none() {
                 return Err(ModelError::PersonNotFound(person).into());
@@ -917,7 +1021,14 @@ fn apply_change(
             if kind.is_unique_per_person() && record.unique_event(kind).is_some() {
                 return Err(EditError::UniqueEvent(kind));
             }
-            let event = Event::new(ids.event(), kind, Participants::single(owner));
+            let participants = match kind {
+                EventKind::Marriage => match default_partner(tree, owner, draft_partners) {
+                    Some(partner) => Participants::couple(owner, partner),
+                    None => Participants::single(owner),
+                },
+                _ => Participants::single(owner),
+            };
+            let event = Event::new(ids.event(), kind, participants);
             effect.added_event = Some(event.id);
             record.events.push(event);
         }

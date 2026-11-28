@@ -28,7 +28,9 @@ impl Schema {
 /// "GENT": a Geneiced tree.
 pub(crate) const TREE: Schema = Schema {
     application_id: 0x4745_4E54,
-    migrations: &[TREE_V1, TREE_V2, TREE_V3, TREE_V4, TREE_V5, TREE_V6],
+    migrations: &[
+        TREE_V1, TREE_V2, TREE_V3, TREE_V4, TREE_V5, TREE_V6, TREE_V7,
+    ],
 };
 
 /// "GENL": the library of a user (settings and last opened tree).
@@ -294,6 +296,13 @@ WHERE event.kind = 'custom' AND event_person.position > 0;
 DELETE FROM event_person
 WHERE position > 0
   AND event_id IN (SELECT id FROM event WHERE kind = 'custom');
+"#;
+
+/// Whether a marriage was civil or religious; `NULL` when unknown, and for
+/// the other kinds of events. Existing marriages are not specified.
+const TREE_V7: &str = r#"
+ALTER TABLE event ADD COLUMN ceremony TEXT
+    CHECK (ceremony IS NULL OR (kind = 'marriage' AND ceremony IN ('civil', 'religious')));
 "#;
 
 const LIBRARY_V1: &str = r#"
@@ -701,6 +710,52 @@ mod tests {
         assert_eq!(description, "Kept");
         let backup = Connection::open(dir.path().join("tree.sqlite.v5.bak")).unwrap();
         assert_eq!(version(&backup), 5);
+    }
+
+    #[test]
+    fn version_6_marriages_have_no_ceremony() {
+        const TREE_AS_V6: Schema = Schema {
+            application_id: TREE.application_id,
+            migrations: &[TREE_V1, TREE_V2, TREE_V3, TREE_V4, TREE_V5, TREE_V6],
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("tree.sqlite");
+        let mut connection = Connection::open(&path).unwrap();
+        migrate(&mut connection, &TREE_AS_V6, &path).unwrap();
+        connection
+            .execute_batch(
+                "INSERT INTO person (id, last_name, sex, profession, notes) VALUES
+                     (1, 'Person', 'U', '', ''), (2, 'Person', 'U', '', '');
+                 INSERT INTO tree (id, name, root_person_id) VALUES (1, 'Kept', 1);
+                 INSERT INTO event (id, kind, date, description, source) VALUES
+                     (1, 'marriage', '', 'Kept', ''), (2, 'baptism', '', '', '');
+                 INSERT INTO event_person (event_id, position, person_id) VALUES
+                     (1, 0, 1), (1, 1, 2), (2, 0, 1);",
+            )
+            .unwrap();
+
+        migrate(&mut connection, &TREE, &path).unwrap();
+        assert_eq!(version(&connection), TREE.version());
+        let ceremonies: Vec<Option<String>> = connection
+            .prepare("SELECT ceremony FROM event ORDER BY id")
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(ceremonies, [None, None]);
+        let set = |id: i64, ceremony: &str| {
+            connection.execute(
+                "UPDATE event SET ceremony = ?2 WHERE id = ?1",
+                rusqlite::params![id, ceremony],
+            )
+        };
+        set(1, "religious").unwrap();
+        // Only a marriage has a ceremony, and only a known one.
+        assert!(set(1, "secret").is_err());
+        assert!(set(2, "civil").is_err());
+        let backup = Connection::open(dir.path().join("tree.sqlite.v6.bak")).unwrap();
+        assert_eq!(version(&backup), 6);
     }
 
     #[test]

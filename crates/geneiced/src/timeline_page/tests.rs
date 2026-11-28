@@ -79,6 +79,7 @@ fn tree() -> FamilyTree {
         if kind == EventKind::Marriage {
             event.place = Some(EventPlace::FreeText("Port-Lune".into()));
             event.source = "Parish register".into();
+            event.ceremony = Some(geneiced_core::Ceremony::Religious);
         }
         operations.push(Operation::InsertEvent(event));
     }
@@ -196,9 +197,10 @@ fn chips_are_labelled_with_the_type_and_the_persons() {
         label(EventKind::Custom(CENSUS), id(1)),
         "Census · Aube Valbrume"
     );
+    // A marriage is named after its ceremony.
     let marriage = label(EventKind::Marriage, id(2));
     assert!(
-        marriage.starts_with("Marriage · Odon Valbrume &"),
+        marriage.starts_with("Religious marriage · Odon"),
         "{marriage}"
     );
     assert!(marriage.ends_with('…'), "shortened to fit: {marriage}");
@@ -242,6 +244,7 @@ fn hovering_an_event_opens_its_card_with_links_to_the_tree() {
     assert!(fixture.view.card.is_none(), "the card waits for the delay");
     fixture.open_card(marriage);
 
+    assert!(fixture.shows("Religious marriage"));
     assert!(fixture.shows("10 June 1845"));
     assert!(fixture.shows("Port-Lune"));
     assert!(fixture.shows("Parish register"));

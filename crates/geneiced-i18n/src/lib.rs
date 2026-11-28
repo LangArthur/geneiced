@@ -10,7 +10,9 @@ use fluent_bundle::concurrent::FluentBundle;
 use fluent_bundle::{FluentArgs, FluentResource, FluentValue};
 use geneiced_core::kinship::Relation;
 use geneiced_core::search::fold;
-use geneiced_core::{CommandKind, Date, EventKind, Language, PartialDate, Person, Qualifier, Sex};
+use geneiced_core::{
+    Ceremony, CommandKind, Date, Event, EventKind, Language, PartialDate, Person, Qualifier, Sex,
+};
 use unic_langid::{LanguageIdentifier, langid};
 
 mod messages;
@@ -240,6 +242,7 @@ impl Localizer {
             CommandKind::AddParent => msg::COMMAND_ADD_PARENT,
             CommandKind::AddChild => msg::COMMAND_ADD_CHILD,
             CommandKind::AddOutsidePerson => msg::COMMAND_ADD_OUTSIDE_PERSON,
+            CommandKind::AddSpouse => msg::COMMAND_ADD_SPOUSE,
             CommandKind::DeletePersons => msg::COMMAND_DELETE_PERSONS,
             CommandKind::EditPerson => msg::COMMAND_EDIT_PERSON,
             CommandKind::AddEvent => msg::COMMAND_ADD_EVENT,
@@ -264,6 +267,27 @@ impl Localizer {
                 custom_name.map_or_else(|| self.text(msg::UNKNOWN), str::to_owned)
             }
         }
+    }
+
+    /// Name of an event: the name of its type, or "Civil marriage" and
+    /// "Religious marriage" for a marriage whose ceremony is known.
+    /// `custom_name` is the name of its custom type, if any.
+    pub fn event_name(&self, event: &Event, custom_name: Option<&str>) -> String {
+        match event.ceremony {
+            Some(Ceremony::Civil) => self.text(msg::EVENT_MARRIAGE_CIVIL),
+            Some(Ceremony::Religious) => self.text(msg::EVENT_MARRIAGE_RELIGIOUS),
+            None => self.event_kind(event.kind, custom_name),
+        }
+    }
+
+    /// Name of a ceremony in the list of a marriage, "Not specified" for
+    /// `None`.
+    pub fn ceremony(&self, ceremony: Option<Ceremony>) -> String {
+        self.text(match ceremony {
+            None => msg::CEREMONY_UNKNOWN,
+            Some(Ceremony::Civil) => msg::CEREMONY_CIVIL,
+            Some(Ceremony::Religious) => msg::CEREMONY_RELIGIOUS,
+        })
     }
 
     /// A person's name on one line: their first names and last name, the
@@ -725,6 +749,34 @@ mod tests {
             "Service militaire"
         );
         assert_eq!(fr.event_kind(custom, None), "Inconnu");
+    }
+
+    #[test]
+    fn marriages_are_named_after_their_ceremony() {
+        let (en, fr) = (
+            Localizer::new(Language::English),
+            Localizer::new(Language::French),
+        );
+        let person = PersonId::from_raw(1);
+        let mut marriage = Event::new(
+            geneiced_core::EventId::from_raw(1),
+            EventKind::Marriage,
+            geneiced_core::Participants::single(person),
+        );
+        assert_eq!(en.event_name(&marriage, None), "Marriage");
+        assert_eq!(en.ceremony(None), "Not specified");
+        marriage.ceremony = Some(Ceremony::Religious);
+        assert_eq!(en.event_name(&marriage, None), "Religious marriage");
+        assert_eq!(fr.event_name(&marriage, None), "Mariage religieux");
+        marriage.ceremony = Some(Ceremony::Civil);
+        assert_eq!(fr.event_name(&marriage, None), "Mariage civil");
+        assert_eq!(fr.ceremony(Some(Ceremony::Civil)), "Civile");
+        let census = Event {
+            kind: EventKind::Custom(geneiced_core::EventTypeId::from_raw(1)),
+            ceremony: None,
+            ..marriage
+        };
+        assert_eq!(fr.event_name(&census, Some("Recensement")), "Recensement");
     }
 
     #[test]

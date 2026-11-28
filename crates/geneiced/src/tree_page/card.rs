@@ -111,7 +111,7 @@ pub fn warning_text(l: &Localizer, tree: &FamilyTree, warning: Warning) -> Strin
                     EventKind::Custom(id) => tree.event_type(id).map(|t| t.name.as_str()),
                     _ => None,
                 };
-                l.event_kind(event.kind, custom)
+                l.event_name(event, custom)
             },
         )
     };
@@ -172,7 +172,6 @@ pub fn view<'a>(
             names,
         },
         l,
-        partners: partner_list.clone(),
     };
 
     let mut subtitle = l.sex_long(person.sex);
@@ -256,7 +255,7 @@ pub fn view<'a>(
                 msg::FULL_CARD_PARTNERS,
                 &[("count", partner_list.len().into())],
             ),
-            partner_list.clone(),
+            partner_list,
         ),
         (
             l.format(msg::FULL_CARD_CHILDREN, &[("count", children.len().into())]),

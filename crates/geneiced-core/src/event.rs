@@ -51,6 +51,18 @@ impl EventKind {
     }
 }
 
+/// How a marriage was celebrated, when this is known. A civil and a
+/// religious ceremony of the same couple are two marriages.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Ceremony {
+    Civil,
+    Religious,
+}
+
+impl Ceremony {
+    pub const ALL: [Ceremony; 2] = [Ceremony::Civil, Ceremony::Religious];
+}
+
 /// An event type created by the user.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CustomEventType {
@@ -167,6 +179,9 @@ pub struct Event {
     pub description: String,
     /// Free-text source; the user decides how precise it is.
     pub source: String,
+    /// For a marriage, whether it was civil or religious, when known; always
+    /// `None` for the other kinds (checked by the tree).
+    pub ceremony: Option<Ceremony>,
     pub participants: Participants,
     /// The other persons of the event, in the order they were added: those
     /// who were present (witnesses, godparents, a declarant...), whose role
@@ -185,9 +200,15 @@ impl Event {
             place: None,
             description: String::new(),
             source: String::new(),
+            ceremony: None,
             participants,
             associates: Vec::new(),
         }
+    }
+
+    /// Whether the ceremony suits the kind: only a marriage has one.
+    pub fn ceremony_is_valid(&self) -> bool {
+        self.ceremony.is_none() || self.kind == EventKind::Marriage
     }
 
     /// Whether `person` is one of the persons the event is about or one of
@@ -283,6 +304,22 @@ mod tests {
         assert!(EventKind::Marriage.allows_participants(2));
         assert!(!EventKind::Marriage.allows_participants(3));
         assert!(EventKind::Marriage.allows_several());
+    }
+
+    #[test]
+    fn only_marriages_have_a_ceremony() {
+        let mut event = Event::new(
+            EventId::from_raw(1),
+            EventKind::Marriage,
+            Participants::single(PersonId::from_raw(1)),
+        );
+        assert!(event.ceremony_is_valid());
+        event.ceremony = Some(Ceremony::Religious);
+        assert!(event.ceremony_is_valid());
+        event.kind = EventKind::Baptism;
+        assert!(!event.ceremony_is_valid());
+        event.ceremony = None;
+        assert!(event.ceremony_is_valid());
     }
 
     #[test]

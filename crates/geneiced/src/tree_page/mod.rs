@@ -1,6 +1,6 @@
 //! The family tree page: the tree view or the fan chart, with their toolbar,
-//! search, full cards and editing (context menu, the form adding a parent or
-//! a child, deletion, merges).
+//! search, full cards and editing (context menu, the form adding a parent, a
+//! child or a spouse, deletion, merges).
 //!
 //! The page keeps the selected person (with the Sosa number of the line used
 //! to reach them), the layout of their view in the active mode, and the
@@ -26,13 +26,13 @@ use std::time::{Duration, Instant};
 
 use geneiced_core::delete::{persons_to_delete, plan_delete};
 use geneiced_core::edit::{
-    plan_add_child, plan_add_outside_person, plan_add_parent, plan_link_child, plan_link_parent,
-    suggested_parent_sex,
+    plan_add_child, plan_add_outside_person, plan_add_parent, plan_add_spouse, plan_link_child,
+    plan_link_parent, suggested_parent_sex,
 };
 use geneiced_core::merge::{plan_mark_distinct, plan_merge};
 use geneiced_core::sosa::smallest_number;
 use geneiced_core::{
-    Applied, Change, Command, Document, DuplicateIndex, EditError, FamilyTree, Membership,
+    Applied, Change, Command, Document, DuplicateIndex, EditError, EventId, FamilyTree, Membership,
     NameIndex, Operation, ParentSlot, PersonDraft, PersonId, PersonRecord, PictureFile, Sex, Sosa,
     TreeViewSettings, WarningIndex,
 };
@@ -324,19 +324,35 @@ enum FormPurpose {
     Child(PersonId),
     /// An outside person, linked to nobody.
     Outside,
+    /// The partner of `person` in their marriage `marriage`.
+    Spouse { person: PersonId, marriage: EventId },
 }
 
 impl FormPurpose {
     /// The person the form adds a relative to.
     fn person(self) -> Option<PersonId> {
         match self {
-            FormPurpose::Parent(person) | FormPurpose::Child(person) => Some(person),
+            FormPurpose::Parent(person)
+            | FormPurpose::Child(person)
+            | FormPurpose::Spouse { person, .. } => Some(person),
             FormPurpose::Outside => None,
+        }
+    }
+
+    /// The persons of `tree` the new person will be a partner of, the
+    /// latest first: for a parent, the child's other parent; for a spouse,
+    /// the person they marry.
+    fn partners(self, tree: &FamilyTree) -> Vec<PersonId> {
+        match self {
+            FormPurpose::Parent(child) => tree.parents(child).iter().map(|(_, id)| id).collect(),
+            FormPurpose::Spouse { person, .. } => vec![person],
+            FormPurpose::Child(_) | FormPurpose::Outside => Vec::new(),
         }
     }
 }
 
-/// The form adding a parent or a child, floating over the tree.
+/// The form adding a parent, a child, an outside person or a spouse,
+/// floating over the page.
 #[derive(Debug)]
 struct PersonForm {
     purpose: FormPurpose,
@@ -948,12 +964,18 @@ impl TreeView {
                         FormPurpose::Child(parent) => {
                             plan_link_child(tree, ids, parent, other, person)
                         }
-                        // Nobody is linked to an outside person.
-                        FormPurpose::Outside => Err(EditError::SamePerson),
+                        // These forms offer no copy: an outside person is
+                        // linked to nobody, an existing spouse is chosen in
+                        // the search of the marriage.
+                        FormPurpose::Outside | FormPurpose::Spouse { .. } => {
+                            Err(EditError::SamePerson)
+                        }
                     });
                     let notice = match purpose {
                         FormPurpose::Parent(_) => msg::NOTIFY_PARENT_COPIED,
-                        FormPurpose::Child(_) | FormPurpose::Outside => msg::NOTIFY_CHILD_COPIED,
+                        FormPurpose::Child(_)
+                        | FormPurpose::Outside
+                        | FormPurpose::Spouse { .. } => msg::NOTIFY_CHILD_COPIED,
                     };
                     match planned {
                         Ok(command) => {
@@ -1576,6 +1598,30 @@ impl TreeView {
         );
     }
 
+    /// Opens the form of a new spouse of `person`, the partner of their
+    /// marriage `marriage`. The full card stays open under the form, so
+    /// that the user is back on it once the form is saved or cancelled.
+    fn open_spouse_form(
+        &mut self,
+        person: PersonId,
+        marriage: EventId,
+        document: &mut Document,
+        outcome: &mut Outcome,
+    ) {
+        self.menu = None;
+        self.search.open = false;
+        let Some(sex) = document.tree().person(person).map(|person| person.sex) else {
+            return;
+        };
+        self.open_form(
+            FormPurpose::Spouse { person, marriage },
+            None,
+            sex.opposite(),
+            document,
+            outcome,
+        );
+    }
+
     fn open_form(
         &mut self,
         purpose: FormPurpose,
@@ -1584,7 +1630,8 @@ impl TreeView {
         document: &mut Document,
         outcome: &mut Outcome,
     ) {
-        let draft = PersonDraft::new(document.new_person_id(), sex);
+        let partners = purpose.partners(document.tree());
+        let draft = PersonDraft::new(document.new_person_id(), sex).with_partners(partners);
         self.form = Some(PersonForm {
             purpose,
             other_parent,
@@ -1619,11 +1666,15 @@ impl TreeView {
             FormPurpose::Parent(child) => plan_add_parent(tree, ids, child, draft),
             FormPurpose::Child(parent) => plan_add_child(tree, ids, parent, other, draft),
             FormPurpose::Outside => plan_add_outside_person(tree, draft),
+            FormPurpose::Spouse { person, marriage } => {
+                plan_add_spouse(tree, person, marriage, draft)
+            }
         });
         let notice = match purpose {
             FormPurpose::Parent(_) => msg::NOTIFY_PARENT_ADDED,
             FormPurpose::Child(_) => msg::NOTIFY_CHILD_ADDED,
             FormPurpose::Outside => msg::NOTIFY_OUTSIDE_ADDED,
+            FormPurpose::Spouse { .. } => msg::NOTIFY_SPOUSE_ADDED,
         };
         match planned {
             Ok(command) => {
@@ -1679,6 +1730,9 @@ impl TreeView {
             }
             outcome.then(output.task());
             self.edit_person(person, output.changes, document, localizer, outcome);
+            if let Some(marriage) = output.new_partner {
+                self.open_spouse_form(person, marriage, document, outcome);
+            }
         }
     }
 

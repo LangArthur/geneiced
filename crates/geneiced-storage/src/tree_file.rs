@@ -5,9 +5,9 @@ use std::path::Path;
 use std::collections::HashMap;
 
 use geneiced_core::{
-    CustomEventType, Date, DistinctPair, Event, EventId, EventKind, EventPlace, EventTypeId,
-    Family, FamilyId, FamilyTree, Operation, ParentSlot, Parents, Participants, Person, PersonId,
-    PictureFile, Place, PlaceId, Sex, TreeParts, TreeSettings,
+    Ceremony, CustomEventType, Date, DistinctPair, Event, EventId, EventKind, EventPlace,
+    EventTypeId, Family, FamilyId, FamilyTree, Operation, ParentSlot, Parents, Participants,
+    Person, PersonId, PictureFile, Place, PlaceId, Sex, TreeParts, TreeSettings,
 };
 use rusqlite::{Connection, OpenFlags, OptionalExtension, Transaction, params};
 
@@ -437,8 +437,8 @@ fn insert_event(tx: &Transaction<'_>, event: &Event) -> Result<()> {
     };
     tx.prepare_cached(
         "INSERT INTO event (id, kind, custom_type_id, date, date_sort, place_id, place_text,
-                            description, source)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                            description, source, ceremony)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
     )?
     .execute(params![
         event.id.raw(),
@@ -450,6 +450,7 @@ fn insert_event(tx: &Transaction<'_>, event: &Event) -> Result<()> {
         place_text,
         event.description,
         event.source,
+        event.ceremony.map(ceremony_code),
     ])?;
     for (sql, persons) in [
         (
@@ -648,7 +649,8 @@ fn load_events(connection: &Connection) -> Result<Vec<Event>> {
 
     let mut events = Vec::new();
     let mut statement = connection.prepare(
-        "SELECT id, kind, custom_type_id, date, place_id, place_text, description, source
+        "SELECT id, kind, custom_type_id, date, place_id, place_text, description, source,
+                ceremony
          FROM event",
     )?;
     let mut rows = statement.query([])?;
@@ -659,6 +661,7 @@ fn load_events(connection: &Connection) -> Result<Vec<Event>> {
         let date: String = row.get(3)?;
         let place_id: Option<i64> = row.get(4)?;
         let place_text: Option<String> = row.get(5)?;
+        let ceremony: Option<String> = row.get(8)?;
         let participants = persons
             .remove(&id)
             .and_then(Participants::new)
@@ -679,6 +682,7 @@ fn load_events(connection: &Connection) -> Result<Vec<Event>> {
             },
             description: row.get(6)?,
             source: row.get(7)?,
+            ceremony: ceremony.as_deref().map(parse_ceremony).transpose()?,
             participants,
             associates: associates.remove(&id).unwrap_or_default(),
         });
@@ -700,6 +704,23 @@ fn parse_sex(code: &str) -> Result<Sex> {
         "F" => Ok(Sex::Female),
         "U" => Ok(Sex::Unknown),
         other => Err(StorageError::Corrupted(format!("unknown sex {other:?}"))),
+    }
+}
+
+fn ceremony_code(ceremony: Ceremony) -> &'static str {
+    match ceremony {
+        Ceremony::Civil => "civil",
+        Ceremony::Religious => "religious",
+    }
+}
+
+fn parse_ceremony(code: &str) -> Result<Ceremony> {
+    match code {
+        "civil" => Ok(Ceremony::Civil),
+        "religious" => Ok(Ceremony::Religious),
+        other => Err(StorageError::Corrupted(format!(
+            "unknown ceremony {other:?}"
+        ))),
     }
 }
 

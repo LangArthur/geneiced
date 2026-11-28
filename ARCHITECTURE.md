@@ -41,7 +41,6 @@ This file is the source of truth for requirements. Decisions taken during implem
 - Export as PDF or image, and reports (V2).
 - A browsable list of the undo history (maybe V2).
 - Online map (maybe V2; the offline requirement will be reviewed then).
-- Adding partners who have no child together (they are recorded as a marriage event).
 - When deleting a person, re-attaching the persons linked to them to someone else instead of deleting their ancestors (V2).
 - GEDCOM 7 import.
 - Heredis import: `.heredis` databases of schema 713 (Heredis PC 20.2) and `.hmwsav` archives (the `.heredis` file, its backup and the media). See `docs/heredis-format.md`.
@@ -84,7 +83,8 @@ This file is the source of truth for requirements. Decisions taken during implem
 - If a parent's sex changes later and the slot matching the new sex is free, the parent moves to it.
 - In a couple of parents made of a man and a woman, the man is always in the first slot (drawn on the left). Any edit that would leave the woman in the first slot (a sex change, a new parent, a merge) swaps the two parents in the same action.
 - Couples: the two parents of a family are linked as a couple.
-- Divorces, remarriages and partners who are not in the tree are recorded only as events on the person, with the other spouse described in the event's text or listed among its other persons (an outside person if need be).
+- Partners: a person's partners are the other parents of their children and the partners of their marriages. A person can have several marriages, with the same partner (a civil and a religious ceremony) or with different partners. A spouse with no child in common is linked to the person by the marriage only: unless other links connect them to the root person, they are an outside person.
+- Divorces are recorded only as events on the person, with the other spouse described in the event's text or listed among its other persons.
 - A person can never be their own ancestor. Any edit that would create such a cycle (for example copying a person's own descendant as their parent, or merging a person with one of their ancestors) is refused, not just warned about, because the tree could not be drawn.
 
 ## Events
@@ -94,6 +94,7 @@ This file is the source of truth for requirements. Decisions taken during implem
 - Fields: type, date, place, description (free text), source (free text).
 - A person has at most one birth and one death event.
 - An event is about one person (birth, baptism, death, custom events), or one or two for a marriage (the partners): it is part of their life. A marriage is stored once: editing it from the card of either partner updates it for both.
+- A marriage can say whether it was civil or religious, when this is known.
 - Any event can also list other persons, of any kind (persons of the family tree or outside persons): those who were present, such as witnesses, godparents or a declarant. Their role is not recorded. The event is not part of their life: it is not shown on their own card.
 
 ## Dates
@@ -217,6 +218,7 @@ Each person in the tree is shown as a summary card with:
   - all names, in this order: last name, married name and sex, first names, nicknames; then the profession, and a "Noble" tick that shows the title field;
   - the birth, the other events and the death in chronological order: the birth first, then the events by date (undated ones last), then the death, then events dated after the death (such as a burial). Each event has its type, date, place, other persons, description and source; the list adding an event comes after them;
   - the other persons of an event are a list of names, each a link to the person (as for the relationships below) with a button removing them from the event. A small "+ Add a person" link under the list opens a search of every person in its place; choosing a person (Enter or a click) adds them and the search closes again, as it does when it is left or on Escape. Without other persons, the event only shows the link;
+  - a marriage also has its partner and its ceremony (not specified, civil or religious). A new marriage is shared at once with the person's latest partner (the one with the most recent dated common child or marriage, else the one recorded last), so that it appears on both cards. The partner is a link to them, with a button removing them; without a partner, a "+ Choose the partner" link opens a search of every person, the known partners first, ending with a "New person…" entry that opens the person form (the new spouse and the marriage are one undoable action);
   - notes;
   - relationships: parents, siblings, children and partners. Clicking one makes that person the selected person and centres the tree on them (for an outside person, shows their card in the outside persons section).
 
@@ -232,7 +234,7 @@ Each person in the tree is shown as a summary card with:
 
 - Right-clicking a person opens a context menu with:
   - Add parent (also Ctrl+N on the selected person);
-  - Add child: the same form; the other parent is one of the person's partners or unknown. A child with an unknown other parent joins the person's family with an unknown partner. Adding a sibling is adding a child to a parent;
+  - Add child: the same form; the other parent is one of the person's partners (spouses without children included) or unknown. A child with an unknown other parent joins the person's family with an unknown partner. Adding a sibling is adding a child to a parent;
   - Delete.
 - Right-clicking the background of the tree view (not a person) opens a context menu with "Add an outside person", which opens the [outside persons section](#outside-persons-section) with the new person form.
 - Adding a parent opens a form inside a card that floats over the family tree.
@@ -288,7 +290,7 @@ Each person in the tree is shown as a summary card with:
 # Relationship calculator page
 
 - The user picks two persons (using the same search as the family tree page, outside persons included).
-- The page shows how they are related (for example "second cousin"), in the selected language, and the chain of persons that links them; for an outside person, that no relationship is known.
+- The page shows how they are related (for example "second cousin"), in the selected language, and the chain of persons that links them; for an outside person, that no relationship is known. A married couple without a child are husband and wife.
 
 # Export page
 
@@ -296,6 +298,7 @@ Each person in the tree is shown as a summary card with:
 - Exporting as GEDZIP (GEDCOM 7 and the pictures in a single zip file) is nice to have if easy, but not mandatory.
 - Each family is exported as a GEDCOM family: the parent in the first slot as `HUSB` and the parent in the second slot as `WIFE`, whatever their sex.
 - The other persons of an event are exported as associations of the event (`ASSO` with `ROLE OTHER`).
+- A civil or religious marriage is a `MARR` with `TYPE Civil` or `TYPE Religious`.
 
 # Undo and redo
 

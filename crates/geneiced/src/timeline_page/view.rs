@@ -10,7 +10,7 @@ use iced::widget::{
 use iced::{Alignment, Element, Length, Padding};
 
 use super::canvas::TimelineCanvas;
-use super::{Message, TimelineView, event_kind_name, event_types};
+use super::{Message, TimelineView, event_kind_name, event_name, event_types};
 use crate::selectable::selectable;
 use crate::theme;
 
@@ -165,7 +165,7 @@ fn event_card<'a>(
 /// tree page.
 fn card_content<'a>(event: &Event, tree: &FamilyTree, l: &Localizer) -> Element<'a, Message> {
     let mut content = column![
-        selectable(event_kind_name(tree, event.kind, l))
+        selectable(event_name(tree, event, l))
             .size(18)
             .width(Length::Fill),
         selectable(l.date(&event.date)).size(14).style(theme::muted),

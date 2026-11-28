@@ -1,6 +1,6 @@
 use super::*;
 use crate::date::Date;
-use crate::event::Participants;
+use crate::event::{Ceremony, Participants};
 use crate::person::Sex;
 
 fn named(id: PersonId, first: &str, last: &str, sex: Sex) -> Person {
@@ -423,6 +423,123 @@ fn shared_events_are_stored_once_for_every_person() {
         tree.apply(&Operation::RemovePerson(person)),
         Err(ModelError::PersonStillLinked(id(2)))
     );
+}
+
+#[test]
+fn only_marriages_have_a_ceremony() {
+    let mut tree = small_tree();
+    let civil = Event {
+        ceremony: Some(Ceremony::Civil),
+        ..Event::new(
+            tree.new_event_id(),
+            EventKind::Marriage,
+            Participants::couple(id(2), id(3)),
+        )
+    };
+    tree.apply(&Operation::InsertEvent(civil.clone())).unwrap();
+    let baptism = Event {
+        kind: EventKind::Baptism,
+        participants: Participants::single(id(2)),
+        ..civil.clone()
+    };
+    assert_eq!(
+        tree.apply(&Operation::UpdateEvent {
+            old: civil.clone(),
+            new: baptism,
+        }),
+        Err(ModelError::CeremonyNotAllowed(civil.id))
+    );
+    assert_eq!(tree.event(civil.id), Some(&civil));
+}
+
+/// Adds a marriage of 2 with `partner`, on `date`.
+fn marry(tree: &mut FamilyTree, partner: PersonId, date: &str) {
+    let marriage = Event {
+        date: date.parse().unwrap(),
+        ..Event::new(
+            tree.new_event_id(),
+            EventKind::Marriage,
+            Participants::couple(id(2), partner),
+        )
+    };
+    tree.apply(&Operation::InsertEvent(marriage)).unwrap();
+}
+
+#[test]
+fn spouses_without_children_are_partners() {
+    let mut tree = small_tree();
+    let (first, second) = (tree.new_person_id(), tree.new_person_id());
+    tree.apply_all(&[
+        Operation::InsertPerson(Person::new(first)),
+        Operation::InsertPerson(Person::new(second)),
+    ])
+    .unwrap();
+    assert_eq!(tree.partners(id(2)), [id(3)]);
+    marry(&mut tree, second, "");
+    marry(&mut tree, second, "1850");
+    marry(&mut tree, first, "");
+    assert_eq!(tree.partners(id(2)), [id(3), first, second]);
+    assert_eq!(tree.partners(second), [id(2)]);
+    assert!(tree.partners(id(1)).is_empty());
+}
+
+#[test]
+fn the_latest_partner_comes_first() {
+    let mut tree = small_tree();
+    let (first, second, child) = (
+        tree.new_person_id(),
+        tree.new_person_id(),
+        tree.new_person_id(),
+    );
+    let second_family = tree.new_family_id();
+    tree.apply_all(&[
+        Operation::InsertPerson(Person::new(first)),
+        Operation::InsertPerson(Person::new(second)),
+        Operation::InsertPerson(Person::new(child)),
+        Operation::InsertFamily(Family {
+            id: second_family,
+            parents: Parents {
+                first: Some(id(2)),
+                second: Some(first),
+            },
+        }),
+        Operation::SetChildFamily {
+            child,
+            old: None,
+            new: Some(second_family),
+        },
+    ])
+    .unwrap();
+    // Nothing is dated: the partner recorded last comes first.
+    marry(&mut tree, second, "");
+    assert_eq!(tree.partners_by_recency(id(2)), [second, first, id(3)]);
+
+    // A dated partner comes before the undated ones.
+    let root_birth = Event {
+        date: "1820".parse().unwrap(),
+        ..Event::new(
+            tree.new_event_id(),
+            EventKind::Birth,
+            Participants::single(id(1)),
+        )
+    };
+    tree.apply(&Operation::InsertEvent(root_birth)).unwrap();
+    assert_eq!(tree.partners_by_recency(id(2)), [id(3), second, first]);
+
+    // The baptism of a common child counts, and the most recent date wins.
+    let baptism = Event {
+        date: "1830".parse().unwrap(),
+        ..Event::new(
+            tree.new_event_id(),
+            EventKind::Baptism,
+            Participants::single(child),
+        )
+    };
+    tree.apply(&Operation::InsertEvent(baptism)).unwrap();
+    assert_eq!(tree.partners_by_recency(id(2)), [first, id(3), second]);
+    marry(&mut tree, second, "1825");
+    marry(&mut tree, second, "1840");
+    assert_eq!(tree.partners_by_recency(id(2)), [second, first, id(3)]);
 }
 
 #[test]

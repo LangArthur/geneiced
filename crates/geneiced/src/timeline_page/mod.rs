@@ -18,7 +18,7 @@ use std::ops::{Range, RangeInclusive};
 use std::time::{Duration, Instant};
 
 use geneiced_core::{
-    Document, EventId, EventKind, FamilyTree, Membership, PersonId, TimelineSettings,
+    Document, Event, EventId, EventKind, FamilyTree, Membership, PersonId, TimelineSettings,
 };
 use geneiced_i18n::{Localizer, msg};
 use geneiced_layout::{Stacking, TimeCamera, TimeTransition, TimelineLayout};
@@ -691,7 +691,7 @@ fn chip_label(tree: &FamilyTree, event: EventId, localizer: &Localizer) -> Optio
     let label = localizer.format(
         msg::TIMELINE_CHIP,
         &[
-            ("event", event_kind_name(tree, event.kind, localizer).into()),
+            ("event", event_name(tree, event, localizer).into()),
             ("names", names.into()),
         ],
     );
@@ -703,14 +703,24 @@ fn chip_label(tree: &FamilyTree, event: EventId, localizer: &Localizer) -> Optio
     ))
 }
 
-fn event_kind_name(tree: &FamilyTree, kind: EventKind, localizer: &Localizer) -> String {
-    let custom = match kind {
+fn custom_name(tree: &FamilyTree, kind: EventKind) -> Option<&str> {
+    match kind {
         EventKind::Custom(id) => tree
             .event_type(id)
             .map(|event_type| event_type.name.as_str()),
         _ => None,
-    };
-    localizer.event_kind(kind, custom)
+    }
+}
+
+/// The name of an event type, for the type filter.
+fn event_kind_name(tree: &FamilyTree, kind: EventKind, localizer: &Localizer) -> String {
+    localizer.event_kind(kind, custom_name(tree, kind))
+}
+
+/// The name of an event, "Civil marriage" or "Religious marriage" for a
+/// marriage whose ceremony is known.
+fn event_name(tree: &FamilyTree, event: &Event, localizer: &Localizer) -> String {
+    localizer.event_name(event, custom_name(tree, event.kind))
 }
 
 /// Every event type of the tree: the built-in ones, then the custom ones by

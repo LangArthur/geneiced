@@ -3,9 +3,9 @@
 use std::collections::HashSet;
 
 use geneiced_core::{
-    CustomEventType, Date, Event, EventId, EventKind, EventPlace, EventTypeId, FamilyTree,
-    ParentSlot, PartialDate, Participants, Person, PersonId, PictureFile, Place, PlaceId, Sex,
-    TreeParts,
+    Ceremony, CustomEventType, Date, Event, EventId, EventKind, EventPlace, EventTypeId,
+    FamilyTree, ParentSlot, PartialDate, Participants, Person, PersonId, PictureFile, Place,
+    PlaceId, Sex, TreeParts,
 };
 
 pub(crate) fn id(raw: i64) -> PersonId {
@@ -56,6 +56,7 @@ pub(crate) fn sample_tree() -> FamilyTree {
     let marriage = Event {
         date: Date::Qualified(geneiced_core::Qualifier::About, year(1945)),
         source: "Civil register".into(),
+        ceremony: Some(Ceremony::Civil),
         associates: vec![id(4)],
         ..event(2, EventKind::Marriage, Participants::couple(id(3), id(2)))
     };
@@ -70,6 +71,7 @@ pub(crate) fn sample_tree() -> FamilyTree {
     };
     let first_marriage = Event {
         date: Date::Qualified(geneiced_core::Qualifier::Before, year(1940)),
+        ceremony: Some(Ceremony::Religious),
         ..event(5, EventKind::Marriage, Participants::single(id(2)))
     };
     let baptism = Event {

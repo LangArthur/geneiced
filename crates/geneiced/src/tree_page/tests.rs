@@ -1645,6 +1645,247 @@ fn a_press_on_a_suggestion_keeps_the_field_open() {
     );
 }
 
+/// Adds a marriage from the editor open (full card or form), returning it.
+fn add_marriage(fixture: &mut Fixture) -> EventId {
+    fixture.send(Message::Editor(EditorMessage::Type(
+        None,
+        editor::TypeChoice::Kind(EventKind::Marriage),
+    )));
+    let events = match &fixture.view.form {
+        Some(form) => &form.draft.record().events,
+        None => &fixture.view.card.as_ref().unwrap().record.events,
+    };
+    events
+        .iter()
+        .filter(|event| event.kind == EventKind::Marriage)
+        .map(|event| event.id)
+        .max()
+        .unwrap()
+}
+
+fn card_editor(fixture: &Fixture) -> &Editor {
+    &fixture.view.card.as_ref().unwrap().editor
+}
+
+#[test]
+fn a_new_marriage_is_shared_with_the_latest_partner() {
+    let mut fixture = Fixture::new();
+    fixture.open_card(2);
+    let marriage = add_marriage(&mut fixture);
+    let event = fixture.tree().event(marriage).unwrap();
+    // Odon's partner is the other parent of his child.
+    assert_eq!(event.participants.as_slice(), [id(2), id(3)]);
+    assert_eq!(fixture.tree().events_of(id(3)), [event]);
+    assert!(!shows(&fixture, "+ Choose the partner"));
+    // The list of the ceremony is drawn by the widget: its label is checked.
+    assert!(shows(&fixture, "Ceremony"));
+    assert_eq!(event.ceremony, None);
+
+    // Civil or religious, on both cards.
+    let outcome = fixture.send(Message::Editor(EditorMessage::Ceremony(
+        marriage,
+        Some(geneiced_core::Ceremony::Religious),
+    )));
+    assert_eq!(outcome.applied.len(), 1);
+    assert_eq!(
+        fixture.tree().events_of(id(3))[0].ceremony,
+        Some(geneiced_core::Ceremony::Religious)
+    );
+
+    // The partner is a link selecting them.
+    fixture.send(Message::Editor(EditorMessage::ShowPerson(id(3))));
+    assert_eq!(fixture.view.selected_person(), id(3));
+}
+
+#[test]
+fn the_partner_of_a_marriage_is_chosen_in_a_search() {
+    let mut fixture = Fixture::new();
+    fixture.open_card(2);
+    let marriage = add_marriage(&mut fixture);
+    fixture.send(Message::Editor(EditorMessage::Partner(marriage, None)));
+    let alone = |fixture: &Fixture| {
+        fixture
+            .tree()
+            .event(marriage)
+            .unwrap()
+            .participants
+            .is_only(id(2))
+    };
+    assert!(alone(&fixture));
+    assert!(shows(&fixture, "+ Choose the partner"));
+
+    // Nothing typed: the known partners, then "New person…".
+    let field = Field::Partner(marriage);
+    fixture.send(Message::Editor(EditorMessage::OpenPartnerSearch(marriage)));
+    assert_eq!(card_editor(&fixture).editing(), Some(field));
+    assert!(shows(&fixture, "Ilda Corbel"));
+    assert!(shows(&fixture, "New person…"));
+    assert!(fixture.move_highlight(Direction::Down));
+    assert!(fixture.move_highlight(Direction::Up));
+    // A typed name finds any person; Enter chooses the first match.
+    fixture.send(input(field, "brune"));
+    fixture.send(Message::Editor(EditorMessage::Submit(field)));
+    assert_eq!(
+        fixture
+            .tree()
+            .event(marriage)
+            .unwrap()
+            .participants
+            .as_slice(),
+        [id(2), id(4)]
+    );
+    assert_eq!(card_editor(&fixture).editing(), None);
+
+    // Escape closes a search, choosing nobody, before the card.
+    fixture.send(Message::Editor(EditorMessage::Partner(marriage, None)));
+    fixture.send(Message::Editor(EditorMessage::OpenPartnerSearch(marriage)));
+    fixture.send(input(field, "ilda"));
+    assert!(fixture.escape());
+    assert_eq!(card_editor(&fixture).editing(), None);
+    assert!(fixture.view.card.is_some());
+    assert!(alone(&fixture));
+    // A click on a match chooses it.
+    fixture.send(Message::Editor(EditorMessage::OpenPartnerSearch(marriage)));
+    fixture.send(Message::Editor(EditorMessage::Partner(
+        marriage,
+        Some(id(3)),
+    )));
+    assert_eq!(
+        fixture
+            .tree()
+            .event(marriage)
+            .unwrap()
+            .participants
+            .as_slice(),
+        [id(2), id(3)]
+    );
+    assert_eq!(card_editor(&fixture).editing(), None);
+}
+
+#[test]
+fn a_new_spouse_is_added_from_the_search_of_the_partner() {
+    let mut fixture = Fixture::new();
+    fixture.open_card(1);
+    // Aube has no partner: her marriage has none yet.
+    let marriage = add_marriage(&mut fixture);
+    assert!(
+        fixture
+            .tree()
+            .event(marriage)
+            .unwrap()
+            .participants
+            .is_only(id(1))
+    );
+    let field = Field::Partner(marriage);
+    fixture.send(Message::Editor(EditorMessage::OpenPartnerSearch(marriage)));
+    // "New person…" is the only entry: Enter opens the form of the spouse,
+    // over the card, which stays open.
+    fixture.send(Message::Editor(EditorMessage::Submit(field)));
+    let form = fixture.view.form.as_ref().unwrap();
+    assert_eq!(
+        form.purpose,
+        FormPurpose::Spouse {
+            person: id(1),
+            marriage
+        }
+    );
+    assert_eq!(form.draft.record().person.sex, Sex::Male);
+    assert!(fixture.view.card.is_some());
+    assert!(shows(&fixture, "New spouse of Aube Valbrume"));
+    assert!(!shows(&fixture, "Copy an existing person"));
+
+    fixture.send(input(Field::FirstNames, "Yann"));
+    fixture.send(input(Field::LastName, "Ardal"));
+    let outcome = fixture.send(Message::SaveForm);
+    assert_eq!(outcome.applied.len(), 1, "one undoable action");
+    assert_eq!(outcome.applied[0].kind, CommandKind::AddSpouse);
+    assert_eq!(
+        outcome.notices,
+        [Notice::Info("The spouse was added.".into())]
+    );
+    assert!(fixture.view.form.is_none());
+    let spouse = fixture.tree().partners(id(1))[0];
+    assert_eq!(fixture.tree().person(spouse).unwrap().last_name, "Ardal");
+    assert_eq!(
+        fixture
+            .tree()
+            .event(marriage)
+            .unwrap()
+            .participants
+            .as_slice(),
+        [id(1), spouse]
+    );
+    // Linked by the marriage only, the spouse is an outside person; the
+    // card shows them, and their link opens their section.
+    assert!(fixture.view.is_outside(spouse));
+    assert!(fixture.layout().find(spouse).is_none());
+    assert!(shows(&fixture, "Yann Ardal"));
+    let outcome = fixture.send(Message::Editor(EditorMessage::ShowPerson(spouse)));
+    assert_eq!(outcome.section, Some(Section::Outside));
+
+    // A new child of Aube gets her spouse as the other parent.
+    fixture.send(Message::AddChild(id(1)));
+    assert_eq!(
+        fixture.view.form.as_ref().unwrap().other_parent,
+        Some(spouse)
+    );
+}
+
+#[test]
+fn a_marriage_in_a_form_is_shared_with_the_other_parent() {
+    let mut fixture = Fixture::new();
+    // Odon's only parent is Brune: the new father marries her by default.
+    fixture.send(Message::AddParent(id(2)));
+    let marriage = add_marriage(&mut fixture);
+    let new = fixture.view.form.as_ref().unwrap().draft.record().person.id;
+    let participants = |fixture: &Fixture, marriage: EventId| {
+        fixture
+            .view
+            .form
+            .as_ref()
+            .unwrap()
+            .draft
+            .record()
+            .events
+            .iter()
+            .find(|event| event.id == marriage)
+            .unwrap()
+            .participants
+            .clone()
+    };
+    assert_eq!(participants(&fixture, marriage).as_slice(), [new, id(4)]);
+    // In a form, the search lists existing persons only.
+    fixture.send(Message::Editor(EditorMessage::Partner(marriage, None)));
+    fixture.send(Message::Editor(EditorMessage::OpenPartnerSearch(marriage)));
+    assert!(shows(&fixture, "Brune Corbel"));
+    assert!(!shows(&fixture, "New person…"));
+    fixture.send(Message::Editor(EditorMessage::Submit(Field::Partner(
+        marriage,
+    ))));
+    assert_eq!(participants(&fixture, marriage).as_slice(), [new, id(4)]);
+    fixture.send(Message::SaveForm);
+    assert_eq!(
+        fixture
+            .tree()
+            .event(marriage)
+            .unwrap()
+            .participants
+            .as_slice(),
+        [new, id(4)]
+    );
+
+    // A new child has no partner yet: their marriage has none.
+    fixture.send(Message::AddChild(id(1)));
+    let marriage = add_marriage(&mut fixture);
+    assert_eq!(participants(&fixture, marriage).len(), 1);
+    fixture.send(Message::Editor(EditorMessage::OpenPartnerSearch(marriage)));
+    let field = Field::Partner(marriage);
+    // With nothing listed, Enter on an empty search closes it.
+    fixture.send(Message::Editor(EditorMessage::Submit(field)));
+    let form = fixture.view.form.as_ref().unwrap();
+    assert_eq!(form.editor.editing(), None);
+}
+
 #[test]
 fn a_link_to_an_outside_person_opens_their_section() {
     let mut fixture = Fixture::new();

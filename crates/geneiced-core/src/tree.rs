@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 
 use thiserror::Error;
 
-use crate::date::compare_chronologically;
+use crate::date::{DateSortKey, compare_chronologically};
 use crate::event::{CustomEventType, Event, EventKind, EventPlace, Place};
 use crate::id::{EventId, EventTypeId, FamilyId, IdAllocator, Ids, PersonId, PlaceId};
 use crate::operation::{DistinctPair, Operation};
@@ -53,6 +53,8 @@ pub enum ModelError {
     DuplicateUniqueEvent { person: PersonId, kind: EventKind },
     #[error("{0} has invalid persons for its kind, or other persons listed twice")]
     InvalidParticipants(EventId),
+    #[error("{0} has a ceremony but is not a marriage")]
+    CeremonyNotAllowed(EventId),
     #[error("the operation does not match the current state of the tree ({0})")]
     Stale(&'static str),
 }
@@ -314,17 +316,76 @@ impl FamilyTree {
         self.parent_families.get(&person).map_or(&[], Vec::as_slice)
     }
 
-    /// The other parents of `person`'s children, each once, by identifier.
+    /// The partners of `person`, each once, by identifier: the other parents
+    /// of their children and the other partners of their marriages.
     pub fn partners(&self, person: PersonId) -> Vec<PersonId> {
         let mut partners: Vec<PersonId> = self
             .families_as_parent(person)
             .iter()
             .filter_map(|family| self.families.get(family))
             .filter_map(|family| family.parents.partner_of(person))
+            .chain(
+                self.marriages_of(person)
+                    .flat_map(|marriage| marriage.participants.others(person)),
+            )
             .collect();
         partners.sort();
         partners.dedup();
         partners
+    }
+
+    /// The partners of `person` (see [`partners`](Self::partners)), the
+    /// latest first: by the most recent date among the births and baptisms
+    /// of their common children and their marriages. The partners without
+    /// such a date come last, the one recorded last (largest identifier)
+    /// first.
+    pub fn partners_by_recency(&self, person: PersonId) -> Vec<PersonId> {
+        let mut latest: HashMap<PersonId, Option<DateSortKey>> = self
+            .partners(person)
+            .into_iter()
+            .map(|partner| (partner, None))
+            .collect();
+        let mut note = |partner: PersonId, event: &Event| {
+            if let (Some(entry), Some(key)) = (latest.get_mut(&partner), event.date.sort_key()) {
+                *entry = (*entry).max(Some(key));
+            }
+        };
+        for family in self.families_as_parent(person) {
+            let Some(partner) = self
+                .families
+                .get(family)
+                .and_then(|family| family.parents.partner_of(person))
+            else {
+                continue;
+            };
+            for child in self.family_children(*family) {
+                for event in self.events_of(*child) {
+                    if matches!(event.kind, EventKind::Birth | EventKind::Baptism)
+                        && event.participants.is_only(*child)
+                    {
+                        note(partner, event);
+                    }
+                }
+            }
+        }
+        for marriage in self.marriages_of(person) {
+            for partner in marriage.participants.others(person) {
+                note(partner, marriage);
+            }
+        }
+        let mut partners: Vec<(PersonId, Option<DateSortKey>)> = latest.into_iter().collect();
+        partners.sort_by(|a, b| b.1.cmp(&a.1).then(b.0.cmp(&a.0)));
+        partners.into_iter().map(|(partner, _)| partner).collect()
+    }
+
+    /// The marriages `person` is one of the partners of.
+    fn marriages_of(&self, person: PersonId) -> impl Iterator<Item = &Event> {
+        self.events_by_person
+            .get(&person)
+            .into_iter()
+            .flatten()
+            .filter_map(|id| self.events.get(id))
+            .filter(|event| event.kind == EventKind::Marriage)
     }
 
     /// The siblings of `person`, by identifier: the other children of their
@@ -918,6 +979,9 @@ impl FamilyTree {
             || !event.associates_are_valid()
         {
             return Err(ModelError::InvalidParticipants(event.id));
+        }
+        if !event.ceremony_is_valid() {
+            return Err(ModelError::CeremonyNotAllowed(event.id));
         }
         if let Some(person) = event
             .associates

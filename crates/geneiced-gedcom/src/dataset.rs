@@ -13,6 +13,7 @@
 //! | a person's parents | `FAM` record: first slot `HUSB`, second slot `WIFE`, whatever their sex |
 //! | birth, baptism, death | `BIRT`, `BAPM`, `DEAT` |
 //! | marriage | `MARR` in the partners' family; with one partner, in a family of its own |
+//! | civil or religious marriage | `TYPE Civil` or `TYPE Religious` of the `MARR` |
 //! | custom event | `EVEN` with its `TYPE` |
 //! | other persons of an event | `ASSO` of the event, with `ROLE OTHER` (their role is not recorded) |
 //! | event description | `NOTE` of the event |
@@ -25,7 +26,7 @@
 
 use std::collections::HashMap;
 
-use geneiced_core::{Event, EventKind, EventPlace, Person, PersonId, PictureFile, Sex};
+use geneiced_core::{Ceremony, Event, EventKind, EventPlace, Person, PersonId, PictureFile, Sex};
 
 use crate::date::{Timestamp, date_value};
 use crate::lines::{Lines, RecordKind, Xref};
@@ -229,6 +230,13 @@ impl<'t> Writer<'_, 't> {
             self.lines.line(1, tag, "Y");
         } else {
             self.lines.tag(1, tag);
+        }
+        if let Some(ceremony) = event.ceremony {
+            let name = match ceremony {
+                Ceremony::Civil => "Civil",
+                Ceremony::Religious => "Religious",
+            };
+            self.lines.line(2, "TYPE", name);
         }
 
         if let Some(date) = date {

@@ -156,11 +156,12 @@ pub enum Step {
 }
 
 /// A place of a chain: one person, or the two common ancestors of a full
-/// relationship.
+/// relationship, or the two persons of a married couple without a child.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ChainNode {
     Person(PersonId),
-    /// The first is in the first parent slot of the child below them.
+    /// The first is in the first parent slot of the child below them; for
+    /// a couple without a child, the first person of the chain.
     Couple(PersonId, PersonId),
 }
 
@@ -175,7 +176,8 @@ impl ChainNode {
 }
 
 /// The persons linking a first person to a second one: `nodes[0]` is the
-/// first person, and `steps[i]` goes from `nodes[i]` to `nodes[i + 1]`.
+/// first person, and `steps[i]` goes from `nodes[i]` to `nodes[i + 1]`. A
+/// married couple without a child is a single couple node, without steps.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Chain {
     nodes: Vec<ChainNode>,
@@ -204,6 +206,14 @@ impl Chain {
         Some(Chain {
             nodes: persons.into_iter().map(ChainNode::Person).collect(),
             steps,
+        })
+    }
+
+    /// The chain of two partners side by side, with no child between them.
+    fn of_couple(first: PersonId, second: PersonId) -> Option<Chain> {
+        (first != second).then(|| Chain {
+            nodes: vec![ChainNode::Couple(first, second)],
+            steps: Vec::new(),
         })
     }
 }
@@ -729,6 +739,11 @@ fn affinity(tree: &FamilyTree, first: PersonId, second: PersonId) -> Option<Tie>
                 married: married(tree, first, second),
             },
             Chain::of_persons(vec![first, child, second], vec![Down, Up]),
+        ));
+    } else if married(tree, first, second) {
+        candidates.push((
+            Relation::Partner { married: true },
+            Chain::of_couple(first, second),
         ));
     }
     // The second person is a relative of the first one's partner.

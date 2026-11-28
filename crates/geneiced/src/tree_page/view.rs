@@ -526,24 +526,21 @@ fn other_parent<'a>(
         .into()
 }
 
+fn relative_name_of(tree: &FamilyTree, person: PersonId, l: &Localizer) -> String {
+    tree.person(person)
+        .map_or_else(|| l.text(msg::UNKNOWN), |person| l.person_name(person))
+}
+
 fn person_form<'a>(
     page: &'a TreeView,
     form: &'a PersonForm,
     tree: &'a FamilyTree,
     l: &'a Localizer,
 ) -> Element<'a, Message> {
-    let relative_name = form
-        .purpose
-        .person()
-        .and_then(|person| tree.person(person))
-        .map_or_else(|| l.text(msg::UNKNOWN), |person| l.person_name(person));
-    // The persons the new one can share events with: for a parent, the
-    // child's other parent; for a child, their parents.
-    let partners: Vec<PersonId> = match form.purpose {
-        FormPurpose::Parent(child) => tree.parents(child).iter().map(|(_, id)| id).collect(),
-        FormPurpose::Child(parent) => std::iter::once(parent).chain(form.other_parent).collect(),
-        FormPurpose::Outside => Vec::new(),
-    };
+    let relative_name = form.purpose.person().map_or_else(
+        || l.text(msg::UNKNOWN),
+        |person| relative_name_of(tree, person, l),
+    );
     let (title, copy_help, save) = match form.purpose {
         FormPurpose::Parent(_) => (
             msg::PARENT_FORM_TITLE,
@@ -560,6 +557,11 @@ fn person_form<'a>(
             msg::CHILD_FORM_COPY_HELP,
             msg::OUTSIDE_FORM_SAVE,
         ),
+        FormPurpose::Spouse { .. } => (
+            msg::SPOUSE_FORM_TITLE,
+            msg::CHILD_FORM_COPY_HELP,
+            msg::SPOUSE_FORM_SAVE,
+        ),
     };
     let record = form.draft.record();
     let fields = Fields {
@@ -571,7 +573,6 @@ fn person_form<'a>(
             names: &page.index,
         },
         l,
-        partners,
     };
 
     let copy_input = text_input(&l.text(msg::PARENT_FORM_COPY_PLACEHOLDER), &form.copy.query)
@@ -611,10 +612,23 @@ fn person_form<'a>(
         FormPurpose::Child(parent) => {
             sections.push(other_parent(tree, parent, form.other_parent, l));
         }
+        FormPurpose::Spouse { person, .. } => sections.push(
+            text(l.format(
+                msg::SPOUSE_FORM_NOTE,
+                &[("name", relative_name_of(tree, person, l).into())],
+            ))
+            .size(13)
+            .style(theme::muted)
+            .into(),
+        ),
         FormPurpose::Outside => {}
     }
-    // An outside person is always a new one.
-    if form.purpose != FormPurpose::Outside {
+    // An outside person and a spouse are always new ones: a spouse who
+    // exists is chosen in the search of the marriage.
+    if !matches!(
+        form.purpose,
+        FormPurpose::Outside | FormPurpose::Spouse { .. }
+    ) {
         sections.extend([
             copy.into(),
             rule::horizontal(1).into(),
