@@ -4,8 +4,9 @@
 //!
 //! The figures are computed when the page is shown after the tree changed
 //! (see [`StatisticsView::refresh`]); their texts are formatted when drawn,
-//! so that a language change needs nothing else. The incomplete cards are
-//! listed by pages, so that a large tree stays quick to draw.
+//! so that a language change needs nothing else. The list of incomplete
+//! cards is folded at first, then listed by pages, so that a large tree
+//! stays quick to draw.
 
 use geneiced_core::statistics::{AgeFigures, Average, GenerationRow, Missing, Statistics};
 use geneiced_core::{Document, EventKind, FamilyTree, ParentAges, PersonId};
@@ -14,6 +15,7 @@ use iced::alignment::Horizontal;
 use iced::widget::{Column, button, column, container, row, scrollable, space, text};
 use iced::{Alignment, Element, Length};
 
+use crate::clock::current_day;
 use crate::selectable::selectable;
 use crate::theme;
 use crate::tree_page::labels::BOLD;
@@ -41,6 +43,8 @@ pub enum Message {
     ShowPerson(PersonId),
     /// Lists more incomplete cards.
     ShowMoreIncomplete,
+    /// Unfolds or folds the list of incomplete cards.
+    ToggleIncomplete,
 }
 
 #[derive(Debug)]
@@ -49,7 +53,9 @@ pub struct StatisticsView {
     /// Revision of the document, parent ages and day the figures were
     /// computed from.
     built_from: Option<(u64, ParentAges, i64)>,
-    /// Number of incomplete cards listed.
+    /// Whether the list of incomplete cards is unfolded.
+    incomplete_open: bool,
+    /// Number of incomplete cards listed once it is.
     incomplete_shown: usize,
 }
 
@@ -58,6 +64,7 @@ impl Default for StatisticsView {
         Self {
             statistics: None,
             built_from: None,
+            incomplete_open: false,
             incomplete_shown: INCOMPLETE_PAGE,
         }
     }
@@ -79,6 +86,7 @@ impl StatisticsView {
     pub fn update(&mut self, message: Message) {
         match message {
             Message::ShowMoreIncomplete => self.incomplete_shown += INCOMPLETE_PAGE,
+            Message::ToggleIncomplete => self.incomplete_open = !self.incomplete_open,
             Message::ShowPerson(_) => {}
         }
     }
@@ -158,6 +166,10 @@ fn tiles<'a>(statistics: &Statistics, l: &Localizer) -> Element<'a, Message> {
         counted(statistics.overview.events, msg::STATS_TILE_EVENTS),
         counted(statistics.overview.places, msg::STATS_TILE_PLACES),
         tile(lifespan, l.text(msg::STATS_TILE_LIFESPAN)),
+        counted(
+            persons.saturating_sub(statistics.incomplete.cards.len()),
+            msg::STATS_TILE_COMPLETE,
+        ),
         tile(
             l.percent(share(statistics.quality.with_birth_date, persons)),
             l.text(msg::STATS_TILE_BIRTH_DATES),
@@ -272,7 +284,8 @@ fn incomplete<'a>(statistics: &Statistics, l: &Localizer) -> Element<'a, Message
 }
 
 /// The incomplete cards, closest to the root person first, each saying what
-/// it misses; the names show the person in the family tree.
+/// it misses; the names show the person in the family tree. The list is
+/// folded until it is asked for.
 fn incomplete_list<'a>(
     page: &StatisticsView,
     statistics: &Statistics,
@@ -293,7 +306,38 @@ fn incomplete_list<'a>(
             ),
         );
     }
-    let shown = page.incomplete_shown.min(cards.len());
+    let total = cards.len();
+    let toggle = |label: MessageId| {
+        button(text(l.text(label)).size(13))
+            .padding([4, 10])
+            .style(button::secondary)
+            .on_press(Message::ToggleIncomplete)
+    };
+    let count = text(l.format(
+        msg::STATS_INCOMPLETE_COUNT,
+        &[
+            ("count", total.into()),
+            ("value", l.integer(total as u128).into()),
+        ],
+    ));
+    if !page.incomplete_open {
+        return section(
+            title,
+            Some(l.text(msg::STATS_INCOMPLETE_LIST_HELP)),
+            card(
+                None,
+                row![
+                    count,
+                    space::horizontal(),
+                    toggle(msg::STATS_INCOMPLETE_SHOW)
+                ]
+                .spacing(12)
+                .align_y(Alignment::Center)
+                .into(),
+            ),
+        );
+    }
+    let shown = page.incomplete_shown.min(total);
     let mut list = cards[..shown]
         .iter()
         .fold(Column::new().spacing(8), |list, entry| {
@@ -337,7 +381,6 @@ fn incomplete_list<'a>(
                 .align_y(Alignment::Center),
             )
         });
-    let total = cards.len();
     let mut footer = row![
         text(l.format(
             msg::STATS_INCOMPLETE_SHOWN,
@@ -369,7 +412,15 @@ fn incomplete_list<'a>(
             .on_press(Message::ShowMoreIncomplete),
         );
     }
-    list = list.push(footer);
+    footer = footer
+        .push(space::horizontal())
+        .push(toggle(msg::STATS_INCOMPLETE_HIDE));
+    list = column![
+        row![count, space::horizontal()].align_y(Alignment::Center),
+        list,
+        footer,
+    ]
+    .spacing(12);
     section(
         title,
         Some(l.text(msg::STATS_INCOMPLETE_LIST_HELP)),
@@ -399,15 +450,6 @@ fn missing_item(item: Missing) -> MessageId {
         Missing::DeathDate => msg::STATS_ITEM_DEATH_DATE,
         Missing::MarriageDate => msg::STATS_ITEM_MARRIAGE_DATE,
     }
-}
-
-/// Today's day number (days since 1970-01-01, in UTC).
-fn current_day() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |elapsed| {
-            i64::try_from(elapsed.as_secs() / 86_400).unwrap_or(i64::MAX)
-        })
 }
 
 fn generations<'a>(statistics: &Statistics, l: &Localizer) -> Element<'a, Message> {
@@ -813,6 +855,15 @@ mod tests {
         };
         assert!(shows(&page, "Incomplete cards"));
         assert!(shows(&page, "Without a death date"));
+        let complete = page.statistics().unwrap().overview.persons - total;
+        assert!(shows(&page, &complete.to_string()));
+        assert!(shows(&page, "complete cards"));
+        // The list is folded at first.
+        assert!(shows(&page, &format!("{total} cards to complete")));
+        assert!(shows(&page, "Show the list"));
+        assert!(!shows(&page, &format!("50 of {total} shown")));
+        page.update(Message::ToggleIncomplete);
+        assert!(shows(&page, "Hide the list"));
         assert!(shows(&page, &format!("50 of {total} shown")));
         assert!(shows(&page, "Show 50 more"));
         page.update(Message::ShowMoreIncomplete);
@@ -820,6 +871,8 @@ mod tests {
         // The list stays as long while the tree does not change.
         page.refresh(&document, ParentAges::default());
         assert_eq!(page.incomplete_shown, 2 * INCOMPLETE_PAGE);
+        page.update(Message::ToggleIncomplete);
+        assert!(shows(&page, "Show the list"));
     }
 
     #[test]

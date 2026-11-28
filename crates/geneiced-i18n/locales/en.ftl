@@ -168,6 +168,10 @@ stats-tile-outside = { $count ->
    *[other] outside persons, not counted
 }
 stats-tile-birth-dates = with a birth date
+stats-tile-complete = { $count ->
+    [one] complete card
+   *[other] complete cards
+}
 stats-men = Men
 stats-women = Women
 stats-unknown-sex = Sex unknown
@@ -196,6 +200,12 @@ stats-missing-marriage-date = With an undated marriage
 stats-incomplete-list = Cards to complete
 stats-incomplete-list-help = Closest to the root person first. Click a name to show the person in the family tree.
 stats-incomplete-none = Every card is complete.
+stats-incomplete-count = { $count ->
+    [one] { $value } card to complete
+   *[other] { $value } cards to complete
+}
+stats-incomplete-show = Show the list
+stats-incomplete-hide = Hide the list
 stats-missing = Missing: { $items }
 stats-item-first-names = first names
 stats-item-last-name = last name

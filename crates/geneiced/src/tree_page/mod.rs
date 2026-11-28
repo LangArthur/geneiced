@@ -32,9 +32,9 @@ use geneiced_core::edit::{
 use geneiced_core::merge::{plan_mark_distinct, plan_merge};
 use geneiced_core::sosa::smallest_number;
 use geneiced_core::{
-    Applied, Change, Command, Document, DuplicateIndex, EditError, EventId, FamilyTree, Membership,
-    NameIndex, Operation, ParentAges, ParentSlot, PersonDraft, PersonId, PersonRecord, PictureFile,
-    Sex, Sosa, TreeViewSettings, WarningIndex,
+    Applied, Change, Command, CompletenessIndex, Document, DuplicateIndex, EditError, EventId,
+    FamilyTree, Membership, NameIndex, Operation, ParentAges, ParentSlot, PersonDraft, PersonId,
+    PersonRecord, PictureFile, Sex, Sosa, TreeViewSettings, WarningIndex,
 };
 use geneiced_i18n::{Localizer, msg};
 use geneiced_layout::{
@@ -83,6 +83,8 @@ pub mod metrics {
     pub const MARKER_WIDTH: f32 = 44.0;
     /// Warning and duplicate badges across the top edge, on the left.
     pub const BADGE: f32 = 20.0;
+    /// The check of a complete card.
+    pub const CHECK: f32 = 14.0;
 }
 
 /// Delay before the full card of the hovered person opens.
@@ -522,6 +524,8 @@ pub struct TreeView {
     membership: Membership,
     warnings: WarningIndex,
     duplicates: DuplicateIndex,
+    /// The persons whose card is complete, marked on their summary card.
+    completeness: CompletenessIndex,
     labels: Labels,
     pictures: Pictures,
     pictures_dir: PathBuf,
@@ -566,6 +570,7 @@ impl TreeView {
             membership: Membership::new(tree),
             warnings: WarningIndex::new(tree, ages),
             duplicates: DuplicateIndex::new(tree),
+            completeness: CompletenessIndex::new(tree, crate::clock::current_day()),
             labels: Labels::default(),
             pictures: Pictures::new(),
             pictures_dir,
@@ -1204,6 +1209,7 @@ impl TreeView {
         }
         self.warnings.apply(tree, operations);
         self.duplicates.apply(tree, operations);
+        self.completeness.apply(tree, operations);
         let structure_changed = operations.iter().any(|operation| {
             matches!(
                 operation,

@@ -7,6 +7,7 @@
 //! This crate has no user interface and no storage, so that all of its logic
 //! can be unit-tested.
 
+pub mod completeness;
 mod couple;
 pub mod date;
 pub mod date_input;
@@ -33,6 +34,7 @@ pub mod statistics;
 pub mod tree;
 pub mod warnings;
 
+pub use completeness::CompletenessIndex;
 pub use date::{Date, DateError, PartialDate, Precision, Qualifier};
 pub use date_input::{DateInputError, DateMode};
 pub use document::{Applied, Document};

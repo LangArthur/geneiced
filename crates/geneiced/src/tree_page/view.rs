@@ -213,6 +213,7 @@ fn body<'a>(page: &'a TreeView, tree: &'a FamilyTree, l: &'a Localizer) -> Eleme
             localizer: l,
             pictures: &page.pictures,
             warnings: &page.warnings,
+            completeness: &page.completeness,
             duplicates: &page.duplicates,
             hovered: page.hovered,
             revision: page.revision,

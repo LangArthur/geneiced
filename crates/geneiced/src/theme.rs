@@ -394,6 +394,9 @@ pub struct TreeColors {
     /// Marker of repeated nodes.
     pub repeated: Color,
     pub on_repeated: Color,
+    /// Check of a complete card.
+    pub complete: Color,
+    pub on_complete: Color,
     /// Shadow under the cards.
     pub shadow: Color,
 }
@@ -425,6 +428,8 @@ pub fn tree_colors(theme: &Theme) -> TreeColors {
             on_sex: n(1),
             repeated: palette.warning.base.color,
             on_repeated: palette.warning.base.text,
+            complete: palette.success.base.color,
+            on_complete: palette.success.base.text,
             shadow: Color::from_rgba(0.0, 0.0, 0.0, 0.35),
         }
     } else {
@@ -442,6 +447,8 @@ pub fn tree_colors(theme: &Theme) -> TreeColors {
             on_sex: n(8),
             repeated: palette.warning.base.color,
             on_repeated: palette.warning.base.text,
+            complete: palette.success.base.color,
+            on_complete: palette.success.base.text,
             shadow: Color::from_rgba(0.0, 0.0, 0.0, 0.18),
         }
     }
@@ -672,6 +679,7 @@ mod tests {
                 ("female", colors.female, colors.on_sex),
                 ("unknown", colors.unknown, colors.on_sex),
                 ("repeated", colors.repeated, colors.on_repeated),
+                ("complete", colors.complete, colors.on_complete),
             ];
             for (name, background, text) in pairs {
                 let ratio = contrast(background, text);

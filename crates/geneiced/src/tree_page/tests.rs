@@ -747,6 +747,33 @@ fn parents_too_old_or_dead_before_the_birth_are_flagged() {
 }
 
 #[test]
+fn complete_cards_are_marked() {
+    let mut fixture = Fixture::new();
+    // Names and sexes, but no dates: nobody is complete.
+    assert!(!fixture.view.completeness.is_complete(id(1)));
+    // Aube, born recently, may still be alive: her card is complete.
+    edit_elsewhere(&mut fixture, 1, born(1990));
+    assert!(fixture.view.completeness.is_complete(id(1)));
+    // Odon, born long ago, misses his death date until it is known.
+    edit_elsewhere(&mut fixture, 2, born(1850));
+    assert!(!fixture.view.completeness.is_complete(id(2)));
+    edit_elsewhere(
+        &mut fixture,
+        2,
+        Change::Date(EventRef::Death, "1920".parse().unwrap()),
+    );
+    assert!(fixture.view.completeness.is_complete(id(2)));
+    // Undo follows too.
+    let undone = fixture.document.undo().unwrap().unwrap();
+    fixture.view.tree_changed(
+        fixture.document.tree(),
+        &undone.operations,
+        &fixture.localizer,
+    );
+    assert!(!fixture.view.completeness.is_complete(id(2)));
+}
+
+#[test]
 fn a_chosen_picture_is_shown_on_the_card() {
     let mut fixture = Fixture::new();
     fixture.open_card(2);

@@ -7,6 +7,7 @@ mod app;
 mod background;
 mod check;
 mod click;
+mod clock;
 mod errors;
 mod export_page;
 mod handoff;

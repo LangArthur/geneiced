@@ -167,6 +167,10 @@ stats-tile-outside = { $count ->
    *[other] personnes extérieures, non comptées
 }
 stats-tile-birth-dates = avec une date de naissance
+stats-tile-complete = { $count ->
+    [one] fiche complète
+   *[other] fiches complètes
+}
 stats-men = Hommes
 stats-women = Femmes
 stats-unknown-sex = Sexe inconnu
@@ -195,6 +199,12 @@ stats-missing-marriage-date = Avec un mariage non daté
 stats-incomplete-list = Fiches à compléter
 stats-incomplete-list-help = Les plus proches de la personne racine d’abord. Cliquez sur un nom pour afficher la personne dans l’arbre.
 stats-incomplete-none = Toutes les fiches sont complètes.
+stats-incomplete-count = { $count ->
+    [one] { $value } fiche à compléter
+   *[other] { $value } fiches à compléter
+}
+stats-incomplete-show = Afficher la liste
+stats-incomplete-hide = Masquer la liste
 stats-missing = Manque : { $items }
 stats-item-first-names = prénoms
 stats-item-last-name = nom

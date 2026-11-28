@@ -4,7 +4,7 @@
 //! detail drops when zooming out (no text, then plain blocks), so that panning
 //! and zooming stay smooth on huge trees.
 
-use geneiced_core::{DuplicateIndex, FamilyTree, PersonId, Sex, WarningIndex};
+use geneiced_core::{CompletenessIndex, DuplicateIndex, FamilyTree, PersonId, Sex, WarningIndex};
 use geneiced_i18n::{Localizer, msg};
 use geneiced_layout::{Camera, NodeId, Rect, TreeLayout};
 use iced::advanced::mouse::Click;
@@ -45,6 +45,7 @@ pub struct TreeCanvas<'a> {
     pub pictures: &'a Pictures,
     pub warnings: &'a WarningIndex,
     pub duplicates: &'a DuplicateIndex,
+    pub completeness: &'a CompletenessIndex,
     pub hovered: Option<NodeId>,
     /// Changes whenever the layout is rebuilt, so that node identifiers kept
     /// by the canvas are forgotten.
@@ -338,6 +339,7 @@ impl Program<Message> for TreeCanvas<'_> {
 
 impl TreeCanvas<'_> {
     /// The warning and duplicate badges of a card, across its top edge on
+    /// the left, and the check of a complete card, across its bottom edge on
     /// the left.
     fn draw_badges(
         &self,
@@ -356,6 +358,14 @@ impl TreeCanvas<'_> {
         }
         if self.duplicates.is_suspected(self.tree, person) {
             draw_duplicate_badge(frame, Point::new(x, y), size, colors);
+        }
+        if self.completeness.is_complete(person) {
+            let size = metrics::CHECK * zoom;
+            let top_left = Point::new(
+                card.x + metrics::PADDING * zoom,
+                card.y + card.height - size / 2.0,
+            );
+            draw_complete_check(frame, top_left, size, colors);
         }
     }
 
@@ -577,6 +587,37 @@ pub(super) fn draw_warning_badge(
         &Path::circle(Point::new(center.x, top_left.y + size * 0.76), width * 0.65),
         mark,
     );
+}
+
+/// A small green circle with a check mark: the person's card is complete.
+pub(super) fn draw_complete_check(
+    frame: &mut Frame,
+    top_left: Point,
+    size: f32,
+    colors: &TreeColors,
+) {
+    let center = Point::new(top_left.x + size / 2.0, top_left.y + size / 2.0);
+    frame.fill(&Path::circle(center, size / 2.0), colors.complete);
+    let stroke = Stroke::default()
+        .with_color(colors.on_complete)
+        .with_width((size * 0.14).max(1.0))
+        .with_line_cap(iced::widget::canvas::LineCap::Round)
+        .with_line_join(iced::widget::canvas::LineJoin::Round);
+    let mark = Path::new(|builder| {
+        builder.move_to(Point::new(
+            top_left.x + size * 0.28,
+            top_left.y + size * 0.52,
+        ));
+        builder.line_to(Point::new(
+            top_left.x + size * 0.44,
+            top_left.y + size * 0.68,
+        ));
+        builder.line_to(Point::new(
+            top_left.x + size * 0.73,
+            top_left.y + size * 0.36,
+        ));
+    });
+    frame.stroke(&mark, stroke);
 }
 
 /// An orange circle with two overlapping cards: the person has suspected

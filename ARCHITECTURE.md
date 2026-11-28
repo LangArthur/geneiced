@@ -209,7 +209,8 @@ Each person in the tree is shown as a summary card with:
 - birth date and death date ("Unknown" when missing);
 - sex, shown by a coloured border: blue for male, pink for female, neutral for unknown;
 - Sosa number;
-- a warning icon when the person has data warnings.
+- a warning icon when the person has data warnings;
+- a small check when the card is complete (see [Statistics page](#statistics-page)).
 
 ## Full card
 
@@ -291,7 +292,7 @@ Each person in the tree is shown as a summary card with:
 # Statistics page
 
 - Shows statistics about the persons of the family tree, and the number of outside persons. The list of figures is in CLAUDE.md.
-- Counts the incomplete cards (missing names, sex, birth or death date, or the date of a marriage) and lists them, closest to the root person first, each saying what is missing; clicking one shows the person in the family tree.
+- Counts the complete and incomplete cards (missing names, sex, birth or death date, or the date of a marriage) and lists the incomplete ones on request, closest to the root person first, each saying what is missing; clicking one shows the person in the family tree.
 
 # Relationship calculator page
 

@@ -1568,6 +1568,10 @@ mod tests {
         // Neither has a date: both cards are to complete, and a name shows
         // the person in the family tree.
         assert!(shows(&app, "Cards to complete"));
+        assert!(shows(&app, "2 cards to complete"));
+        let _ = app.update(Message::Statistics(
+            statistics_page::Message::ToggleIncomplete,
+        ));
         assert!(shows(&app, "Missing: birth date, death date"));
         assert!(shows(&app, "2 of 2 shown"));
         // The list is below the visible part of the window: the message of

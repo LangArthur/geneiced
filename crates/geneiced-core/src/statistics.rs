@@ -23,7 +23,8 @@
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet, VecDeque};
 
-use crate::date::{Date, PartialDate, Qualifier, add_years, compare_chronologically};
+use crate::completeness::missing_of;
+use crate::date::{Date, PartialDate, Qualifier, compare_chronologically};
 use crate::duplicates::DuplicateIndex;
 use crate::event::{EventKind, EventPlace};
 use crate::id::PersonId;
@@ -35,15 +36,14 @@ use crate::sosa::Sosa;
 use crate::tree::FamilyTree;
 use crate::warnings::{ParentAges, WarningIndex};
 
+pub use crate::completeness::{Missing, POSSIBLY_ALIVE_YEARS};
+
 /// Entries of each ranking.
 pub const TOP_ENTRIES: usize = 10;
 /// Longest lives listed.
 pub const LONGEST_LIVES: usize = 10;
 /// Ages above this are treated as data errors.
 pub const MAX_AGE: u32 = 125;
-/// A person born less than this many years ago, with no death recorded, may
-/// still be alive.
-pub const POSSIBLY_ALIVE_YEARS: u32 = 100;
 /// Generations detailed in the table of ancestors. Their counts fit in a
 /// `u128`, and no real pedigree is that deep.
 pub const GENERATION_ROWS: u32 = 127;
@@ -246,29 +246,6 @@ impl Quality {
     }
 }
 
-/// An item an incomplete card misses.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub enum Missing {
-    FirstNames,
-    LastName,
-    Sex,
-    BirthDate,
-    DeathDate,
-    /// The date of one of the person's marriages.
-    MarriageDate,
-}
-
-impl Missing {
-    pub const ALL: [Missing; 6] = [
-        Missing::FirstNames,
-        Missing::LastName,
-        Missing::Sex,
-        Missing::BirthDate,
-        Missing::DeathDate,
-        Missing::MarriageDate,
-    ];
-}
-
 /// A person whose card misses something.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IncompleteCard {
@@ -324,58 +301,6 @@ impl Incomplete {
             })
             .collect();
         Self { cards, by_missing }
-    }
-}
-
-/// What the card of `person` misses.
-fn missing_of(tree: &FamilyTree, person: PersonId, today: i64) -> Vec<Missing> {
-    let Some(record) = tree.person(person) else {
-        return Vec::new();
-    };
-    let dated =
-        |event: Option<&crate::event::Event>| event.is_some_and(|event| !event.date.is_unknown());
-    let birth = tree.unique_event(person, EventKind::Birth);
-    let death = tree.unique_event(person, EventKind::Death);
-    // Without a death recorded, a person born less than a century ago may
-    // still be alive.
-    let possibly_alive = death.is_none()
-        && birth
-            .and_then(|birth| latest_birth_day(&birth.date))
-            .is_some_and(|born| add_years(born, POSSIBLY_ALIVE_YEARS) > today);
-    let mut missing = Vec::new();
-    if record.first_names.is_empty() {
-        missing.push(Missing::FirstNames);
-    }
-    if record.last_name.trim().is_empty() {
-        missing.push(Missing::LastName);
-    }
-    if record.sex == Sex::Unknown {
-        missing.push(Missing::Sex);
-    }
-    if !dated(birth) {
-        missing.push(Missing::BirthDate);
-    }
-    if !dated(death) && !possibly_alive {
-        missing.push(Missing::DeathDate);
-    }
-    if tree
-        .events_of(person)
-        .iter()
-        .any(|event| event.kind == EventKind::Marriage && event.date.is_unknown())
-    {
-        missing.push(Missing::MarriageDate);
-    }
-    missing
-}
-
-/// The latest day a birth date points at, to tell whether the person may
-/// still be alive: an "about" date as the period it is about, an "after"
-/// date by its start (it says nothing about how much later).
-fn latest_birth_day(date: &Date) -> Option<i64> {
-    match date {
-        Date::Qualified(Qualifier::About, date) => Date::On(*date).bounds().1,
-        Date::Qualified(Qualifier::After, _) => date.bounds().0,
-        date => date.bounds().1,
     }
 }
 
