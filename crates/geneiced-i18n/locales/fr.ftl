@@ -171,6 +171,30 @@ stats-with-place = Avec un lieu
 stats-with-source = Avec une source
 stats-with-warnings = Avec des alertes sur les données
 stats-suspected-duplicates = Doublons possibles
+stats-incomplete = Fiches incomplètes
+stats-incomplete-help = Une fiche est incomplète sans prénoms, nom, sexe, date de naissance, date de décès (sauf si la personne est peut-être encore en vie : née il y a moins de 100 ans, sans décès enregistré) ou date de l’un de ses mariages.
+stats-incomplete-total = Fiches incomplètes
+stats-missing-first-names = Sans prénoms
+stats-missing-last-name = Sans nom
+stats-missing-sex = Sexe inconnu
+stats-missing-birth-date = Sans date de naissance
+stats-missing-death-date = Sans date de décès
+stats-missing-marriage-date = Avec un mariage non daté
+stats-incomplete-list = Fiches à compléter
+stats-incomplete-list-help = Les plus proches de la personne racine d’abord. Cliquez sur un nom pour afficher la personne dans l’arbre.
+stats-incomplete-none = Toutes les fiches sont complètes.
+stats-missing = Manque : { $items }
+stats-item-first-names = prénoms
+stats-item-last-name = nom
+stats-item-sex = sexe
+stats-item-birth-date = date de naissance
+stats-item-death-date = date de décès
+stats-item-marriage-date = date de mariage
+stats-incomplete-shown = { $shown } sur { $total } affichées
+stats-incomplete-more = { $count ->
+    [one] En afficher 1 de plus
+   *[other] En afficher { $value } de plus
+}
 stats-generations = Ancêtres par génération
 stats-generation = Génération
 stats-known = Connus / possibles

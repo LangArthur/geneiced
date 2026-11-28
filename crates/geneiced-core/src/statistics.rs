@@ -1,6 +1,6 @@
 //! Figures about a whole tree, shown on the statistics page: an overview,
-//! data quality, ancestors by generation, ages, and the most frequent names,
-//! places and professions.
+//! data quality, the incomplete cards, ancestors by generation, ages, and
+//! the most frequent names, places and professions.
 //!
 //! **Ages** are counted in whole years, from dates known at least to the
 //! year: exact dates, months, years, "about" dates and ranges within one
@@ -10,14 +10,20 @@
 //! present in the tree: a tree holds the ancestors of its root person, so
 //! other children are usually missing.
 //!
+//! **Incomplete cards** miss first names, a last name, a sex, a birth or
+//! death date, or the date of one of their marriages. A person who may
+//! still be alive (born less than [`POSSIBLY_ALIVE_YEARS`] years ago, with
+//! no death recorded) is not missing a death date. Vague dates count as
+//! known.
+//!
 //! **Generations** are counted from the root person: generation 1 holds
 //! their parents, generation n the 2^n places of Sosa numbers 2^n to
 //! 2^(n+1) - 1. A repeated ancestor holds several places.
 
 use std::cmp::Reverse;
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 
-use crate::date::{Date, PartialDate, Qualifier, compare_chronologically};
+use crate::date::{Date, PartialDate, Qualifier, add_years, compare_chronologically};
 use crate::duplicates::DuplicateIndex;
 use crate::event::{EventKind, EventPlace};
 use crate::id::PersonId;
@@ -35,6 +41,9 @@ pub const TOP_ENTRIES: usize = 10;
 pub const LONGEST_LIVES: usize = 10;
 /// Ages above this are treated as data errors.
 pub const MAX_AGE: u32 = 125;
+/// A person born less than this many years ago, with no death recorded, may
+/// still be alive.
+pub const POSSIBLY_ALIVE_YEARS: u32 = 100;
 /// Generations detailed in the table of ancestors. Their counts fit in a
 /// `u128`, and no real pedigree is that deep.
 pub const GENERATION_ROWS: u32 = 127;
@@ -43,6 +52,7 @@ pub const GENERATION_ROWS: u32 = 127;
 pub struct Statistics {
     pub overview: Overview,
     pub quality: Quality,
+    pub incomplete: Incomplete,
     pub generations: Generations,
     pub life: LifeFigures,
     pub rankings: Rankings,
@@ -51,22 +61,23 @@ pub struct Statistics {
 impl Statistics {
     /// The figures of the persons of the family tree; outside persons are
     /// only counted ([`Overview::outside`]). Data warnings check parents
-    /// against `ages`.
-    pub fn of(tree: &FamilyTree, ages: ParentAges) -> Self {
+    /// against `ages`; `today` (a day number) tells who may still be alive.
+    pub fn of(tree: &FamilyTree, ages: ParentAges, today: i64) -> Self {
         let membership = Membership::new(tree);
         let outside = membership.outside_count();
         let mut statistics = match outside {
-            0 => Self::compute(tree, ages),
-            _ => Self::compute(&family_part(tree, &membership), ages),
+            0 => Self::compute(tree, ages, today),
+            _ => Self::compute(&family_part(tree, &membership), ages, today),
         };
         statistics.overview.outside = outside;
         statistics
     }
 
-    fn compute(tree: &FamilyTree, ages: ParentAges) -> Self {
+    fn compute(tree: &FamilyTree, ages: ParentAges, today: i64) -> Self {
         Self {
             overview: Overview::of(tree),
             quality: Quality::of(tree, ages),
+            incomplete: Incomplete::of(tree, today),
             generations: Generations::of(tree),
             life: LifeFigures::of(tree),
             rankings: Rankings::of(tree),
@@ -233,6 +244,159 @@ impl Quality {
         }
         quality
     }
+}
+
+/// An item an incomplete card misses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Missing {
+    FirstNames,
+    LastName,
+    Sex,
+    BirthDate,
+    DeathDate,
+    /// The date of one of the person's marriages.
+    MarriageDate,
+}
+
+impl Missing {
+    pub const ALL: [Missing; 6] = [
+        Missing::FirstNames,
+        Missing::LastName,
+        Missing::Sex,
+        Missing::BirthDate,
+        Missing::DeathDate,
+        Missing::MarriageDate,
+    ];
+}
+
+/// A person whose card misses something.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IncompleteCard {
+    pub person: PersonId,
+    /// What the card misses, in [`Missing::ALL`] order.
+    pub missing: Vec<Missing>,
+    /// Number of parent or child links from the root person.
+    pub distance: u32,
+}
+
+/// The incomplete cards of a tree.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Incomplete {
+    /// Closest to the root person first, then by last name and first names.
+    pub cards: Vec<IncompleteCard>,
+    /// The number of cards missing each item, in [`Missing::ALL`] order.
+    pub by_missing: Vec<(Missing, usize)>,
+}
+
+impl Incomplete {
+    fn of(tree: &FamilyTree, today: i64) -> Self {
+        let distances = distances_from_root(tree);
+        let mut cards: Vec<(IncompleteCard, String, String)> = tree
+            .persons()
+            .filter_map(|person| {
+                let missing = missing_of(tree, person.id, today);
+                (!missing.is_empty()).then(|| {
+                    let card = IncompleteCard {
+                        person: person.id,
+                        missing,
+                        distance: distances.get(&person.id).copied().unwrap_or(u32::MAX),
+                    };
+                    (
+                        card,
+                        fold(&person.last_name),
+                        fold(&person.first_names.join(" ")),
+                    )
+                })
+            })
+            .collect();
+        cards.sort_by(|a, b| {
+            (a.0.distance, &a.1, &a.2, a.0.person).cmp(&(b.0.distance, &b.1, &b.2, b.0.person))
+        });
+        let cards: Vec<IncompleteCard> = cards.into_iter().map(|(card, _, _)| card).collect();
+        let by_missing = Missing::ALL
+            .into_iter()
+            .map(|item| {
+                let count = cards
+                    .iter()
+                    .filter(|card| card.missing.contains(&item))
+                    .count();
+                (item, count)
+            })
+            .collect();
+        Self { cards, by_missing }
+    }
+}
+
+/// What the card of `person` misses.
+fn missing_of(tree: &FamilyTree, person: PersonId, today: i64) -> Vec<Missing> {
+    let Some(record) = tree.person(person) else {
+        return Vec::new();
+    };
+    let dated =
+        |event: Option<&crate::event::Event>| event.is_some_and(|event| !event.date.is_unknown());
+    let birth = tree.unique_event(person, EventKind::Birth);
+    let death = tree.unique_event(person, EventKind::Death);
+    // Without a death recorded, a person born less than a century ago may
+    // still be alive.
+    let possibly_alive = death.is_none()
+        && birth
+            .and_then(|birth| latest_birth_day(&birth.date))
+            .is_some_and(|born| add_years(born, POSSIBLY_ALIVE_YEARS) > today);
+    let mut missing = Vec::new();
+    if record.first_names.is_empty() {
+        missing.push(Missing::FirstNames);
+    }
+    if record.last_name.trim().is_empty() {
+        missing.push(Missing::LastName);
+    }
+    if record.sex == Sex::Unknown {
+        missing.push(Missing::Sex);
+    }
+    if !dated(birth) {
+        missing.push(Missing::BirthDate);
+    }
+    if !dated(death) && !possibly_alive {
+        missing.push(Missing::DeathDate);
+    }
+    if tree
+        .events_of(person)
+        .iter()
+        .any(|event| event.kind == EventKind::Marriage && event.date.is_unknown())
+    {
+        missing.push(Missing::MarriageDate);
+    }
+    missing
+}
+
+/// The latest day a birth date points at, to tell whether the person may
+/// still be alive: an "about" date as the period it is about, an "after"
+/// date by its start (it says nothing about how much later).
+fn latest_birth_day(date: &Date) -> Option<i64> {
+    match date {
+        Date::Qualified(Qualifier::About, date) => Date::On(*date).bounds().1,
+        Date::Qualified(Qualifier::After, _) => date.bounds().0,
+        date => date.bounds().1,
+    }
+}
+
+/// The number of parent or child links from the root person to every
+/// person connected to them.
+fn distances_from_root(tree: &FamilyTree) -> HashMap<PersonId, u32> {
+    let root = tree.root();
+    let mut distances = HashMap::from([(root, 0)]);
+    let mut queue = VecDeque::from([root]);
+    while let Some(person) = queue.pop_front() {
+        let next = distances.get(&person).map_or(0, |distance| distance + 1);
+        let mut relatives: Vec<PersonId> = tree.parents(person).iter().map(|(_, id)| id).collect();
+        relatives.extend(tree.children(person).iter().copied());
+        for relative in relatives {
+            if let std::collections::hash_map::Entry::Vacant(entry) = distances.entry(relative) {
+                entry.insert(next);
+                queue.push_back(relative);
+            }
+        }
+    }
+    distances
 }
 
 /// One generation of the root person's ancestors.

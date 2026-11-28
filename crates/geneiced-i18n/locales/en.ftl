@@ -172,6 +172,30 @@ stats-with-place = With a place
 stats-with-source = With a source
 stats-with-warnings = With data warnings
 stats-suspected-duplicates = Possible duplicates
+stats-incomplete = Incomplete cards
+stats-incomplete-help = A card is incomplete without first names, a last name, a sex, a birth date, a death date (unless the person may still be alive: born less than 100 years ago, with no death recorded) or the date of one of their marriages.
+stats-incomplete-total = Incomplete cards
+stats-missing-first-names = Without first names
+stats-missing-last-name = Without a last name
+stats-missing-sex = Sex unknown
+stats-missing-birth-date = Without a birth date
+stats-missing-death-date = Without a death date
+stats-missing-marriage-date = With an undated marriage
+stats-incomplete-list = Cards to complete
+stats-incomplete-list-help = Closest to the root person first. Click a name to show the person in the family tree.
+stats-incomplete-none = Every card is complete.
+stats-missing = Missing: { $items }
+stats-item-first-names = first names
+stats-item-last-name = last name
+stats-item-sex = sex
+stats-item-birth-date = birth date
+stats-item-death-date = death date
+stats-item-marriage-date = marriage date
+stats-incomplete-shown = { $shown } of { $total } shown
+stats-incomplete-more = { $count ->
+    [one] Show 1 more
+   *[other] Show { $value } more
+}
 stats-generations = Ancestors by generation
 stats-generation = Generation
 stats-known = Known / possible

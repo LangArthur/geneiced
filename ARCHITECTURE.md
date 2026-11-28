@@ -290,6 +290,7 @@ Each person in the tree is shown as a summary card with:
 # Statistics page
 
 - Shows statistics about the persons of the family tree, and the number of outside persons. The list of figures is in CLAUDE.md.
+- Counts the incomplete cards (missing names, sex, birth or death date, or the date of a marriage) and lists them, closest to the root person first, each saying what is missing; clicking one shows the person in the family tree.
 
 # Relationship calculator page
 

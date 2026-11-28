@@ -599,6 +599,12 @@ impl App {
                 let shown = self.handle(Message::Navigate(page));
                 Task::batch([shown, self.handle(Message::Tree(message))])
             }
+            Message::Statistics(message) => {
+                if let TreeState::Open(workspace) = &mut self.tree {
+                    workspace.statistics.update(message);
+                }
+                Task::none()
+            }
             Message::Export(message) => {
                 let TreeState::Open(workspace) = &mut self.tree else {
                     return Task::none();
@@ -1540,7 +1546,7 @@ mod tests {
         assert!(shows(&app, "Ancestors by generation"));
         assert!(shows(&app, "The root person has no known parent yet."));
 
-        add_father(&mut app);
+        let father = add_father(&mut app);
         let _ = app.update(Message::Tick(Instant::now()));
         let TreeState::Open(workspace) = app.tree() else {
             panic!("the tree should be open");
@@ -1549,6 +1555,22 @@ mod tests {
         assert_eq!(statistics.overview.persons, 2);
         assert!(shows(&app, "1 distinct ancestor"));
         assert!(shows(&app, "Valbrume"));
+
+        // Neither has a date: both cards are to complete, and a name shows
+        // the person in the family tree.
+        assert!(shows(&app, "Cards to complete"));
+        assert!(shows(&app, "Missing: birth date, death date"));
+        assert!(shows(&app, "2 of 2 shown"));
+        // The list is below the visible part of the window: the message of
+        // the link is sent directly.
+        let _ = app.update(Message::Statistics(statistics_page::Message::ShowPerson(
+            father,
+        )));
+        assert_eq!(app.page(), Page::FamilyTree);
+        let TreeState::Open(workspace) = app.tree() else {
+            panic!("the tree should be open");
+        };
+        assert_eq!(workspace.view.selected_person(), father);
     }
 
     #[test]

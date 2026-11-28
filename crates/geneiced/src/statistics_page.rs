@@ -4,9 +4,10 @@
 //!
 //! The figures are computed when the page is shown after the tree changed
 //! (see [`StatisticsView::refresh`]); their texts are formatted when drawn,
-//! so that a language change needs nothing else.
+//! so that a language change needs nothing else. The incomplete cards are
+//! listed by pages, so that a large tree stays quick to draw.
 
-use geneiced_core::statistics::{AgeFigures, Average, GenerationRow, Statistics};
+use geneiced_core::statistics::{AgeFigures, Average, GenerationRow, Missing, Statistics};
 use geneiced_core::{Document, EventKind, FamilyTree, ParentAges, PersonId};
 use geneiced_i18n::{Localizer, MessageId, msg};
 use iced::alignment::Horizontal;
@@ -27,33 +28,58 @@ const BAR_HEIGHT: f32 = 8.0;
 const RANKING_WIDTH: f32 = 340.0;
 const COUNT_WIDTH: f32 = 80.0;
 const PERCENT_WIDTH: f32 = 64.0;
+/// Incomplete cards listed at first, and added by "Show more".
+pub const INCOMPLETE_PAGE: usize = 50;
 
 /// An age measure of the life figures: its label, and where to read it.
 type Measure = (MessageId, fn(&AgeFigures) -> &Average);
 
 #[derive(Debug, Clone)]
 pub enum Message {
-    /// A name in the longest lives: the application shows the person on
-    /// the family tree page.
+    /// A name in the longest lives or the incomplete cards: the application
+    /// shows the person on the family tree page.
     ShowPerson(PersonId),
+    /// Lists more incomplete cards.
+    ShowMoreIncomplete,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct StatisticsView {
     statistics: Option<Statistics>,
-    /// Revision of the document and parent ages the figures were computed
-    /// from.
-    built_from: Option<(u64, ParentAges)>,
+    /// Revision of the document, parent ages and day the figures were
+    /// computed from.
+    built_from: Option<(u64, ParentAges, i64)>,
+    /// Number of incomplete cards listed.
+    incomplete_shown: usize,
+}
+
+impl Default for StatisticsView {
+    fn default() -> Self {
+        Self {
+            statistics: None,
+            built_from: None,
+            incomplete_shown: INCOMPLETE_PAGE,
+        }
+    }
 }
 
 impl StatisticsView {
-    /// Computes the figures again if the tree or the parent ages changed
-    /// since.
+    /// Computes the figures again if the tree, the parent ages or the day
+    /// (which tells who may still be alive) changed since.
     pub fn refresh(&mut self, document: &Document, ages: ParentAges) {
-        let source = (document.revision(), ages);
+        let source = (document.revision(), ages, current_day());
         if self.built_from != Some(source) {
-            self.statistics = Some(Statistics::of(document.tree(), ages));
+            self.statistics = Some(Statistics::of(document.tree(), ages, source.2));
             self.built_from = Some(source);
+        }
+    }
+
+    /// Handles the messages of the page; [`Message::ShowPerson`] is the
+    /// application's.
+    pub fn update(&mut self, message: Message) {
+        match message {
+            Message::ShowMoreIncomplete => self.incomplete_shown += INCOMPLETE_PAGE,
+            Message::ShowPerson(_) => {}
         }
     }
 
@@ -78,6 +104,8 @@ pub fn view<'a>(
         tiles(statistics, l),
         overview(statistics, tree, l),
         quality(statistics, l),
+        incomplete(statistics, l),
+        incomplete_list(page, statistics, tree, l),
         generations(statistics, l),
         life(statistics, tree, l),
         rankings(statistics, l),
@@ -219,6 +247,167 @@ fn quality<'a>(statistics: &Statistics, l: &Localizer) -> Element<'a, Message> {
         list.push(share_row(l, l.text(id), count, persons))
     });
     section(l.text(msg::STATS_QUALITY), None, card(None, rows.into()))
+}
+
+/// How many cards miss something, in all and by item.
+fn incomplete<'a>(statistics: &Statistics, l: &Localizer) -> Element<'a, Message> {
+    let persons = statistics.overview.persons;
+    let incomplete = &statistics.incomplete;
+    let rows = incomplete.by_missing.iter().fold(
+        Column::new().spacing(6).push(share_row(
+            l,
+            l.text(msg::STATS_INCOMPLETE_TOTAL),
+            incomplete.cards.len(),
+            persons,
+        )),
+        |list, (item, count)| {
+            list.push(share_row(l, l.text(missing_count(*item)), *count, persons))
+        },
+    );
+    section(
+        l.text(msg::STATS_INCOMPLETE),
+        Some(l.text(msg::STATS_INCOMPLETE_HELP)),
+        card(None, rows.into()),
+    )
+}
+
+/// The incomplete cards, closest to the root person first, each saying what
+/// it misses; the names show the person in the family tree.
+fn incomplete_list<'a>(
+    page: &StatisticsView,
+    statistics: &Statistics,
+    tree: &FamilyTree,
+    l: &Localizer,
+) -> Element<'a, Message> {
+    let cards = &statistics.incomplete.cards;
+    let title = l.text(msg::STATS_INCOMPLETE_LIST);
+    if cards.is_empty() {
+        return section(
+            title,
+            None,
+            card(
+                None,
+                text(l.text(msg::STATS_INCOMPLETE_NONE))
+                    .style(theme::muted)
+                    .into(),
+            ),
+        );
+    }
+    let shown = page.incomplete_shown.min(cards.len());
+    let mut list = cards[..shown]
+        .iter()
+        .fold(Column::new().spacing(8), |list, entry| {
+            let Some(person) = tree.person(entry.person) else {
+                return list;
+            };
+            let date = |kind| {
+                tree.unique_event(entry.person, kind).map_or_else(
+                    || l.text(msg::STATS_NO_VALUE),
+                    |event| l.short_date(&event.date),
+                )
+            };
+            let dates = l.format(
+                msg::STATS_DATES,
+                &[
+                    ("birth", date(EventKind::Birth).into()),
+                    ("death", date(EventKind::Death).into()),
+                ],
+            );
+            let items = entry
+                .missing
+                .iter()
+                .map(|item| l.text(missing_item(*item)))
+                .collect::<Vec<_>>()
+                .join(", ");
+            list.push(
+                row![
+                    column![
+                        button(text(l.person_name(person)).size(14))
+                            .padding([2, 4])
+                            .style(theme::link)
+                            .on_press(Message::ShowPerson(entry.person)),
+                        selectable(dates).size(12).style(theme::muted),
+                    ]
+                    .width(Length::FillPortion(2)),
+                    selectable(l.format(msg::STATS_MISSING, &[("items", items.into())]))
+                        .size(13)
+                        .width(Length::FillPortion(3)),
+                ]
+                .spacing(12)
+                .align_y(Alignment::Center),
+            )
+        });
+    let total = cards.len();
+    let mut footer = row![
+        text(l.format(
+            msg::STATS_INCOMPLETE_SHOWN,
+            &[
+                ("shown", l.integer(shown as u128).into()),
+                ("total", l.integer(total as u128).into()),
+            ],
+        ))
+        .size(13)
+        .style(theme::muted)
+    ]
+    .spacing(12)
+    .align_y(Alignment::Center);
+    if shown < total {
+        let more = INCOMPLETE_PAGE.min(total - shown);
+        footer = footer.push(
+            button(
+                text(l.format(
+                    msg::STATS_INCOMPLETE_MORE,
+                    &[
+                        ("count", more.into()),
+                        ("value", l.integer(more as u128).into()),
+                    ],
+                ))
+                .size(13),
+            )
+            .padding([4, 10])
+            .style(button::secondary)
+            .on_press(Message::ShowMoreIncomplete),
+        );
+    }
+    list = list.push(footer);
+    section(
+        title,
+        Some(l.text(msg::STATS_INCOMPLETE_LIST_HELP)),
+        card(None, list.into()),
+    )
+}
+
+/// The label counting the cards missing `item`.
+fn missing_count(item: Missing) -> MessageId {
+    match item {
+        Missing::FirstNames => msg::STATS_MISSING_FIRST_NAMES,
+        Missing::LastName => msg::STATS_MISSING_LAST_NAME,
+        Missing::Sex => msg::STATS_MISSING_SEX,
+        Missing::BirthDate => msg::STATS_MISSING_BIRTH_DATE,
+        Missing::DeathDate => msg::STATS_MISSING_DEATH_DATE,
+        Missing::MarriageDate => msg::STATS_MISSING_MARRIAGE_DATE,
+    }
+}
+
+/// The name of `item` in the list of what a card misses.
+fn missing_item(item: Missing) -> MessageId {
+    match item {
+        Missing::FirstNames => msg::STATS_ITEM_FIRST_NAMES,
+        Missing::LastName => msg::STATS_ITEM_LAST_NAME,
+        Missing::Sex => msg::STATS_ITEM_SEX,
+        Missing::BirthDate => msg::STATS_ITEM_BIRTH_DATE,
+        Missing::DeathDate => msg::STATS_ITEM_DEATH_DATE,
+        Missing::MarriageDate => msg::STATS_ITEM_MARRIAGE_DATE,
+    }
+}
+
+/// Today's day number (days since 1970-01-01, in UTC).
+fn current_day() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| {
+            i64::try_from(elapsed.as_secs() / 86_400).unwrap_or(i64::MAX)
+        })
 }
 
 fn generations<'a>(statistics: &Statistics, l: &Localizer) -> Element<'a, Message> {
@@ -602,7 +791,36 @@ fn event_kind_name(tree: &FamilyTree, kind: EventKind, l: &Localizer) -> String 
 
 #[cfg(test)]
 mod tests {
+    use geneiced_core::generator::{GeneratorConfig, generate};
+    use geneiced_core::{History, Language};
+
     use super::*;
+
+    #[test]
+    fn incomplete_cards_are_listed_by_pages() {
+        // The generated persons have no death date: most cards miss it.
+        let tree = generate(GeneratorConfig::default()).unwrap();
+        let document = Document::new(tree, History::DEFAULT_CAPACITY);
+        let mut page = StatisticsView::default();
+        page.refresh(&document, ParentAges::default());
+        let total = page.statistics().unwrap().incomplete.cards.len();
+        assert!(total > 2 * INCOMPLETE_PAGE, "{total} incomplete cards");
+        let l = Localizer::new(Language::English);
+        let shows = |page: &StatisticsView, label: &str| {
+            iced_test::simulator(view(page, document.tree(), &l))
+                .find(label)
+                .is_ok()
+        };
+        assert!(shows(&page, "Incomplete cards"));
+        assert!(shows(&page, "Without a death date"));
+        assert!(shows(&page, &format!("50 of {total} shown")));
+        assert!(shows(&page, "Show 50 more"));
+        page.update(Message::ShowMoreIncomplete);
+        assert!(shows(&page, &format!("100 of {total} shown")));
+        // The list stays as long while the tree does not change.
+        page.refresh(&document, ParentAges::default());
+        assert_eq!(page.incomplete_shown, 2 * INCOMPLETE_PAGE);
+    }
 
     #[test]
     fn shares_never_divide_by_zero() {
