@@ -6,6 +6,7 @@
 //! library.sqlite              settings and last opened tree
 //! trees/<id>/tree.sqlite      one database per tree
 //! trees/<id>/pictures/        pictures copied into the tree
+//! trees/<id>/import/          the imported file and the import report
 //! ```
 //!
 //! A tree is first written into `trees/<id>.partial/` and renamed once
@@ -30,9 +31,9 @@ const APPLICATION_DIR: &str = "Geneiced";
 const APPLICATION_DIR: &str = "geneiced";
 const LIBRARY_FILE: &str = "library.sqlite";
 const TREES_DIR: &str = "trees";
-const TREE_FILE: &str = "tree.sqlite";
-const PICTURES_DIR: &str = "pictures";
-const PARTIAL_SUFFIX: &str = ".partial";
+pub(crate) const TREE_FILE: &str = "tree.sqlite";
+pub(crate) const PICTURES_DIR: &str = "pictures";
+pub(crate) const PARTIAL_SUFFIX: &str = ".partial";
 
 const KEY_LANGUAGE: &str = "language";
 const KEY_THEME: &str = "theme";
@@ -46,7 +47,7 @@ const KEY_LAST_TREE: &str = "last_tree";
 pub struct TreeId(String);
 
 impl TreeId {
-    fn generate() -> Self {
+    pub(crate) fn generate() -> Self {
         Self(Uuid::new_v4().hyphenated().to_string())
     }
 
@@ -137,11 +138,11 @@ impl Library {
         &self.root
     }
 
-    fn trees_dir(&self) -> PathBuf {
+    pub(crate) fn trees_dir(&self) -> PathBuf {
         self.root.join(TREES_DIR)
     }
 
-    fn tree_dir(&self, id: &TreeId) -> PathBuf {
+    pub(crate) fn tree_dir(&self, id: &TreeId) -> PathBuf {
         self.trees_dir().join(id.as_str())
     }
 

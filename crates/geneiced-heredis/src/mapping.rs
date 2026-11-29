@@ -22,6 +22,7 @@
 //! What is not imported is kept in [`Leftovers`] for the report.
 
 use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
 
 use geneiced_core::{
     CustomEventType, Event, EventId, EventKind, EventPlace, EventTypeId, FamilyTree, ImportIssue,
@@ -62,6 +63,26 @@ pub struct PictureCandidate {
     /// The small copy of the picture kept in the Heredis file (JPEG).
     pub thumbnail: Option<Vec<u8>>,
 }
+
+impl PictureCandidate {
+    /// Where the picture file may be, in order: the path Heredis stored,
+    /// then the `Media` folder beside the Heredis file (`heredis_file`).
+    pub fn locations(&self, heredis_file: &Path) -> Vec<PathBuf> {
+        let mut locations = Vec::new();
+        if !self.path.is_empty() {
+            locations.push(PathBuf::from(&self.path));
+        }
+        if !self.file_name.is_empty()
+            && let Some(folder) = heredis_file.parent()
+        {
+            locations.push(folder.join(MEDIA_DIR).join(&self.file_name));
+        }
+        locations
+    }
+}
+
+/// The folder Heredis keeps media in, beside its file.
+const MEDIA_DIR: &str = "Media";
 
 /// Builds the tree named `name` from a Heredis file, writing the texts the
 /// import adds (description lines, source texts) in the language of `l`.
@@ -913,6 +934,35 @@ mod tests {
         };
         assert_eq!(place_name(&region).as_deref(), Some("Brumes"));
         assert_eq!(place_name(&HeredisPlace::default()), None);
+    }
+
+    #[test]
+    fn pictures_are_looked_for_where_heredis_stored_them_then_beside_the_file() {
+        let picture = PictureCandidate {
+            person: PersonId::from_raw(1),
+            path: "C:/Photos/aubin.jpg".into(),
+            file_name: "aubin.jpg".into(),
+            thumbnail: None,
+        };
+        let file = Path::new("trees")
+            .join("Valbrume.hmw")
+            .join("Valbrume.heredis");
+        assert_eq!(
+            picture.locations(&file),
+            [
+                PathBuf::from("C:/Photos/aubin.jpg"),
+                Path::new("trees")
+                    .join("Valbrume.hmw")
+                    .join("Media")
+                    .join("aubin.jpg"),
+            ]
+        );
+        let unnamed = PictureCandidate {
+            path: String::new(),
+            file_name: String::new(),
+            ..picture
+        };
+        assert!(unnamed.locations(&file).is_empty());
     }
 
     #[test]

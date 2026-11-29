@@ -717,3 +717,189 @@ fn siblings_outside_persons_and_shared_events_are_saved() {
         [father]
     );
 }
+
+/// A fictional imported tree: Ilda (the root person), with an event whose
+/// date the import changed, and three persons whose pictures are found, only
+/// known by their small copy, or lost.
+fn imported_tree() -> FamilyTree {
+    let person = |raw: i64, first: &str| Person {
+        first_names: vec![first.to_owned()],
+        last_name: "Corbel".into(),
+        ..Person::new(PersonId::from_raw(raw))
+    };
+    let birth = Event {
+        date: "ABT 1850".parse().unwrap(),
+        ..Event::new(
+            geneiced_core::EventId::from_raw(1),
+            EventKind::Birth,
+            Participants::single(PersonId::from_raw(1)),
+        )
+    };
+    FamilyTree::from_parts(geneiced_core::TreeParts {
+        name: "Corbel family".into(),
+        root: Some(PersonId::from_raw(1)),
+        persons: vec![
+            person(1, "Ilda"),
+            person(2, "Aubin"),
+            person(3, "Rose"),
+            person(4, "Léon"),
+        ],
+        events: vec![birth],
+        import_warnings: vec![geneiced_core::ImportWarning {
+            id: geneiced_core::ImportWarningId::from_raw(1),
+            subject: geneiced_core::ImportSubject::EventDate(geneiced_core::EventId::from_raw(1)),
+            issue: geneiced_core::ImportIssue::DateQualifierChanged,
+            original: "CAL 1850".into(),
+        }],
+        ..geneiced_core::TreeParts::default()
+    })
+    .unwrap()
+}
+
+fn image_bytes(format: image::ImageFormat) -> Vec<u8> {
+    let image = image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(
+        6,
+        4,
+        image::Rgb([120, 80, 40]),
+    ));
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    image.write_to(&mut bytes, format).unwrap();
+    bytes.into_inner()
+}
+
+#[test]
+fn an_import_writes_the_tree_its_pictures_the_original_and_the_report() {
+    use geneiced_core::{ImportIssue, ImportSubject};
+    use geneiced_storage::{PictureImport, TreeImport};
+
+    let dir = tempfile::tempdir().unwrap();
+    let library = library(dir.path());
+    let source = dir.path().join("source");
+    std::fs::create_dir_all(&source).unwrap();
+    let original = source.join("Corbel.heredis");
+    std::fs::write(&original, b"a fictional Heredis file").unwrap();
+    let portrait = source.join("aubin.png");
+    std::fs::write(&portrait, image_bytes(image::ImageFormat::Png)).unwrap();
+    let missing = source.join("missing.jpg");
+
+    let import = TreeImport {
+        tree: imported_tree(),
+        pictures: vec![
+            PictureImport {
+                person: PersonId::from_raw(2),
+                locations: vec![missing.clone(), portrait],
+                thumbnail: None,
+                original: "C:/Photos/aubin.png".into(),
+            },
+            PictureImport {
+                person: PersonId::from_raw(3),
+                locations: vec![missing.clone()],
+                thumbnail: Some(image_bytes(image::ImageFormat::Jpeg)),
+                original: "C:/Photos/rose.jpg".into(),
+            },
+            PictureImport {
+                person: PersonId::from_raw(4),
+                locations: vec![missing],
+                thumbnail: Some(b"not a picture".to_vec()),
+                original: "C:/Photos/leon.jpg".into(),
+            },
+        ],
+        original: original.clone(),
+    };
+    let imported = library
+        .import_tree(import, |tree| {
+            format!("{} import warnings", tree.import_warning_count())
+        })
+        .unwrap();
+    assert_eq!(imported.pictures, 2);
+    let tree = &imported.opened.tree;
+    assert_eq!(tree.name(), "Corbel family");
+    let pictures_dir = &imported.opened.pictures_dir;
+    for raw in [2, 3] {
+        let picture = tree
+            .person(PersonId::from_raw(raw))
+            .unwrap()
+            .picture
+            .clone()
+            .unwrap();
+        assert!(pictures::picture_path(pictures_dir, &picture).is_file());
+        assert!(pictures::thumbnail_path(pictures_dir, &picture).is_file());
+    }
+    assert_eq!(tree.person(PersonId::from_raw(4)).unwrap().picture, None);
+
+    // The small copy and the lost picture are warned about, numbered after
+    // the warnings of the import.
+    let warnings: Vec<_> = tree
+        .import_warnings()
+        .map(|warning| {
+            (
+                warning.id.raw(),
+                warning.subject,
+                warning.issue,
+                warning.original.clone(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        warnings[1..],
+        [
+            (
+                2,
+                ImportSubject::Picture(PersonId::from_raw(3)),
+                ImportIssue::PictureFromThumbnail,
+                "C:/Photos/rose.jpg".to_owned(),
+            ),
+            (
+                3,
+                ImportSubject::Picture(PersonId::from_raw(4)),
+                ImportIssue::PictureNotImported,
+                "C:/Photos/leon.jpg".to_owned(),
+            ),
+        ]
+    );
+
+    // The report is written from the tree as saved, beside the original.
+    assert_eq!(
+        std::fs::read_to_string(&imported.report).unwrap(),
+        "3 import warnings"
+    );
+    let import_dir = imported.report.parent().unwrap();
+    assert_eq!(
+        std::fs::read(import_dir.join("Corbel.heredis")).unwrap(),
+        b"a fictional Heredis file"
+    );
+    let entries: Vec<String> = std::fs::read_dir(import_dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(entries.len(), 2, "{entries:?}");
+
+    let id = imported.opened.id.clone();
+    let expected = tree.clone();
+    drop(imported);
+    let reopened = library.open_tree(&id).unwrap();
+    assert_same_tree(&reopened.tree, &expected);
+    assert_eq!(library.trees().unwrap().len(), 1);
+}
+
+#[test]
+fn a_failed_import_leaves_nothing_behind() {
+    use geneiced_storage::TreeImport;
+
+    let dir = tempfile::tempdir().unwrap();
+    let library = library(dir.path());
+    let import = TreeImport {
+        tree: imported_tree(),
+        pictures: Vec::new(),
+        original: dir.path().join("gone.heredis"),
+    };
+    assert!(matches!(
+        library.import_tree(import, |_| String::new()),
+        Err(StorageError::Io { .. })
+    ));
+    assert!(library.trees().unwrap().is_empty());
+    let trees_dir = dir.path().join("library").join("trees");
+    if trees_dir.is_dir() {
+        assert_eq!(std::fs::read_dir(trees_dir).unwrap().count(), 0);
+    }
+}

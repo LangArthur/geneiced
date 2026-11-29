@@ -8,6 +8,7 @@
 
 mod autosave;
 mod error;
+mod import;
 mod library;
 pub mod pictures;
 mod schema;
@@ -15,4 +16,5 @@ mod tree_file;
 
 pub use autosave::Autosaver;
 pub use error::{Result, StorageError};
+pub use import::{ImportedTree, PictureImport, TreeImport};
 pub use library::{Library, OpenedTree, TreeId, TreeState, TreeSummary, UnavailableReason};
