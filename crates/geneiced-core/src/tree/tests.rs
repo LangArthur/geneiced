@@ -569,13 +569,14 @@ fn the_latest_partner_comes_first() {
     tree.apply(&Operation::InsertEvent(root_birth)).unwrap();
     assert_eq!(tree.partners_by_recency(id(2)), [id(3), second, first]);
 
-    // The baptism of a common child counts, and the most recent date wins.
+    // The baptism of a common child counts, even when it is shared (by
+    // twins, say), and the most recent date wins.
     let baptism = Event {
         date: "1830".parse().unwrap(),
         ..Event::new(
             tree.new_event_id(),
             EventKind::Baptism,
-            Participants::single(child),
+            Participants::couple(second, child),
         )
     };
     tree.apply(&Operation::InsertEvent(baptism)).unwrap();
@@ -629,8 +630,8 @@ fn events_have_other_persons_who_are_not_their_participants() {
     assert!(tree.events_with_associate(id(3)).is_empty());
     assert_eq!(tree.events_with_associate(id(1)), [&fewer]);
 
-    // A custom event is about one person; other persons are listed once,
-    // exist and are not its participant.
+    // A custom event is about one or several persons, each once; other
+    // persons are listed once, exist and are not its participants.
     let custom = |participants: Participants, associates: Vec<PersonId>| Event {
         associates,
         ..Event::new(
@@ -640,9 +641,10 @@ fn events_have_other_persons_who_are_not_their_participants() {
         )
     };
     for invalid in [
-        custom(Participants::couple(id(2), id(3)), Vec::new()),
+        custom(Participants::couple(id(2), id(2)), Vec::new()),
         custom(Participants::single(id(2)), vec![id(3), id(3)]),
         custom(Participants::single(id(2)), vec![id(2)]),
+        custom(Participants::couple(id(1), id(2)), vec![id(2)]),
     ] {
         assert!(matches!(
             tree.apply(&Operation::InsertEvent(invalid)),
@@ -656,6 +658,15 @@ fn events_have_other_persons_who_are_not_their_participants() {
         ))),
         Err(ModelError::PersonNotFound(id(42)))
     );
+    // Linked to several persons, it is part of the life of each of them.
+    let shared = custom(
+        Participants::new(vec![id(2), id(3), id(1)]).unwrap(),
+        Vec::new(),
+    );
+    tree.apply(&Operation::InsertEvent(shared.clone())).unwrap();
+    for person in [1, 2, 3] {
+        assert!(tree.events_of(id(person)).contains(&&shared));
+    }
 }
 
 #[test]

@@ -306,8 +306,12 @@ fn merge_events(
             continue;
         }
         let participants = event.participants.replaced(removed, survivor);
-        // An event shared by the two records of the same person alone.
-        if event.participants.contains(survivor) && participants.len() == 1 {
+        // A marriage of the two records of the same person. A linked event
+        // they alone shared stays, as an event of the survivor.
+        if event.kind.has_partner()
+            && event.participants.contains(survivor)
+            && participants.len() == 1
+        {
             changes.remove(event);
         } else {
             let moved = Event {

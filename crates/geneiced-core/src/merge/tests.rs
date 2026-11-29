@@ -1,6 +1,6 @@
 use super::*;
 use crate::date::Date;
-use crate::event::{EventPlace, Place};
+use crate::event::{CustomEventType, EventPlace, Place};
 use crate::relationship::{Family, ParentSlot, Parents};
 
 fn id(raw: i64) -> PersonId {
@@ -363,6 +363,44 @@ fn the_survivor_takes_the_place_of_the_removed_record_among_other_persons() {
     assert_eq!(associates(&root_baptism), [id(4), id(3)]);
     assert_eq!(associates(&father_baptism), [id(4)]);
     assert!(tree.events_with_associate(id(5)).is_empty());
+
+    tree.apply_all(&command.inverse().operations).unwrap();
+    assert_eq!(tree.to_parts().events, before.events);
+}
+
+#[test]
+fn linked_events_follow_the_survivor() {
+    let mut tree = tree();
+    let census_type = CustomEventType {
+        id: tree.new_event_type_id(),
+        name: "Census".into(),
+    };
+    let census = EventKind::Custom(census_type.id);
+    // Shared by the two records alone, then by 5 and 3 with 4 present.
+    let both = Event {
+        associates: vec![id(6)],
+        ..event(&mut tree, census, Participants::couple(id(5), id(4)))
+    };
+    let with_other = Event {
+        associates: vec![id(4)],
+        ..event(&mut tree, census, Participants::couple(id(5), id(3)))
+    };
+    tree.apply_all(&[
+        Operation::InsertEventType(census_type),
+        Operation::InsertEvent(both.clone()),
+        Operation::InsertEvent(with_other.clone()),
+    ])
+    .unwrap();
+    let before = tree.to_parts();
+
+    let command = plan_merge(&tree, id(4), id(5)).unwrap();
+    tree.apply_all(&command.operations).unwrap();
+    let merged = tree.event(both.id).unwrap();
+    assert_eq!(merged.participants, Participants::single(id(4)));
+    assert_eq!(merged.associates, [id(6)]);
+    let merged = tree.event(with_other.id).unwrap();
+    assert_eq!(merged.participants, Participants::couple(id(4), id(3)));
+    assert!(merged.associates.is_empty());
 
     tree.apply_all(&command.inverse().operations).unwrap();
     assert_eq!(tree.to_parts().events, before.events);

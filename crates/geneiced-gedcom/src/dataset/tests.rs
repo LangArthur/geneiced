@@ -261,6 +261,55 @@ fn siblings_without_parents_and_group_events_are_exported() {
     }
 }
 
+/// An event shared by several persons is written in the record of each of
+/// them, the others of them associated with it before its other persons.
+#[test]
+fn shared_events_are_written_in_every_record() {
+    let custom = EventTypeId::from_raw(1);
+    let parts = TreeParts {
+        name: "Shared".into(),
+        root: Some(id(1)),
+        persons: vec![
+            person(1, "Root", "A", Sex::Female),
+            person(2, "Husband", "B", Sex::Male),
+            person(3, "Judge", "C", Sex::Unknown),
+            person(4, "Twin", "A", Sex::Male),
+        ],
+        events: vec![
+            Event {
+                date: Date::On(year(1890)),
+                associates: vec![id(3)],
+                ..event(
+                    1,
+                    EventKind::Custom(custom),
+                    Participants::couple(id(2), id(1)),
+                )
+            },
+            event(2, EventKind::Baptism, Participants::couple(id(1), id(4))),
+        ],
+        event_types: vec![CustomEventType {
+            id: custom,
+            name: "Divorce".into(),
+        }],
+        ..TreeParts::default()
+    };
+    let tree = FamilyTree::from_parts(parts).expect("a valid tree");
+    let stream = write(&Plan::new(&tree), None, &[]);
+    assert_eq!(check_structure(&stream), [4, 0, 0, 0]);
+    let stream = readable(&stream);
+    let divorce = |other: &str| {
+        format!(
+            "1 EVEN\n2 TYPE Divorce\n2 DATE 1890\n2 ASSO {other}\n3 ROLE OTHER\n\
+             2 ASSO @I3@\n3 ROLE OTHER\n"
+        )
+    };
+    assert!(record(&stream, "@I1@").contains(&divorce("@I2@")));
+    assert!(record(&stream, "@I2@").contains(&divorce("@I1@")));
+    assert!(record(&stream, "@I1@").contains("1 BAPM Y\n2 ASSO @I4@\n3 ROLE OTHER\n"));
+    assert!(record(&stream, "@I4@").contains("1 BAPM Y\n2 ASSO @I1@\n3 ROLE OTHER\n"));
+    assert!(!record(&stream, "@I3@").contains("EVEN"));
+}
+
 #[test]
 fn large_generated_trees_are_well_formed() {
     let tree = generate(GeneratorConfig {

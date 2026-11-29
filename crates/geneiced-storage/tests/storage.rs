@@ -666,8 +666,8 @@ fn siblings_outside_persons_and_shared_events_are_saved() {
     let draft = PersonDraft::new(outside, Sex::Unknown);
     let command = plan_add_outside_person(document.tree(), &draft).unwrap();
     save(document.execute(command).unwrap());
-    // A census of the root person with the two others present, and a
-    // birth created by its other person.
+    // A census of the root person with the two others present, shared with
+    // the outside person, and a birth created by its other person.
     let (applied, effect) = document
         .edit(
             root,
@@ -688,6 +688,11 @@ fn siblings_outside_persons_and_shared_events_are_saved() {
             .unwrap();
         save(applied);
     }
+    let (applied, _) = document
+        .edit(root, Change::Link(census, outside))
+        .unwrap()
+        .unwrap();
+    save(applied);
     block_on(autosaver.flush()).unwrap();
     let expected = document.tree().clone();
     drop(autosaver);
@@ -699,8 +704,9 @@ fn siblings_outside_persons_and_shared_events_are_saved() {
         reopened.tree.family_of(root)
     );
     let census = reopened.tree.event(census).unwrap();
-    assert_eq!(census.participants.as_slice(), [root]);
-    assert_eq!(census.associates, [sibling, outside]);
+    assert_eq!(census.participants.as_slice(), [root, outside]);
+    assert_eq!(census.associates, [sibling]);
+    assert_eq!(reopened.tree.events_of(outside), [census]);
     assert_eq!(
         reopened
             .tree

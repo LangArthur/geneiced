@@ -84,7 +84,7 @@ This file is the source of truth for requirements. Decisions taken during implem
 - In a couple of parents made of a man and a woman, the man is always in the first slot (drawn on the left). Any edit that would leave the woman in the first slot (a sex change, a new parent, a merge) swaps the two parents in the same action.
 - Couples: the two parents of a family are linked as a couple.
 - Partners: a person's partners are the other parents of their children and the partners of their marriages. A person can have several marriages, with the same partner (a civil and a religious ceremony) or with different partners. A spouse with no child in common is linked to the person by the marriage only: unless other links connect them to the root person, they are an outside person.
-- Divorces are recorded only as events on the person, with the other spouse described in the event's text or listed among its other persons.
+- Divorces are recorded only as custom events: shared with the other spouse by linking them to the event (see Events), or with the other spouse described in the event's text or listed among its other persons.
 - A person can never be their own ancestor. Any edit that would create such a cycle (for example copying a person's own descendant as their parent, or merging a person with one of their ancestors) is refused, not just warned about, because the tree could not be drawn.
 
 ## Events
@@ -93,9 +93,10 @@ This file is the source of truth for requirements. Decisions taken during implem
 - Users can create custom event types (a name chosen by the user) for any other event. Custom types are reusable within the tree.
 - Fields: type, date, place, description (free text), source (free text).
 - A person has at most one birth and one death event.
-- An event is about one person (birth, baptism, death, custom events), or one or two for a marriage (the partners): it is part of their life. A marriage is stored once: editing it from the card of either partner updates it for both.
+- An event is about one person (birth, death), one or two for a marriage (the partners), or one or more for a baptism or a custom event (the person it was created from and the persons linked to it): it is part of their life. Such an event is stored once: editing it from the card of any of its persons updates it for all of them, and deleting it deletes it for all of them.
 - A marriage can say whether it was civil or religious, when this is known.
 - Any event can also list other persons, of any kind (persons of the family tree or outside persons): those who were present, such as witnesses, godparents or a declarant. Their role is not recorded. The event is not part of their life: it is not shown on their own card.
+- The other persons of a baptism or a custom event can be linked to it, any number of them: the event is then shared with them and part of their life too (for example a divorce shared by the two spouses, a baptism shared by twins, a census by a household). A linked person can be unlinked, becoming one of its other persons again, or removed from the event. Changing the type of an event keeps the persons the new type allows (the first ones), the others becoming its other persons.
 
 ## Dates
 
@@ -236,6 +237,7 @@ Each person in the tree is shown as a summary card with:
   - all names, in this order: last name, married name and sex, first names, nicknames; then the profession, and a "Noble" tick that shows the title field;
   - the birth, the other events and the death in chronological order: the birth first, then the events by date (undated ones last), then the death, then events dated after the death (such as a burial). Each event has its type, date, place, other persons, description and source; the list adding an event comes after them;
   - the other persons of an event are a list of names, each a link to the person (as for the relationships below) with a button removing them from the event. A small "+ Add a person" link under the list opens a search of every person in its place; choosing a person (Enter or a click) adds them and the search closes again, as it does when it is left or on Escape. Without other persons, the event only shows the link;
+  - the other persons of a baptism or a custom event also have a link button, next to the button removing them, which shares the event with them. The persons it is shared with, besides the person of the card, are listed above the other persons, under "Shared with": each a link to the person, with an unlink button (back among the other persons) and a button removing them from the event;
   - a marriage also has its partner and its ceremony (not specified, civil or religious). A new marriage is shared at once with the person's latest partner (the one with the most recent dated common child or marriage, else the one recorded last), so that it appears on both cards. The partner is a link to them, with a button removing them; without a partner, a "+ Choose the partner" link opens a search of every person, the known partners first, ending with a "New person…" entry that opens the person form (the new spouse and the marriage are one undoable action);
   - notes;
   - relationships: parents, siblings, children and partners. Clicking one makes that person the selected person and centres the tree on them (for an outside person, shows their card in the outside persons section).
@@ -318,6 +320,7 @@ Each person in the tree is shown as a summary card with:
 - Exporting as GEDZIP (GEDCOM 7 and the pictures in a single zip file) is nice to have if easy, but not mandatory.
 - Each family is exported as a GEDCOM family: the parent in the first slot as `HUSB` and the parent in the second slot as `WIFE`, whatever their sex.
 - The other persons of an event are exported as associations of the event (`ASSO` with `ROLE OTHER`).
+- A baptism or a custom event shared by several persons is written in the record of each of them, the others of them listed as associations of the event (`ASSO` with `ROLE OTHER`), before its other persons.
 - A civil or religious marriage is a `MARR` with `TYPE Civil` or `TYPE Religious`.
 
 # Undo and redo

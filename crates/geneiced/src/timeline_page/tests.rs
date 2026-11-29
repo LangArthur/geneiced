@@ -212,6 +212,35 @@ fn chips_are_labelled_with_the_type_and_the_persons() {
 }
 
 #[test]
+fn an_event_shared_by_several_persons_is_one_chip_naming_them() {
+    let mut tree = tree();
+    let census = tree
+        .events()
+        .find(|event| event.kind == EventKind::Custom(CENSUS))
+        .unwrap()
+        .clone();
+    let shared = Event {
+        participants: Participants::new(vec![id(1), id(2), id(3)]).unwrap(),
+        ..census.clone()
+    };
+    tree.apply(&Operation::UpdateEvent {
+        old: census,
+        new: shared,
+    })
+    .unwrap();
+    let mut fixture = Fixture::with_tree(tree);
+    assert_eq!(fixture.view.layout.len(), 4);
+    let index = fixture.index_of(EventKind::Custom(CENSUS), id(3));
+    let event = fixture.view.layout.entry(index).unwrap().event;
+    let label = fixture.view.labels.get(&event).cloned().unwrap();
+    assert!(label.starts_with("Census · Aube Valbrume and"), "{label}");
+    fixture.open_card(index);
+    for name in ["Aube Valbrume", "Odon Valbrume", "Ilda Corbel"] {
+        assert!(fixture.shows(name), "{name}");
+    }
+}
+
+#[test]
 fn hidden_types_are_left_out_and_saved_in_the_settings() {
     let mut fixture = Fixture::new();
     fixture.send(Message::ToggleFilter);

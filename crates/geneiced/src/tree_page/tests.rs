@@ -1,5 +1,6 @@
 use geneiced_core::{
-    CommandKind, EventKind, EventRef, History, Language, ParentSlot, Person, Sex, TreeViewSettings,
+    CommandKind, EventKind, EventRef, History, KindInput, Language, ParentSlot, Person, Sex,
+    TreeViewSettings,
 };
 use geneiced_layout::Point;
 use iced::mouse;
@@ -1652,6 +1653,60 @@ fn other_persons_are_added_to_an_event_from_the_full_card() {
     fixture.send(Message::Editor(EditorMessage::ShowPerson(id(3))));
     assert_eq!(fixture.view.selected_person(), id(3));
     assert!(fixture.view.card.is_none());
+}
+
+#[test]
+fn an_event_is_shared_by_linking_one_of_its_other_persons() {
+    let mut fixture = Fixture::new();
+    edit_elsewhere(
+        &mut fixture,
+        1,
+        Change::AddEvent(KindInput::NewCustom("Divorce".into())),
+    );
+    let event = fixture.tree().events_of(id(1))[0].id;
+    edit_elsewhere(
+        &mut fixture,
+        1,
+        Change::AddAssociate(EventRef::Event(event), id(2)),
+    );
+    let persons = |fixture: &Fixture| {
+        let event = fixture.tree().event(event).unwrap();
+        (
+            event.participants.as_slice().to_vec(),
+            event.associates.clone(),
+        )
+    };
+    fixture.open_card(1);
+    assert!(shows(&fixture, "Other persons"));
+    assert!(!shows(&fixture, "Shared with"));
+
+    // Linked, Odon is listed under "Shared with" instead.
+    fixture.send(Message::Editor(EditorMessage::Link(event, id(2))));
+    assert_eq!(persons(&fixture), (vec![id(1), id(2)], vec![]));
+    assert!(shows(&fixture, "Shared with"));
+    assert!(!shows(&fixture, "Other persons"));
+    assert_eq!(fixture.view.card.as_ref().unwrap().person, id(1));
+
+    // The event is in Odon's card too, shared with Aube; unlinked from
+    // there, she becomes one of its other persons.
+    while fixture.view.card.is_some() {
+        assert!(fixture.escape());
+    }
+    fixture.open_card(2);
+    assert!(shows(&fixture, "Shared with"));
+    fixture.send(Message::Editor(EditorMessage::Unlink(event, id(1))));
+    assert_eq!(persons(&fixture), (vec![id(2)], vec![id(1)]));
+    assert!(shows(&fixture, "Other persons"));
+    assert!(!shows(&fixture, "Shared with"));
+    assert!(fixture.tree().events_of(id(1)).is_empty());
+
+    // Linked again, then removed: Aube leaves the event.
+    fixture.send(Message::Editor(EditorMessage::Link(event, id(1))));
+    assert_eq!(persons(&fixture), (vec![id(2), id(1)], vec![]));
+    fixture.send(Message::Editor(EditorMessage::RemoveLinked(event, id(1))));
+    assert_eq!(persons(&fixture), (vec![id(2)], vec![]));
+    assert!(!shows(&fixture, "Shared with"));
+    assert!(!shows(&fixture, "Other persons"));
 }
 
 #[test]

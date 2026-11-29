@@ -291,6 +291,8 @@ fn shared_events_have_a_partner() {
         Change::Description(EventRef::Event(marriage), "In Lyon".into()),
     );
     assert_eq!(document.tree().events_of(id(2))[0].description, "In Lyon");
+    // A baptism can be shared: both partners stay linked to it, but it has
+    // no partner.
     edit(
         &mut document,
         1,
@@ -298,14 +300,25 @@ fn shared_events_have_a_partner() {
     );
     assert_eq!(
         document.tree().event(marriage).unwrap().participants,
-        Participants::single(id(1))
+        Participants::couple(id(2), id(1))
     );
-    assert_eq!(
-        document
-            .edit(id(1), Change::Partner(marriage, Some(id(2))))
-            .err(),
-        Some(EditError::PartnerNotAllowed)
+    for partner in [Some(id(2)), None] {
+        assert_eq!(
+            document
+                .edit(id(1), Change::Partner(marriage, partner))
+                .err(),
+            Some(EditError::PartnerNotAllowed)
+        );
+    }
+    // A death is about one person: the partner becomes an other person.
+    edit(
+        &mut document,
+        1,
+        Change::Kind(marriage, KindInput::Existing(EventKind::Death)),
     );
+    let death = document.tree().event(marriage).unwrap();
+    assert_eq!(death.participants, Participants::single(id(1)));
+    assert_eq!(death.associates, [id(2)]);
 }
 
 /// Adds a marriage to `person` from their card, returning it.
@@ -1039,7 +1052,7 @@ fn every_event_takes_other_persons() {
     edit(
         &mut document,
         1,
-        Change::Kind(event, KindInput::Existing(EventKind::Baptism)),
+        Change::Kind(event, KindInput::Existing(EventKind::Death)),
     )
     .unwrap();
     assert_eq!(persons(&document), (vec![id(1)], vec![mother, id(2)]));
@@ -1129,4 +1142,236 @@ fn the_new_person_of_a_form_can_have_other_persons_at_their_events() {
         .unique_event(parent, EventKind::Birth)
         .unwrap();
     assert_eq!(birth.associates, [id(2)]);
+}
+
+/// Adds a custom event "Divorce" to `person` with `others` as its other
+/// persons, returning its identifier.
+fn add_shared_event(document: &mut Document, person: i64, others: &[PersonId]) -> EventId {
+    let (_, effect) = document
+        .edit(
+            id(person),
+            Change::AddEvent(KindInput::NewCustom("Divorce".into())),
+        )
+        .unwrap()
+        .unwrap();
+    let event = effect.added_event.unwrap();
+    for other in others {
+        edit(
+            document,
+            person,
+            Change::AddAssociate(EventRef::Event(event), *other),
+        )
+        .unwrap();
+    }
+    event
+}
+
+/// The persons an event is about and its other persons.
+fn persons_of(document: &Document, event: EventId) -> (Vec<PersonId>, Vec<PersonId>) {
+    let event = document.tree().event(event).unwrap();
+    (
+        event.participants.as_slice().to_vec(),
+        event.associates.clone(),
+    )
+}
+
+#[test]
+fn linked_persons_share_the_event() {
+    let mut document = document();
+    let mother = add_mother(&mut document);
+    let event = add_shared_event(&mut document, 1, &[id(2), mother]);
+
+    let applied = edit(&mut document, 1, Change::Link(event, mother)).unwrap();
+    assert_eq!(applied.kind, CommandKind::EditEvent);
+    assert_eq!(
+        persons_of(&document, event),
+        (vec![id(1), mother], vec![id(2)])
+    );
+    assert_eq!(document.tree().events_of(mother).len(), 1);
+    assert!(document.tree().events_with_associate(mother).is_empty());
+
+    // Edited from the card of either of them, it changes for both.
+    edit(
+        &mut document,
+        mother.raw(),
+        Change::Date(EventRef::Event(event), date("1871")),
+    )
+    .unwrap();
+    assert_eq!(
+        PersonRecord::of(document.tree(), id(1)).unwrap().events[0].date,
+        date("1871")
+    );
+    // Any number of persons can be linked, in the order they are linked.
+    edit(&mut document, mother.raw(), Change::Link(event, id(2))).unwrap();
+    assert_eq!(
+        persons_of(&document, event),
+        (vec![id(1), mother, id(2)], vec![])
+    );
+    document.undo().unwrap();
+
+    // Unlinked from the mother's card, the first person becomes one of the
+    // other persons again, after the others.
+    edit(&mut document, mother.raw(), Change::Unlink(event, id(1))).unwrap();
+    assert_eq!(
+        persons_of(&document, event),
+        (vec![mother], vec![id(2), id(1)])
+    );
+    assert!(document.tree().events_of(id(1)).is_empty());
+    document.undo().unwrap();
+    assert_eq!(
+        persons_of(&document, event),
+        (vec![id(1), mother], vec![id(2)])
+    );
+
+    // Removed, a linked person leaves the event.
+    edit(&mut document, 1, Change::RemoveLinked(event, mother)).unwrap();
+    assert_eq!(persons_of(&document, event), (vec![id(1)], vec![id(2)]));
+    assert!(document.tree().events_of(mother).is_empty());
+    assert!(document.tree().events_with_associate(mother).is_empty());
+    document.undo().unwrap();
+
+    // The bin deletes it for everybody, whoever's card it is used from.
+    let applied = edit(
+        &mut document,
+        mother.raw(),
+        Change::RemoveEvent(EventRef::Event(event)),
+    )
+    .unwrap();
+    assert_eq!(applied.kind, CommandKind::DeleteEvent);
+    assert!(document.tree().event(event).is_none());
+    assert!(document.tree().events_of(id(1)).is_empty());
+    document.undo().unwrap();
+    assert_eq!(
+        persons_of(&document, event),
+        (vec![id(1), mother], vec![id(2)])
+    );
+}
+
+#[test]
+fn only_the_other_persons_of_baptisms_and_custom_events_are_linked() {
+    let mut document = document();
+    let mother = add_mother(&mut document);
+    let event = add_shared_event(&mut document, 1, &[id(2)]);
+    let refused = |document: &mut Document, change: Change| document.edit(id(1), change).err();
+    // Only the other persons can be linked, and only the persons linked
+    // besides the person of the card can be unlinked or removed.
+    for change in [
+        Change::Link(event, mother),
+        Change::Unlink(event, id(1)),
+        Change::Unlink(event, id(2)),
+        Change::RemoveLinked(event, id(1)),
+        Change::RemoveLinked(event, mother),
+    ] {
+        assert_eq!(refused(&mut document, change), Some(EditError::NotInEvent));
+    }
+    // A baptism can be linked; a marriage has a partner instead, and a
+    // birth or a death is about one person.
+    edit(
+        &mut document,
+        1,
+        Change::Kind(event, KindInput::Existing(EventKind::Baptism)),
+    )
+    .unwrap();
+    edit(&mut document, 1, Change::Link(event, id(2))).unwrap();
+    assert_eq!(persons_of(&document, event), (vec![id(1), id(2)], vec![]));
+    edit(&mut document, 1, Change::Unlink(event, id(2))).unwrap();
+    edit(
+        &mut document,
+        1,
+        Change::Kind(event, KindInput::Existing(EventKind::Marriage)),
+    )
+    .unwrap();
+    for change in [Change::Link(event, id(2)), Change::Unlink(event, mother)] {
+        assert_eq!(
+            refused(&mut document, change),
+            Some(EditError::LinkNotAllowed)
+        );
+    }
+    edit(
+        &mut document,
+        1,
+        Change::AddAssociate(EventRef::Birth, id(2)),
+    )
+    .unwrap();
+    let birth = document
+        .tree()
+        .unique_event(id(1), EventKind::Birth)
+        .unwrap()
+        .id;
+    assert_eq!(
+        refused(&mut document, Change::Link(birth, id(2))),
+        Some(EditError::LinkNotAllowed)
+    );
+    let missing = EventId::from_raw(99);
+    assert_eq!(
+        refused(&mut document, Change::Link(missing, id(2))),
+        Some(EditError::Model(ModelError::EventNotFound(missing)))
+    );
+}
+
+#[test]
+fn a_kind_change_keeps_the_linked_persons_the_new_kind_allows() {
+    let mut document = document();
+    let mother = add_mother(&mut document);
+    let event = add_shared_event(&mut document, 1, &[mother, id(2)]);
+    edit(&mut document, 1, Change::Link(event, mother)).unwrap();
+    edit(&mut document, 1, Change::Link(event, id(2))).unwrap();
+    // Changed from the mother's card into a marriage: the first linked
+    // person is her partner, the others become other persons.
+    edit(
+        &mut document,
+        mother.raw(),
+        Change::Kind(event, KindInput::Existing(EventKind::Marriage)),
+    )
+    .unwrap();
+    assert_eq!(
+        persons_of(&document, event),
+        (vec![mother, id(1)], vec![id(2)])
+    );
+    // A marriage turned into a custom event (a divorce...) stays shared.
+    edit(
+        &mut document,
+        1,
+        Change::Kind(event, KindInput::NewCustom("Divorce".into())),
+    )
+    .unwrap();
+    assert_eq!(
+        persons_of(&document, event),
+        (vec![mother, id(1)], vec![id(2)])
+    );
+}
+
+#[test]
+fn the_new_person_of_a_form_can_share_an_event() {
+    let mut document = document();
+    let parent = document.new_person_id();
+    let mut draft = PersonDraft::new(parent, Sex::Female);
+    document.with_ids(|tree, ids| {
+        let event = draft
+            .apply(
+                tree,
+                ids,
+                Change::AddEvent(KindInput::NewCustom("Census".into())),
+            )
+            .unwrap()
+            .added_event
+            .unwrap();
+        draft
+            .apply(
+                tree,
+                ids,
+                Change::AddAssociate(EventRef::Event(event), id(2)),
+            )
+            .unwrap();
+        draft.apply(tree, ids, Change::Link(event, id(2))).unwrap();
+    });
+    let command = document
+        .with_ids(|tree, ids| plan_add_parent(tree, ids, id(1), &draft))
+        .unwrap();
+    document.execute(command).unwrap();
+    let tree = document.tree();
+    let shared = tree.events_of(id(2));
+    assert_eq!(shared.len(), 1);
+    assert_eq!(shared[0].participants.as_slice(), [parent, id(2)]);
+    assert_eq!(tree.events_of(parent), shared);
 }

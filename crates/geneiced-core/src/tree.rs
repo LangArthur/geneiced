@@ -359,10 +359,9 @@ impl FamilyTree {
                 continue;
             };
             for child in self.family_children(*family) {
+                // A baptism may be shared, for example by twins.
                 for event in self.events_of(*child) {
-                    if matches!(event.kind, EventKind::Birth | EventKind::Baptism)
-                        && event.participants.is_only(*child)
-                    {
+                    if matches!(event.kind, EventKind::Birth | EventKind::Baptism) {
                         note(partner, event);
                     }
                 }

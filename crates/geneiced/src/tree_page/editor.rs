@@ -7,7 +7,9 @@
 //! places of the tree, created, or kept as free text. The other persons of
 //! an event are listed by name; a link opens a search adding one. The
 //! partner of a marriage is shown the same way, a search choosing them when
-//! the marriage has none.
+//! the marriage has none. The other persons of a baptism or a custom event
+//! can be linked to it, which shares it with them: they are then listed
+//! above the other persons, under "Shared with".
 
 use std::fmt;
 
@@ -20,7 +22,7 @@ use geneiced_core::{
 };
 use geneiced_i18n::{Localizer, MessageId, msg};
 use iced::widget::{
-    Column, Id, button, column, container, mouse_area, row, rule, space, text, text_editor,
+    Column, Id, Row, button, column, container, mouse_area, row, rule, space, text, text_editor,
     text_input, tooltip,
 };
 use iced::{Alignment, Element, Length, Task};
@@ -147,6 +149,14 @@ pub enum EditorMessage {
     /// A person found by the search of an event was chosen.
     AddAssociate(EventRef, PersonId),
     RemoveAssociate(EventRef, PersonId),
+    /// The link button of one of the other persons of a baptism or a custom
+    /// event: the event becomes part of their life too.
+    Link(EventId, PersonId),
+    /// The unlink button of a person the event is shared with: they become
+    /// one of its other persons again.
+    Unlink(EventId, PersonId),
+    /// The "×" of a person the event is shared with.
+    RemoveLinked(EventId, PersonId),
     /// The name of a person was clicked: the owner of the editor shows
     /// them.
     ShowPerson(PersonId),
@@ -415,7 +425,7 @@ impl Editor {
         let stale = match self.person_search {
             Some(Field::Person(target @ EventRef::Event(_))) => record.event(target).is_none(),
             Some(Field::Partner(id)) => record.event(EventRef::Event(id)).is_none_or(|event| {
-                !event.kind.allows_several() || !event.participants.is_only(record.person.id)
+                !event.kind.has_partner() || !event.participants.is_only(record.person.id)
             }),
             _ => false,
         };
@@ -655,6 +665,18 @@ impl Editor {
             EditorMessage::RemoveAssociate(target, person) => {
                 output.changes.extend(self.commit(record, lookup));
                 output.changes.push(Change::RemoveAssociate(target, person));
+            }
+            EditorMessage::Link(id, person) => {
+                output.changes.extend(self.commit(record, lookup));
+                output.changes.push(Change::Link(id, person));
+            }
+            EditorMessage::Unlink(id, person) => {
+                output.changes.extend(self.commit(record, lookup));
+                output.changes.push(Change::Unlink(id, person));
+            }
+            EditorMessage::RemoveLinked(id, person) => {
+                output.changes.extend(self.commit(record, lookup));
+                output.changes.push(Change::RemoveLinked(id, person));
             }
             // Handled by the owner of the editor.
             EditorMessage::ShowPerson(_) => {}
@@ -1253,8 +1275,11 @@ impl<'a> Fields<'a> {
             content = content.push(input);
         }
         content = content.push(self.date(target)).push(self.place(target));
-        if event.kind == EventKind::Marriage {
+        if event.kind.has_partner() {
             content = content.push(self.partner(event)).push(self.ceremony(event));
+        }
+        if let Some(linked) = self.linked(event) {
+            content = content.push(linked);
         }
         content
             .push(self.persons(target))
@@ -1269,13 +1294,12 @@ impl<'a> Fields<'a> {
         )
     }
 
-    /// A person of an event: their name (a link to them, except in a form)
-    /// and a "×" button sending `remove`, with the tooltip `remove_label`.
+    /// A person of an event: their name (a link to them, except in a form),
+    /// then the buttons acting on them.
     fn person_row(
         &self,
         person: PersonId,
-        remove: EditorMessage,
-        remove_label: MessageId,
+        actions: Vec<Element<'a, EditorMessage>>,
     ) -> Element<'a, EditorMessage> {
         let shown: Element<'a, EditorMessage> = if self.lookup.draft.is_none() {
             button(text(self.name(person)).size(14))
@@ -1289,22 +1313,77 @@ impl<'a> Fields<'a> {
                 .padding([1, 4])
                 .into()
         };
-        row![
-            shown,
-            space::horizontal(),
-            tooltip(
-                button(text("×").size(14))
-                    .padding([0, 6])
-                    .style(theme::link)
-                    .on_press(remove),
-                container(text(self.l.text(remove_label)).size(13))
-                    .padding(6)
-                    .style(theme::panel),
-                tooltip::Position::Top,
-            ),
-        ]
-        .align_y(Alignment::Center)
+        actions
+            .into_iter()
+            .fold(row![shown, space::horizontal()], Row::push)
+            .spacing(2)
+            .align_y(Alignment::Center)
+            .into()
+    }
+
+    /// A button of a person row sending `message`, with the tooltip
+    /// `label`.
+    fn row_button(
+        &self,
+        content: impl Into<Element<'a, EditorMessage>>,
+        padding: [u16; 2],
+        message: EditorMessage,
+        label: MessageId,
+    ) -> Element<'a, EditorMessage> {
+        tooltip(
+            button(content)
+                .padding(padding)
+                .style(theme::link)
+                .on_press(message),
+            container(text(self.l.text(label)).size(13))
+                .padding(6)
+                .style(theme::panel),
+            tooltip::Position::Top,
+        )
         .into()
+    }
+
+    /// The "×" button of a person row.
+    fn remove_button(
+        &self,
+        message: EditorMessage,
+        label: MessageId,
+    ) -> Element<'a, EditorMessage> {
+        self.row_button(text("×").size(14), [0, 6], message, label)
+    }
+
+    /// The persons a baptism or a custom event is shared with, besides the
+    /// person of the card: their names, each with a button making them one
+    /// of its other persons again and a "×" taking them out of the event.
+    /// Nothing for the other kinds, or when it is shared with nobody.
+    fn linked(&self, event: &Event) -> Option<Element<'a, EditorMessage>> {
+        if !event.kind.can_be_linked() {
+            return None;
+        }
+        let id = event.id;
+        let mut linked = event.participants.others(self.record.person.id).peekable();
+        linked.peek()?;
+        let rows = linked.fold(
+            column![label(self.l.text(msg::EVENT_FIELD_LINKED))].spacing(2),
+            |rows, person| {
+                rows.push(self.person_row(
+                    person,
+                    vec![
+                        self.row_button(
+                            icons::unlink(),
+                            [2, 4],
+                            EditorMessage::Unlink(id, person),
+                            msg::EVENT_UNLINK_PERSON,
+                        ),
+                        self.remove_button(
+                            EditorMessage::RemoveLinked(id, person),
+                            msg::EVENT_REMOVE_PERSON,
+                        ),
+                    ],
+                ))
+            },
+        );
+        Some(rows.into())
     }
 
     /// The partner of a marriage: their name with a button removing them;
@@ -1316,13 +1395,9 @@ impl<'a> Fields<'a> {
         let id = event.id;
         let mut content = column![label(l.text(msg::EVENT_FIELD_PARTNER))].spacing(2);
         if let Some(partner) = event.participants.others(self.record.person.id).next() {
-            return content
-                .push(self.person_row(
-                    partner,
-                    EditorMessage::Partner(id, None),
-                    msg::EVENT_REMOVE_PARTNER,
-                ))
-                .into();
+            let remove =
+                self.remove_button(EditorMessage::Partner(id, None), msg::EVENT_REMOVE_PARTNER);
+            return content.push(self.person_row(partner, vec![remove])).into();
         }
         let field = Field::Partner(id);
         if self.editor.person_search != Some(field) {
@@ -1400,24 +1475,35 @@ impl<'a> Fields<'a> {
     }
 
     /// The other persons of an event: their names (links to them, except in
-    /// a form), each removable, then a link opening the search that adds
-    /// one, or the search itself.
+    /// a form), each removable and, for a baptism or a custom event, with a
+    /// button sharing the event with them; then a link opening the search
+    /// that adds one, or the search itself.
     fn persons(&self, target: EventRef) -> Element<'a, EditorMessage> {
         let l = self.l;
-        let associates = self
-            .record
-            .event(target)
-            .map_or(&[][..], |event| event.associates.as_slice());
+        let event = self.record.event(target);
+        let associates = event.map_or(&[][..], |event| event.associates.as_slice());
+        let linkable = event
+            .filter(|event| event.kind.can_be_linked())
+            .map(|event| event.id);
         let mut content = Column::new().spacing(2);
         if !associates.is_empty() {
             content = content.push(label(l.text(msg::EVENT_FIELD_PERSONS)));
         }
         for &person in associates {
-            content = content.push(self.person_row(
-                person,
+            let mut actions = Vec::with_capacity(2);
+            if let Some(id) = linkable {
+                actions.push(self.row_button(
+                    icons::link(),
+                    [2, 4],
+                    EditorMessage::Link(id, person),
+                    msg::EVENT_LINK_PERSON,
+                ));
+            }
+            actions.push(self.remove_button(
                 EditorMessage::RemoveAssociate(target, person),
                 msg::EVENT_REMOVE_PERSON,
             ));
+            content = content.push(self.person_row(person, actions));
         }
         if self.editor.person_search != Some(Field::Person(target)) {
             return content

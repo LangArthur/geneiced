@@ -50,6 +50,10 @@ pub enum EditError {
     PartnerNotAllowed,
     #[error("the person already takes part in the event")]
     AlreadyInEvent,
+    #[error("the event cannot be shared with its other persons")]
+    LinkNotAllowed,
+    #[error("the person does not take part in the event in this way")]
+    NotInEvent,
     #[error("the two persons have different parents")]
     ParentsDiffer,
     #[error("the two persons are parents of the same child")]
@@ -128,6 +132,17 @@ pub enum Change {
     AddAssociate(EventRef, PersonId),
     /// Removes a person from the other persons of an event.
     RemoveAssociate(EventRef, PersonId),
+    /// Links one of the other persons of a baptism or a custom event to it:
+    /// they become one of the persons it is about, after the others, and
+    /// the event is part of their life too.
+    Link(EventId, PersonId),
+    /// Makes a person linked to a baptism or a custom event (other than the
+    /// person of the record) one of its other persons again, after the
+    /// others.
+    Unlink(EventId, PersonId),
+    /// Takes a person linked to a baptism or a custom event (other than the
+    /// person of the record) out of the event.
+    RemoveLinked(EventId, PersonId),
     /// Adds an event. A marriage is shared at once with the person's latest
     /// partner, if they have one.
     AddEvent(KindInput),
@@ -328,7 +343,10 @@ fn command_kind(change: &Change) -> CommandKind {
         | Change::Partner(..)
         | Change::Ceremony(..)
         | Change::AddAssociate(..)
-        | Change::RemoveAssociate(..) => CommandKind::EditEvent,
+        | Change::RemoveAssociate(..)
+        | Change::Link(..)
+        | Change::Unlink(..)
+        | Change::RemoveLinked(..) => CommandKind::EditEvent,
     }
 }
 
@@ -716,7 +734,7 @@ pub fn plan_add_spouse(
     let event = tree
         .event(marriage)
         .ok_or(ModelError::EventNotFound(marriage))?;
-    if !event.kind.allows_several() || !event.participants.contains(person) {
+    if !event.kind.has_partner() || !event.participants.contains(person) {
         return Err(EditError::PartnerNotAllowed);
     }
     let mut operations = draft_person_operations(tree, draft)?;
@@ -973,10 +991,13 @@ fn apply_change(
                 .index(EventRef::Event(id))
                 .ok_or(ModelError::EventNotFound(id))?;
             let event = &mut record.events[index];
+            if !event.kind.has_partner() {
+                return Err(EditError::PartnerNotAllowed);
+            }
             event.participants = match partner {
                 None => Participants::single(owner),
                 Some(partner) => {
-                    if !event.kind.allows_several() || partner == owner {
+                    if partner == owner {
                         return Err(EditError::PartnerNotAllowed);
                     }
                     if tree.person(partner).is_none() {
@@ -1018,6 +1039,20 @@ fn apply_change(
                 record.events[index].associates.retain(|id| *id != person);
             }
             drop_empty_unique(record, target);
+        }
+        Change::Link(id, person) => {
+            let event = linkable_event(record, id)?;
+            if !event.associates.contains(&person) {
+                return Err(EditError::NotInEvent);
+            }
+            event.associates.retain(|id| *id != person);
+            event.participants = event.participants.with(person);
+        }
+        Change::Unlink(id, person) => {
+            unlink(record, id, person)?.associates.push(person);
+        }
+        Change::RemoveLinked(id, person) => {
+            unlink(record, id, person)?;
         }
         Change::AddEvent(input) => {
             let kind = resolve_kind(tree, ids, created, input)?;
@@ -1071,6 +1106,37 @@ fn event_mut<'a>(
         .events
         .push(Event::new(ids.event(), kind, Participants::single(owner)));
     Ok(record.events.last_mut())
+}
+
+/// The event `id` of the record, when its other persons can be linked to it.
+fn linkable_event(record: &mut PersonRecord, id: EventId) -> Result<&mut Event, EditError> {
+    let index = record
+        .index(EventRef::Event(id))
+        .ok_or(ModelError::EventNotFound(id))?;
+    let event = &mut record.events[index];
+    if !event.kind.can_be_linked() {
+        return Err(EditError::LinkNotAllowed);
+    }
+    Ok(event)
+}
+
+/// Takes `person`, linked to the event `id` of the record, out of the
+/// persons it is about, and returns the event. The person of the record
+/// stays, so that the event is still part of their life.
+fn unlink(
+    record: &mut PersonRecord,
+    id: EventId,
+    person: PersonId,
+) -> Result<&mut Event, EditError> {
+    let owner = record.person.id;
+    let event = linkable_event(record, id)?;
+    if person == owner || !event.participants.contains(person) {
+        return Err(EditError::NotInEvent);
+    }
+    if let Some(participants) = event.participants.without(|id| id == person) {
+        event.participants = participants;
+    }
+    Ok(event)
 }
 
 /// A birth or death left without any information nor other person is

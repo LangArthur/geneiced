@@ -16,6 +16,7 @@
 //! | civil or religious marriage | `TYPE Civil` or `TYPE Religious` of the `MARR` |
 //! | custom event | `EVEN` with its `TYPE` |
 //! | other persons of an event | `ASSO` of the event, with `ROLE OTHER` (their role is not recorded) |
+//! | baptism or custom event shared by several persons | the event in the record of each of them, the others as `ASSO` with `ROLE OTHER` |
 //! | event description | `NOTE` of the event |
 //! | event source | `SOUR` record (its text as `TITL`), one per distinct text |
 //! | place | `PLAC` |
@@ -132,7 +133,7 @@ impl<'t> Writer<'_, 't> {
             self.lines.line(1, "TITL", title);
         }
         for event in self.plan.individual_events(person.id) {
-            self.event(event);
+            self.event(event, Some(person.id));
         }
         if let Some(links) = self.plan.links(person.id) {
             if let Some(family) = links.child_of {
@@ -195,12 +196,13 @@ impl<'t> Writer<'_, 't> {
             }
         }
         for event in family.events.iter().copied() {
-            self.event(event);
+            self.event(event, None);
         }
     }
 
-    /// An event at level 1, in a person's record or in a family.
-    fn event(&mut self, event: &'t Event) {
+    /// An event at level 1, in the record of `owner` or in a family
+    /// (`None`).
+    fn event(&mut self, event: &'t Event, owner: Option<PersonId>) {
         let tree = self.plan.tree;
         let date = date_value(&event.date);
         let place = event.place.as_ref().and_then(|place| match place {
@@ -245,8 +247,13 @@ impl<'t> Writer<'_, 't> {
         if let Some(place) = place {
             self.lines.line(2, "PLAC", place);
         }
-        for person in &event.associates {
-            if let Some(xref) = self.persons.get(person).copied() {
+        // In a person's record, the other persons the event is shared with
+        // come first, then its other persons.
+        let shared = owner
+            .into_iter()
+            .flat_map(|owner| event.participants.others(owner));
+        for person in shared.chain(event.associates.iter().copied()) {
+            if let Some(xref) = self.persons.get(&person).copied() {
                 self.lines.pointer(2, "ASSO", xref);
                 self.lines.line(3, "ROLE", "OTHER");
             }

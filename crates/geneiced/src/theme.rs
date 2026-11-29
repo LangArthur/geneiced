@@ -511,11 +511,20 @@ pub fn chain_card(
     }
 }
 
+/// The colour of links, readable on every surface.
+pub fn link_text(theme: &Theme) -> Color {
+    if theme.extended_palette().is_dark {
+        p(7)
+    } else {
+        p(3)
+    }
+}
+
 /// Text buttons that look like links, for example the relatives listed on a
 /// full card.
 pub fn link(theme: &Theme, status: button::Status) -> button::Style {
     let palette = theme.extended_palette();
-    let color = if palette.is_dark { p(7) } else { p(3) };
+    let color = link_text(theme);
     let background = match status {
         button::Status::Hovered | button::Status::Pressed => {
             Some(palette.background.neutral.color.into())

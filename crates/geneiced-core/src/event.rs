@@ -30,19 +30,30 @@ impl EventKind {
     }
 
     /// The largest number of persons an event of this kind is about: the
-    /// two partners of a marriage, else the person concerned. Any number of
-    /// other persons can be present ([`Event::associates`]).
+    /// person concerned for a birth or a death, the two partners of a
+    /// marriage, any number for the kinds whose other persons can be linked
+    /// ([`can_be_linked`](Self::can_be_linked)). Any number of other persons
+    /// can be present ([`Event::associates`]).
     pub fn max_participants(self) -> usize {
         match self {
+            EventKind::Birth | EventKind::Death => 1,
             EventKind::Marriage => 2,
-            EventKind::Birth | EventKind::Baptism | EventKind::Death | EventKind::Custom(_) => 1,
+            EventKind::Baptism | EventKind::Custom(_) => usize::MAX,
         }
     }
 
-    /// Whether an event of this kind can be about a second person (shared
-    /// with a partner).
-    pub fn allows_several(self) -> bool {
-        self.max_participants() > 1
+    /// Whether the persons an event of this kind is about are a person and
+    /// their partner: a marriage.
+    pub fn has_partner(self) -> bool {
+        self == EventKind::Marriage
+    }
+
+    /// Whether the other persons of an event of this kind can be linked to
+    /// it (a baptism, a custom event): the event becomes part of their life
+    /// too, so that editing it from the card of any of its persons changes
+    /// it for all of them.
+    pub fn can_be_linked(self) -> bool {
+        matches!(self, EventKind::Baptism | EventKind::Custom(_))
     }
 
     /// Whether an event of this kind can be about `count` persons.
@@ -87,9 +98,10 @@ pub enum EventPlace {
 }
 
 /// The persons an event is about, in order: the person it was created
-/// from comes first, then the partner of a marriage. Never empty, and each
-/// person appears once (checked by the tree). The event is part of the life
-/// of each of them.
+/// from comes first, then the partner of a marriage or the persons linked to
+/// a baptism or a custom event, in the order they were linked. Never empty,
+/// and each person appears once (checked by the tree). The event is part of
+/// the life of each of them.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Participants(Vec<PersonId>);
 
@@ -163,6 +175,16 @@ impl Participants {
         Self(persons)
     }
 
+    /// The participants with `person` added after the others, unless they
+    /// already are one of them.
+    pub fn with(&self, person: PersonId) -> Self {
+        let mut persons = self.0.clone();
+        if !persons.contains(&person) {
+            persons.push(person);
+        }
+        Self(persons)
+    }
+
     /// The participants without the persons `removed` matches, or `None`
     /// when nobody is left.
     pub fn without(&self, removed: impl Fn(PersonId) -> bool) -> Option<Self> {
@@ -185,9 +207,10 @@ pub struct Event {
     pub participants: Participants,
     /// The other persons of the event, in the order they were added: those
     /// who were present (witnesses, godparents, a declarant...), whose role
-    /// is not recorded. The event is not part of their own life. Each person
-    /// appears once and is not one of the participants (checked by the
-    /// tree).
+    /// is not recorded. The event is not part of their own life; linking one
+    /// of them to a baptism or a custom event makes them a participant. Each
+    /// person appears once and is not one of the participants (checked by
+    /// the tree).
     pub associates: Vec<PersonId>,
 }
 
@@ -280,6 +303,9 @@ mod tests {
         assert_eq!(group.replaced(b, PersonId::from_raw(9)).len(), 3);
         assert_eq!(group.without(|id| id == a).unwrap().as_slice(), [b, c]);
         assert_eq!(group.without(|_| true), None);
+        let d = PersonId::from_raw(4);
+        assert_eq!(group.with(d).as_slice(), [a, b, c, d]);
+        assert_eq!(group.with(b), group);
     }
 
     #[test]
@@ -289,21 +315,25 @@ mod tests {
         assert!(EventKind::Death.is_unique_per_person());
         assert!(!EventKind::Marriage.is_unique_per_person());
         assert!(!custom.is_unique_per_person());
-        for kind in [
-            EventKind::Birth,
-            EventKind::Baptism,
-            EventKind::Death,
-            custom,
-        ] {
+        for kind in [EventKind::Birth, EventKind::Death] {
             assert!(kind.allows_participants(1));
             assert!(!kind.allows_participants(2));
             assert!(!kind.allows_participants(0));
-            assert!(!kind.allows_several());
+            assert!(!kind.has_partner());
+            assert!(!kind.can_be_linked());
         }
         assert!(EventKind::Marriage.allows_participants(1));
         assert!(EventKind::Marriage.allows_participants(2));
         assert!(!EventKind::Marriage.allows_participants(3));
-        assert!(EventKind::Marriage.allows_several());
+        assert!(EventKind::Marriage.has_partner());
+        assert!(!EventKind::Marriage.can_be_linked());
+        for kind in [EventKind::Baptism, custom] {
+            assert!(kind.allows_participants(1));
+            assert!(kind.allows_participants(12));
+            assert!(!kind.allows_participants(0));
+            assert!(!kind.has_partner());
+            assert!(kind.can_be_linked());
+        }
     }
 
     #[test]
