@@ -2,7 +2,8 @@
 
 use crate::edit::{Change, ChangeEffect, EditError, plan_edit};
 use crate::history::{Command, CommandKind, History};
-use crate::id::{EventId, EventTypeId, Ids, PersonId, PlaceId};
+use crate::id::{EventId, EventTypeId, Ids, ImportWarningId, PersonId, PlaceId};
+use crate::import_warning::{plan_dismiss, stale_import_warnings};
 use crate::operation::Operation;
 use crate::root::{RootChange, plan_change_root};
 use crate::tree::{FamilyTree, ModelError};
@@ -105,8 +106,27 @@ impl Document {
         Ok((applied, leaving))
     }
 
-    /// Applies a command and records it in the history.
-    pub fn execute(&mut self, command: Command) -> Result<Applied, ModelError> {
+    /// Dismisses an import warning, as one undoable command. Returns `None`
+    /// when the tree has no such warning.
+    pub fn dismiss_import_warning(
+        &mut self,
+        id: ImportWarningId,
+    ) -> Result<Option<Applied>, ModelError> {
+        match plan_dismiss(&self.tree, id) {
+            Some(command) => self.execute(command).map(Some),
+            None => Ok(None),
+        }
+    }
+
+    /// Applies a command and records it in the history. The import warnings
+    /// the command makes stale (about a record it removes, or a value it
+    /// changes) are removed first, in the same command.
+    pub fn execute(&mut self, mut command: Command) -> Result<Applied, ModelError> {
+        let mut operations = stale_import_warnings(&self.tree, &command.operations);
+        if !operations.is_empty() {
+            operations.append(&mut command.operations);
+            command.operations = operations;
+        }
         self.tree.apply_all(&command.operations)?;
         let applied = Applied {
             kind: command.kind,

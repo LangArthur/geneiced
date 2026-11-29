@@ -6,7 +6,8 @@
 use std::path::Path;
 
 use geneiced_core::{
-    EventKind, FamilyTree, NameIndex, Person, PersonId, PersonRecord, Sex, Sosa, Warning,
+    EventId, EventKind, FamilyTree, ImportIssue, ImportSubject, ImportWarningId, NameIndex, Person,
+    PersonId, PersonRecord, Sex, Sosa, Warning,
 };
 use geneiced_i18n::{Localizer, msg};
 use geneiced_storage::pictures;
@@ -101,20 +102,20 @@ fn default_picture_style(theme: &Theme, sex: Sex) -> container::Style {
     }
 }
 
+/// The name of an event as warnings give it, or `None` when it is gone.
+fn event_label(l: &Localizer, tree: &FamilyTree, id: EventId) -> Option<String> {
+    tree.event(id).map(|event| {
+        let custom = match event.kind {
+            EventKind::Custom(id) => tree.event_type(id).map(|t| t.name.as_str()),
+            _ => None,
+        };
+        l.event_name(event, custom)
+    })
+}
+
 /// Localised description of a data warning.
 pub fn warning_text(l: &Localizer, tree: &FamilyTree, warning: Warning) -> String {
-    let event_name = |id| {
-        tree.event(id).map_or_else(
-            || l.text(msg::UNKNOWN),
-            |event| {
-                let custom = match event.kind {
-                    EventKind::Custom(id) => tree.event_type(id).map(|t| t.name.as_str()),
-                    _ => None,
-                };
-                l.event_name(event, custom)
-            },
-        )
-    };
+    let event_name = |id| event_label(l, tree, id).unwrap_or_else(|| l.text(msg::UNKNOWN));
     let person_name = |id| {
         tree.person(id)
             .map_or_else(|| l.text(msg::UNKNOWN), |person| l.person_name(person))
@@ -173,7 +174,36 @@ pub fn warning_text(l: &Localizer, tree: &FamilyTree, warning: Warning) -> Strin
             msg::WARNING_PARENT_DIED_BEFORE,
             &[("name", person_name(id).into())],
         ),
+        Warning::Import(id) => import_warning_text(l, tree, id),
     }
+}
+
+/// The text of an import warning: what the import did, and the value as it
+/// was in the imported file.
+pub fn import_warning_text(l: &Localizer, tree: &FamilyTree, id: ImportWarningId) -> String {
+    let Some(warning) = tree.import_warning(id) else {
+        return l.text(msg::UNKNOWN);
+    };
+    let message = match warning.issue {
+        ImportIssue::DateNotUnderstood => msg::WARNING_IMPORT_DATE_NOT_UNDERSTOOD,
+        ImportIssue::JulianDateConverted => msg::WARNING_IMPORT_JULIAN_CONVERTED,
+        ImportIssue::JulianDateKept => msg::WARNING_IMPORT_JULIAN_KEPT,
+        ImportIssue::RepublicanDateConverted => msg::WARNING_IMPORT_REPUBLICAN_CONVERTED,
+        ImportIssue::DateQualifierChanged => msg::WARNING_IMPORT_QUALIFIER_CHANGED,
+        ImportIssue::PictureFromThumbnail => msg::WARNING_IMPORT_PICTURE_THUMBNAIL,
+        ImportIssue::PictureNotImported => msg::WARNING_IMPORT_PICTURE_NOT_IMPORTED,
+    };
+    let event = match warning.subject {
+        ImportSubject::EventDate(event) => event_label(l, tree, event),
+        ImportSubject::Picture(_) => None,
+    };
+    l.format(
+        message,
+        &[
+            ("event", event.unwrap_or_default().into()),
+            ("original", warning.original.clone().into()),
+        ],
+    )
 }
 
 /// What the full card shows besides the editable fields.

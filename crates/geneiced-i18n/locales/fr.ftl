@@ -573,6 +573,13 @@ warning-too-old-at-birth = Avait plus de { $age } ans à la naissance de son enf
 warning-parent-too-young = Son parent { $name } avait moins de { $age } ans à sa naissance.
 warning-parent-too-old = Son parent { $name } avait plus de { $age } ans à sa naissance.
 warning-died-before-child = Mort(e) plus d’un an avant la naissance de son enfant { $name }.
+warning-import-date-not-understood = La date de « { $event } » n’a pas pu être lue à l’import : { $original }
+warning-import-julian-converted = La date de « { $event } » a été convertie depuis le calendrier julien à l’import : { $original }
+warning-import-julian-kept = La date de « { $event } » est dans le calendrier julien et a été gardée telle quelle, elle peut donc être décalée de quelques jours : { $original }
+warning-import-republican-converted = La date de « { $event } » a été convertie depuis le calendrier républicain à l’import : { $original }
+warning-import-qualifier-changed = La date de « { $event } » a été remplacée à l’import par le type de date le plus proche : { $original }
+warning-import-picture-thumbnail = La photo n’a pas été trouvée à l’import, sa petite copie gardée dans le fichier importé est donc utilisée : { $original }
+warning-import-picture-not-imported = La photo n’a pas pu être importée : { $original }
 warning-parent-died-before = Son parent { $name } est mort(e) plus d’un an avant sa naissance.
 event-birth = Naissance
 event-baptism = Baptême
@@ -779,6 +786,7 @@ command-edit-place = modification d’un lieu
 command-edit-event-type = modification d’un type d’événement
 command-merge-persons = fusion
 command-mark-distinct = marquage comme personnes différentes
+command-dismiss-import-warning = suppression d’un avertissement d’import
 command-change-root = changement de personne racine
 
 ## Dates

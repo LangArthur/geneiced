@@ -29,7 +29,7 @@ impl Schema {
 pub(crate) const TREE: Schema = Schema {
     application_id: 0x4745_4E54,
     migrations: &[
-        TREE_V1, TREE_V2, TREE_V3, TREE_V4, TREE_V5, TREE_V6, TREE_V7,
+        TREE_V1, TREE_V2, TREE_V3, TREE_V4, TREE_V5, TREE_V6, TREE_V7, TREE_V8,
     ],
 };
 
@@ -303,6 +303,29 @@ WHERE position > 0
 const TREE_V7: &str = r#"
 ALTER TABLE event ADD COLUMN ceremony TEXT
     CHECK (ceremony IS NULL OR (kind = 'marriage' AND ceremony IN ('civil', 'religious')));
+"#;
+
+/// Warnings an import left on the values it could not read or had to
+/// change: about the date of an event or the picture of a person, with the
+/// value as it was in the imported file. The references are checked at the
+/// end of a transaction, because an updated event is deleted and inserted
+/// again.
+const TREE_V8: &str = r#"
+CREATE TABLE import_warning (
+    id INTEGER PRIMARY KEY,
+    issue TEXT NOT NULL CHECK (issue IN (
+        'date_not_understood', 'julian_date_converted', 'julian_date_kept',
+        'republican_date_converted', 'date_qualifier_changed',
+        'picture_from_thumbnail', 'picture_not_imported'
+    )),
+    original TEXT NOT NULL,
+    event_id INTEGER REFERENCES event (id) DEFERRABLE INITIALLY DEFERRED,
+    person_id INTEGER REFERENCES person (id) DEFERRABLE INITIALLY DEFERRED,
+    CHECK ((event_id IS NULL) <> (person_id IS NULL))
+) STRICT;
+
+CREATE INDEX import_warning_by_event ON import_warning (event_id);
+CREATE INDEX import_warning_by_person ON import_warning (person_id);
 "#;
 
 const LIBRARY_V1: &str = r#"

@@ -252,6 +252,7 @@ impl Localizer {
             CommandKind::EditEventType => msg::COMMAND_EDIT_EVENT_TYPE,
             CommandKind::MergePersons => msg::COMMAND_MERGE_PERSONS,
             CommandKind::MarkDistinct => msg::COMMAND_MARK_DISTINCT,
+            CommandKind::DismissImportWarning => msg::COMMAND_DISMISS_IMPORT_WARNING,
             CommandKind::ChangeRoot => msg::COMMAND_CHANGE_ROOT,
         })
     }
@@ -614,6 +615,7 @@ mod tests {
             "value",
             "known",
             "possible",
+            "original",
         ]
         .into_iter()
         .map(|name| (name, FluentValue::from("x")))

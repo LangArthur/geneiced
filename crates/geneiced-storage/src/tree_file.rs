@@ -6,8 +6,9 @@ use std::collections::HashMap;
 
 use geneiced_core::{
     Ceremony, CustomEventType, Date, DistinctPair, Event, EventId, EventKind, EventPlace,
-    EventTypeId, Family, FamilyId, FamilyTree, Operation, ParentSlot, Parents, Participants,
-    Person, PersonId, PictureFile, Place, PlaceId, Sex, TreeParts, TreeSettings,
+    EventTypeId, Family, FamilyId, FamilyTree, ImportIssue, ImportSubject, ImportWarning,
+    ImportWarningId, Operation, ParentSlot, Parents, Participants, Person, PersonId, PictureFile,
+    Place, PlaceId, Sex, TreeParts, TreeSettings,
 };
 use rusqlite::{Connection, OpenFlags, OptionalExtension, Transaction, params};
 
@@ -216,6 +217,9 @@ pub(crate) fn write_new(connection: &mut Connection, tree: &FamilyTree) -> Resul
     for pair in &parts.distinct_pairs {
         insert_distinct_pair(&transaction, *pair)?;
     }
+    for warning in &parts.import_warnings {
+        insert_import_warning(&transaction, warning)?;
+    }
     transaction.execute(
         "INSERT INTO tree (id, name, root_person_id) VALUES (1, ?1, ?2)",
         params![parts.name, tree.root().raw()],
@@ -318,7 +322,34 @@ fn apply_one(tx: &Transaction<'_>, operation: &Operation) -> Result<()> {
             )?,
             "unmark distinct persons",
         ),
+        Operation::InsertImportWarning(warning) => insert_import_warning(tx, warning),
+        Operation::RemoveImportWarning(warning) => expect_one(
+            tx.execute(
+                "DELETE FROM import_warning WHERE id = ?1",
+                [warning.id.raw()],
+            )?,
+            "remove import warning",
+        ),
     }
+}
+
+fn insert_import_warning(tx: &Transaction<'_>, warning: &ImportWarning) -> Result<()> {
+    let (event, person) = match warning.subject {
+        ImportSubject::EventDate(event) => (Some(event.raw()), None),
+        ImportSubject::Picture(person) => (None, Some(person.raw())),
+    };
+    tx.execute(
+        "INSERT INTO import_warning (id, issue, original, event_id, person_id)
+         VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![
+            warning.id.raw(),
+            issue_code(warning.issue),
+            warning.original,
+            event,
+            person
+        ],
+    )?;
+    Ok(())
 }
 
 fn insert_distinct_pair(tx: &Transaction<'_>, pair: DistinctPair) -> Result<()> {
@@ -569,7 +600,36 @@ pub(crate) fn load(connection: &Connection) -> Result<FamilyTree> {
         })?;
         parts.distinct_pairs.push(pair);
     }
+    parts.import_warnings = load_import_warnings(connection)?;
     Ok(FamilyTree::from_parts(parts)?)
+}
+
+fn load_import_warnings(connection: &Connection) -> Result<Vec<ImportWarning>> {
+    let mut statement = connection.prepare(
+        "SELECT id, issue, original, event_id, person_id FROM import_warning ORDER BY id",
+    )?;
+    let mut rows = statement.query([])?;
+    let mut warnings = Vec::new();
+    while let Some(row) = rows.next()? {
+        let id = ImportWarningId::from_raw(row.get(0)?);
+        let issue: String = row.get(1)?;
+        let subject = match (row.get::<_, Option<i64>>(3)?, row.get::<_, Option<i64>>(4)?) {
+            (Some(event), None) => ImportSubject::EventDate(EventId::from_raw(event)),
+            (None, Some(person)) => ImportSubject::Picture(PersonId::from_raw(person)),
+            _ => {
+                return Err(StorageError::Corrupted(format!(
+                    "{id} is not about exactly one record"
+                )));
+            }
+        };
+        warnings.push(ImportWarning {
+            id,
+            subject,
+            issue: parse_issue(&issue)?,
+            original: row.get(2)?,
+        });
+    }
+    Ok(warnings)
 }
 
 fn load_persons(connection: &Connection) -> Result<Vec<Person>> {
@@ -714,6 +774,25 @@ fn parse_sex(code: &str) -> Result<Sex> {
     }
 }
 
+fn issue_code(issue: ImportIssue) -> &'static str {
+    match issue {
+        ImportIssue::DateNotUnderstood => "date_not_understood",
+        ImportIssue::JulianDateConverted => "julian_date_converted",
+        ImportIssue::JulianDateKept => "julian_date_kept",
+        ImportIssue::RepublicanDateConverted => "republican_date_converted",
+        ImportIssue::DateQualifierChanged => "date_qualifier_changed",
+        ImportIssue::PictureFromThumbnail => "picture_from_thumbnail",
+        ImportIssue::PictureNotImported => "picture_not_imported",
+    }
+}
+
+fn parse_issue(code: &str) -> Result<ImportIssue> {
+    ImportIssue::ALL
+        .into_iter()
+        .find(|issue| issue_code(*issue) == code)
+        .ok_or_else(|| StorageError::Corrupted(format!("unknown import issue {code:?}")))
+}
+
 fn ceremony_code(ceremony: Ceremony) -> &'static str {
     match ceremony {
         Ceremony::Civil => "civil",
@@ -762,6 +841,120 @@ mod tests {
         let mut connection = Connection::open_in_memory().unwrap();
         schema::migrate(&mut connection, &schema::TREE, Path::new(":memory:")).unwrap();
         connection
+    }
+
+    #[test]
+    fn import_issue_codes_round_trip_and_pass_the_schema_check() {
+        let mut connection = connection();
+        let transaction = connection.transaction().unwrap();
+        let person = PersonId::from_raw(1);
+        insert_person(&transaction, &Person::new(person)).unwrap();
+        for (raw, issue) in (1..).zip(ImportIssue::ALL) {
+            assert_eq!(parse_issue(issue_code(issue)).unwrap(), issue);
+            let warning = ImportWarning {
+                id: ImportWarningId::from_raw(raw),
+                subject: ImportSubject::Picture(person),
+                issue,
+                original: String::new(),
+            };
+            insert_import_warning(&transaction, &warning).unwrap();
+        }
+        assert!(parse_issue("unknown").is_err());
+        assert!(
+            transaction
+                .execute(
+                    "INSERT INTO import_warning (id, issue, original, person_id)
+                     VALUES (99, 'unknown', '', 1)",
+                    [],
+                )
+                .is_err()
+        );
+        // A warning is about exactly one record.
+        assert!(
+            transaction
+                .execute(
+                    "INSERT INTO import_warning (id, issue, original)
+                     VALUES (98, 'date_not_understood', '')",
+                    [],
+                )
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn import_warnings_are_saved_kept_by_edits_and_removed() {
+        let mut connection = connection();
+        let (one, two) = (PersonId::from_raw(1), PersonId::from_raw(2));
+        let marriage = Event {
+            date: "1850".parse().unwrap(),
+            ..Event::new(
+                EventId::from_raw(1),
+                EventKind::Marriage,
+                Participants::couple(one, two),
+            )
+        };
+        let date = ImportWarning {
+            id: ImportWarningId::from_raw(1),
+            subject: ImportSubject::EventDate(marriage.id),
+            issue: ImportIssue::JulianDateConverted,
+            original: "@#DJULIAN@ 3 MAR 1550".into(),
+        };
+        let picture = ImportWarning {
+            id: ImportWarningId::from_raw(2),
+            subject: ImportSubject::Picture(two),
+            issue: ImportIssue::PictureNotImported,
+            original: "D:/Photos/old.bmp".into(),
+        };
+        let tree = FamilyTree::from_parts(TreeParts {
+            name: "Imported".into(),
+            root: Some(one),
+            persons: vec![Person::new(one), Person::new(two)],
+            events: vec![marriage.clone()],
+            import_warnings: vec![date.clone(), picture.clone()],
+            ..TreeParts::default()
+        })
+        .unwrap();
+        write_new(&mut connection, &tree).unwrap();
+        assert_eq!(
+            load(&connection).unwrap().to_parts().import_warnings,
+            [date.clone(), picture.clone()]
+        );
+
+        // An edit of the event rewrites its row: the warning about it stays.
+        let described = Event {
+            description: "In the chapel".into(),
+            ..marriage.clone()
+        };
+        apply(
+            &mut connection,
+            &[Operation::UpdateEvent {
+                old: marriage,
+                new: described.clone(),
+            }],
+        )
+        .unwrap();
+        assert_eq!(load(&connection).unwrap().import_warning_count(), 2);
+
+        // The event cannot go before its warning, which is then removed.
+        assert!(
+            apply(
+                &mut connection,
+                &[Operation::RemoveEvent(described.clone())]
+            )
+            .is_err()
+        );
+        apply(
+            &mut connection,
+            &[
+                Operation::RemoveImportWarning(date),
+                Operation::RemoveEvent(described),
+                Operation::RemoveImportWarning(picture.clone()),
+            ],
+        )
+        .unwrap();
+        assert_eq!(load(&connection).unwrap().import_warning_count(), 0);
+        apply(&mut connection, &[Operation::InsertImportWarning(picture)]).unwrap();
+        assert_eq!(load(&connection).unwrap().import_warning_count(), 1);
     }
 
     #[test]

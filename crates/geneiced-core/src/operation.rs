@@ -6,6 +6,7 @@
 
 use crate::event::{CustomEventType, Event, Place};
 use crate::id::{FamilyId, PersonId};
+use crate::import_warning::ImportWarning;
 use crate::person::Person;
 use crate::relationship::{Family, ParentSlot};
 
@@ -118,6 +119,11 @@ pub enum Operation {
     MarkDistinct(DistinctPair),
     /// Forgets that two persons were marked as distinct.
     UnmarkDistinct(DistinctPair),
+    /// Adds a warning about a value an import could not read or had to
+    /// change. Only an import creates them; undo can restore them.
+    InsertImportWarning(ImportWarning),
+    /// Removes an import warning: dismissed, or its subject fixed or gone.
+    RemoveImportWarning(ImportWarning),
 }
 
 impl Operation {
@@ -180,6 +186,12 @@ impl Operation {
             },
             Operation::MarkDistinct(pair) => Operation::UnmarkDistinct(*pair),
             Operation::UnmarkDistinct(pair) => Operation::MarkDistinct(*pair),
+            Operation::InsertImportWarning(warning) => {
+                Operation::RemoveImportWarning(warning.clone())
+            }
+            Operation::RemoveImportWarning(warning) => {
+                Operation::InsertImportWarning(warning.clone())
+            }
         }
     }
 }

@@ -555,6 +555,13 @@ warning-parent-too-young = Their parent { $name } was younger than { $age } at t
 warning-parent-too-old = Their parent { $name } was older than { $age } at their birth.
 warning-died-before-child = Died more than a year before the birth of their child { $name }.
 warning-parent-died-before = Their parent { $name } died more than a year before their birth.
+warning-import-date-not-understood = The date of “{ $event }” could not be read at import: { $original }
+warning-import-julian-converted = The date of “{ $event }” was converted from the Julian calendar at import: { $original }
+warning-import-julian-kept = The date of “{ $event }” is in the Julian calendar and was kept as it is, so it may be off by a few days: { $original }
+warning-import-republican-converted = The date of “{ $event }” was converted from the French republican calendar at import: { $original }
+warning-import-qualifier-changed = The date of “{ $event }” was changed into the closest kind of date at import: { $original }
+warning-import-picture-thumbnail = The picture was not found at import, so its small copy from the imported file is used: { $original }
+warning-import-picture-not-imported = The picture could not be imported: { $original }
 event-birth = Birth
 event-baptism = Baptism
 event-marriage = Marriage
@@ -760,6 +767,7 @@ command-edit-place = place update
 command-edit-event-type = event type update
 command-merge-persons = merge
 command-mark-distinct = marking as different persons
+command-dismiss-import-warning = import warning dismissal
 command-change-root = root person change
 
 ## Dates

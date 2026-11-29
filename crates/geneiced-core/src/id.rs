@@ -56,6 +56,13 @@ entity_id!(
     FamilyId,
     "family"
 );
+entity_id!(
+    /// Identifies an [`ImportWarning`](crate::import_warning::ImportWarning).
+    /// Import warnings are only created by an import, which numbers them:
+    /// the tree never allocates these identifiers.
+    ImportWarningId,
+    "import warning"
+);
 
 /// Hands out identifiers that were never used in the tree.
 ///

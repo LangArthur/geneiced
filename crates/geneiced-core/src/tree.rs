@@ -1,12 +1,15 @@
 //! The in-memory family tree and the invariants it enforces.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use thiserror::Error;
 
 use crate::date::{DateSortKey, compare_chronologically};
 use crate::event::{CustomEventType, Event, EventKind, EventPlace, Place};
-use crate::id::{EventId, EventTypeId, FamilyId, IdAllocator, Ids, PersonId, PlaceId};
+use crate::id::{
+    EventId, EventTypeId, FamilyId, IdAllocator, Ids, ImportWarningId, PersonId, PlaceId,
+};
+use crate::import_warning::{ImportSubject, ImportWarning};
 use crate::operation::{DistinctPair, Operation};
 use crate::person::Person;
 use crate::relationship::{Family, ParentSlot, Parents};
@@ -37,8 +40,14 @@ pub enum ModelError {
     MissingRoot,
     #[error("the root person cannot be removed")]
     RootPersonRemoval,
-    #[error("{0} still belongs to a family, or has events or distinct marks")]
+    #[error("{0} already exists")]
+    ImportWarningExists(ImportWarningId),
+    #[error("{0} does not exist")]
+    ImportWarningNotFound(ImportWarningId),
+    #[error("{0} still belongs to a family, or has events, distinct marks or import warnings")]
     PersonStillLinked(PersonId),
+    #[error("{0} still has import warnings about its date")]
+    EventStillLinked(EventId),
     #[error("{0} still has children")]
     FamilyStillLinked(FamilyId),
     #[error("{0} is still used by an event")]
@@ -73,6 +82,7 @@ pub struct TreeParts {
     pub event_types: Vec<CustomEventType>,
     /// Pairs of persons marked as not being the same person.
     pub distinct_pairs: Vec<DistinctPair>,
+    pub import_warnings: Vec<ImportWarning>,
 }
 
 impl TreeParts {
@@ -138,6 +148,8 @@ pub struct Sibling {
 /// - a person has at most one birth and one death event, and each event is
 ///   about distinct persons, as many as its kind allows, with distinct
 ///   other persons who are not among them;
+/// - an import warning is about an existing event or person, which cannot
+///   be removed while the warning is left;
 /// - the root person always exists.
 #[derive(Debug, Clone)]
 pub struct FamilyTree {
@@ -160,6 +172,9 @@ pub struct FamilyTree {
     places: HashMap<PlaceId, Place>,
     event_types: HashMap<EventTypeId, CustomEventType>,
     distinct: HashSet<DistinctPair>,
+    import_warnings: BTreeMap<ImportWarningId, ImportWarning>,
+    /// The import warnings about each subject.
+    import_warnings_by_subject: HashMap<ImportSubject, Vec<ImportWarningId>>,
     ids: IdAllocator,
 }
 
@@ -187,6 +202,8 @@ impl FamilyTree {
             places: HashMap::new(),
             event_types: HashMap::new(),
             distinct: HashSet::new(),
+            import_warnings: BTreeMap::new(),
+            import_warnings_by_subject: HashMap::new(),
             ids,
         }
     }
@@ -209,6 +226,8 @@ impl FamilyTree {
             places: HashMap::with_capacity(parts.places.len()),
             event_types: HashMap::with_capacity(parts.event_types.len()),
             distinct: HashSet::with_capacity(parts.distinct_pairs.len()),
+            import_warnings: BTreeMap::new(),
+            import_warnings_by_subject: HashMap::with_capacity(parts.import_warnings.len()),
             ids: IdAllocator::new(),
         };
         for event_type in parts.event_types {
@@ -237,6 +256,9 @@ impl FamilyTree {
         }
         for pair in parts.distinct_pairs {
             tree.mark_distinct(pair)?;
+        }
+        for warning in parts.import_warnings {
+            tree.insert_import_warning(warning)?;
         }
         Ok(tree)
     }
@@ -498,6 +520,46 @@ impl FamilyTree {
         pairs
     }
 
+    pub fn import_warning(&self, id: ImportWarningId) -> Option<&ImportWarning> {
+        self.import_warnings.get(&id)
+    }
+
+    /// Every import warning, by identifier.
+    pub fn import_warnings(&self) -> impl Iterator<Item = &ImportWarning> {
+        self.import_warnings.values()
+    }
+
+    pub fn import_warning_count(&self) -> usize {
+        self.import_warnings.len()
+    }
+
+    /// The import warnings about `subject`, by identifier.
+    pub fn import_warnings_about(&self, subject: ImportSubject) -> Vec<&ImportWarning> {
+        let mut warnings: Vec<&ImportWarning> = self
+            .import_warnings_by_subject
+            .get(&subject)
+            .into_iter()
+            .flatten()
+            .filter_map(|id| self.import_warnings.get(id))
+            .collect();
+        // An undone removal puts a warning back at the end of its subject.
+        warnings.sort_by_key(|warning| warning.id);
+        warnings
+    }
+
+    /// The import warnings shown on the card of `person`: about their
+    /// picture, then about the dates of their events in chronological order.
+    pub fn import_warnings_of(&self, person: PersonId) -> Vec<&ImportWarning> {
+        if self.import_warnings.is_empty() {
+            return Vec::new();
+        }
+        let mut warnings = self.import_warnings_about(ImportSubject::Picture(person));
+        for event in self.events_of(person) {
+            warnings.extend(self.import_warnings_about(ImportSubject::EventDate(event.id)));
+        }
+        warnings
+    }
+
     /// Whether some event takes place at `place`.
     pub fn place_in_use(&self, place: PlaceId) -> bool {
         self.events
@@ -678,7 +740,46 @@ impl FamilyTree {
                     Err(ModelError::Stale("distinct pair"))
                 }
             }
+            Operation::InsertImportWarning(warning) => self.insert_import_warning(warning.clone()),
+            Operation::RemoveImportWarning(warning) => self.remove_import_warning(warning),
         }
+    }
+
+    fn insert_import_warning(&mut self, warning: ImportWarning) -> Result<(), ModelError> {
+        if self.import_warnings.contains_key(&warning.id) {
+            return Err(ModelError::ImportWarningExists(warning.id));
+        }
+        match warning.subject {
+            ImportSubject::EventDate(event) if !self.events.contains_key(&event) => {
+                return Err(ModelError::EventNotFound(event));
+            }
+            ImportSubject::Picture(person) if !self.persons.contains_key(&person) => {
+                return Err(ModelError::PersonNotFound(person));
+            }
+            _ => {}
+        }
+        self.import_warnings_by_subject
+            .entry(warning.subject)
+            .or_default()
+            .push(warning.id);
+        self.import_warnings.insert(warning.id, warning);
+        Ok(())
+    }
+
+    fn remove_import_warning(&mut self, warning: &ImportWarning) -> Result<(), ModelError> {
+        match self.import_warnings.get(&warning.id) {
+            None => return Err(ModelError::ImportWarningNotFound(warning.id)),
+            Some(current) if current != warning => return Err(ModelError::Stale("import warning")),
+            Some(_) => {}
+        }
+        self.import_warnings.remove(&warning.id);
+        if let Some(ids) = self.import_warnings_by_subject.get_mut(&warning.subject) {
+            ids.retain(|id| *id != warning.id);
+            if ids.is_empty() {
+                self.import_warnings_by_subject.remove(&warning.subject);
+            }
+        }
+        Ok(())
     }
 
     fn mark_distinct(&mut self, pair: DistinctPair) -> Result<(), ModelError> {
@@ -718,7 +819,10 @@ impl FamilyTree {
             || !self.families_as_parent(id).is_empty()
             || self.events_by_person.contains_key(&id)
             || self.events_by_associate.contains_key(&id)
-            || self.distinct.iter().any(|pair| pair.contains(id));
+            || self.distinct.iter().any(|pair| pair.contains(id))
+            || self
+                .import_warnings_by_subject
+                .contains_key(&ImportSubject::Picture(id));
         if linked {
             return Err(ModelError::PersonStillLinked(id));
         }
@@ -1038,6 +1142,12 @@ impl FamilyTree {
             Some(current) if current != event => return Err(ModelError::Stale("event")),
             Some(_) => {}
         }
+        if self
+            .import_warnings_by_subject
+            .contains_key(&ImportSubject::EventDate(event.id))
+        {
+            return Err(ModelError::EventStillLinked(event.id));
+        }
         self.events.remove(&event.id);
         self.unindex_event(event);
         Ok(())
@@ -1157,6 +1267,7 @@ impl FamilyTree {
         event_types.sort_by_key(|event_type| event_type.id);
         let mut distinct_pairs: Vec<DistinctPair> = self.distinct.iter().copied().collect();
         distinct_pairs.sort();
+        let import_warnings = self.import_warnings.values().cloned().collect();
         TreeParts {
             name: self.name.clone(),
             root: Some(self.root),
@@ -1167,6 +1278,7 @@ impl FamilyTree {
             places,
             event_types,
             distinct_pairs,
+            import_warnings,
         }
     }
 }

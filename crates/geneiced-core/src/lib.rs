@@ -22,6 +22,7 @@ pub mod families;
 pub mod generator;
 pub mod history;
 pub mod id;
+pub mod import_warning;
 pub mod kinship;
 pub mod membership;
 pub mod merge;
@@ -47,7 +48,8 @@ pub use edit::{
 };
 pub use event::{Ceremony, CustomEventType, Event, EventKind, EventPlace, Participants, Place};
 pub use history::{Command, CommandKind, History};
-pub use id::{EventId, EventTypeId, FamilyId, Ids, PersonId, PlaceId};
+pub use id::{EventId, EventTypeId, FamilyId, Ids, ImportWarningId, PersonId, PlaceId};
+pub use import_warning::{ImportIssue, ImportSubject, ImportWarning};
 pub use membership::Membership;
 pub use operation::{DistinctPair, Operation};
 pub use person::{Person, PictureFile, Sex};

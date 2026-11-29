@@ -22,7 +22,7 @@ use std::ops::RangeInclusive;
 use crate::date::{Date, Qualifier, add_years};
 use crate::event::{Event, EventKind};
 use crate::families::touched_persons;
-use crate::id::{EventId, PersonId};
+use crate::id::{EventId, ImportWarningId, PersonId};
 use crate::operation::Operation;
 use crate::tree::FamilyTree;
 
@@ -62,6 +62,9 @@ pub enum Warning {
     DiedBeforeBirthOf(PersonId),
     /// The person's parent died more than a year before their birth.
     ParentDiedBefore(PersonId),
+    /// A value an import could not read or had to change, about the
+    /// person's picture or one of their events.
+    Import(ImportWarningId),
 }
 
 /// The ages a parent is expected to have at the birth of their child: a
@@ -261,6 +264,11 @@ pub fn warnings_of(tree: &FamilyTree, person: PersonId, ages: ParentAges) -> Vec
                 }),
         );
     }
+    warnings.extend(
+        tree.import_warnings_of(person)
+            .into_iter()
+            .map(|warning| Warning::Import(warning.id)),
+    );
     warnings
 }
 
@@ -316,6 +324,10 @@ impl WarningIndex {
                 }
                 Operation::UpdateEvent { old, new } => {
                     touched.extend(old.participants.iter().chain(new.participants.iter()));
+                }
+                Operation::InsertImportWarning(warning)
+                | Operation::RemoveImportWarning(warning) => {
+                    touched.extend(warning.persons(tree));
                 }
                 _ => {}
             }
