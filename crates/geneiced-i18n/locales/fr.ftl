@@ -820,3 +820,86 @@ month-9 = septembre
 month-10 = octobre
 month-11 = novembre
 month-12 = décembre
+
+## Heredis import: description lines, roles, sources and the leftover report.
+
+import-line-title = Titre : { $value }
+import-line-time = Heure : { $value }
+import-line-precise-place = Lieu précis : { $value }
+import-line-cause = Cause : { $value }
+import-line-age = Âge sur l’acte : { $value }
+import-line-husband-age = Âge de l’époux sur l’acte : { $value }
+import-line-wife-age = Âge de l’épouse sur l’acte : { $value }
+import-line-to-search = Acte à rechercher
+import-line-private = Confidentiel dans Heredis
+import-line-union = Union : { $value }
+import-line-role = { $role } : { $name }
+import-line-role-details = { $role } : { $name } ({ $details })
+import-link-age = âge : { $value }
+import-line-prefix = Préfixe du nom : { $value }
+import-line-suffix = Suffixe du nom : { $value }
+import-role-declarant = Déclarant
+import-role-registrar = Officier de l’état civil
+import-role-officiant = Officiant
+import-role-godparent = { $sex ->
+    [male] Parrain
+    [female] Marraine
+   *[other] Parrain ou marraine
+}
+import-role-present = { $sex ->
+    [female] Présente
+   *[other] Présent
+}
+import-role-witness = Témoin
+import-role-notary = Notaire
+import-role-father = Père
+import-role-mother = Mère
+import-role-head = Chef de ménage
+import-role-wife = Épouse du chef de ménage
+import-role-child = Enfant du chef de ménage
+import-role-household = Membre du ménage
+import-role-other = Rôle Heredis { $code }
+import-source-reference = Cote : { $value }
+import-source-archive = Archivage : { $value }
+import-source-repository = Dépôt : { $value }
+import-source-date = Date : { $value }
+import-source-transcription = Transcription : { $value }
+import-source-citation = Citation : { $value }
+import-report-title = Rapport d’import Heredis
+import-report-file = Fichier : { $name } ({ $version })
+import-report-tree = Arbre : { $name }
+import-report-date = Importé le { $date }
+import-report-intro = Ce rapport liste ce que l’import n’a pas pu lire, a modifié ou a laissé de côté. Il est figé : il ne suit pas les modifications faites ensuite. Une copie du fichier d’origine est gardée à côté de lui.
+import-report-counts = { $persons } personnes, { $events } événements, { $places } lieux, { $warnings } avertissements d’import.
+import-report-section-warnings = Valeurs modifiées ou non comprises
+import-report-section-persons = Non importé, par personne
+import-report-section-places = Détails des lieux non importés
+import-report-section-other = Autres éléments non importés
+import-report-none = Rien.
+import-report-person = { $name } ({ $dates })
+import-report-no-descendants = Marqué dans Heredis comme sans postérité
+import-report-no-union = Marqué dans Heredis comme sans alliance
+import-report-signature = Code de signature Heredis : { $code }
+import-report-filiation = Code de filiation Heredis : { $code }
+import-report-father-not-found = Père marqué dans Heredis comme introuvable
+import-report-mother-not-found = Mère marquée dans Heredis comme introuvable
+import-report-confidential = Marqué comme confidentiel dans Heredis
+import-report-link = Lien avec { $name } (type de lien Heredis { $code })
+import-report-link-comment = Lien avec { $name } (type de lien Heredis { $code }) : { $comment }
+import-report-media = Média non importé : { $path }
+import-report-media-event = Média de « { $event } » non importé : { $path }
+import-report-media-union = Média de l’union avec { $name } non importé : { $path }
+import-report-union-note = Note de l’union avec { $name } : { $note }
+import-report-union-kind = Type de l’union avec { $name } : { $note }
+import-report-second-event = Un autre « { $event } » a été importé comme un événement personnalisé de ce nom
+import-report-place = { $name } : { $details }
+import-report-region = région { $value }
+import-report-place-code = code { $value }
+import-report-coordinates = coordonnées { $latitude }, { $longitude }
+import-report-place-note = note : { $value }
+import-report-root-not-found = La personne racine (de cujus) indiquée par Heredis n’est pas dans le fichier : { $name } a été pris comme personne racine.
+import-report-unused-place = Lieu utilisé par aucun événement : { $name }
+import-report-unused-source = Source citée par aucun événement importé : { $title }
+import-report-source-media = Média de la source « { $title } » non importé : { $path }
+import-report-place-media = Média du lieu « { $name } » non importé : { $path }
+import-report-event-without-person = « { $event } » sans personne dans le fichier, non importé ({ $date })

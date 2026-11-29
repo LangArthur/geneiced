@@ -1219,6 +1219,7 @@ name = "geneiced-heredis"
 version = "0.1.0"
 dependencies = [
  "geneiced-core",
+ "geneiced-i18n",
  "rusqlite",
  "tempfile",
  "thiserror 2.0.21",

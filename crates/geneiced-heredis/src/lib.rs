@@ -6,10 +6,16 @@
 //! opened read-only and never changed.
 //!
 //! [`reader`] reads the records the import needs, [`dates`] turns Heredis
-//! (GEDCOM 5.5.1) dates into Geneiced dates and says what had to change.
+//! (GEDCOM 5.5.1) dates into Geneiced dates and says what had to change,
+//! [`mapping`] builds the tree, and [`report`] lists what was left out.
 
 pub mod dates;
 mod error;
+pub mod mapping;
+mod names;
 pub mod reader;
+pub mod report;
 
 pub use error::HeredisError;
+pub use mapping::{ImportedTree, PictureCandidate, build_tree};
+pub use report::{Leftovers, ReportHeader, report};

@@ -11,7 +11,8 @@ use fluent_bundle::{FluentArgs, FluentResource, FluentValue};
 use geneiced_core::kinship::Relation;
 use geneiced_core::search::fold;
 use geneiced_core::{
-    Ceremony, CommandKind, Date, Event, EventKind, Language, PartialDate, Person, Qualifier, Sex,
+    Ceremony, CommandKind, Date, Event, EventKind, FamilyTree, ImportIssue, ImportSubject,
+    ImportWarning, Language, PartialDate, Person, Qualifier, Sex,
 };
 use unic_langid::{LanguageIdentifier, langid};
 
@@ -280,6 +281,42 @@ impl Localizer {
             Some(Ceremony::Religious) => self.text(msg::EVENT_MARRIAGE_RELIGIOUS),
             None => self.event_kind(event.kind, custom_name),
         }
+    }
+
+    /// Name of an event of `tree`, its custom type looked up there.
+    pub fn tree_event_name(&self, tree: &FamilyTree, event: &Event) -> String {
+        let custom = match event.kind {
+            EventKind::Custom(id) => tree.event_type(id).map(|t| t.name.as_str()),
+            _ => None,
+        };
+        self.event_name(event, custom)
+    }
+
+    /// The text of an import warning of `tree`: what the import did, and the
+    /// value as it was in the imported file.
+    pub fn import_warning(&self, tree: &FamilyTree, warning: &ImportWarning) -> String {
+        let message = match warning.issue {
+            ImportIssue::DateNotUnderstood => msg::WARNING_IMPORT_DATE_NOT_UNDERSTOOD,
+            ImportIssue::JulianDateConverted => msg::WARNING_IMPORT_JULIAN_CONVERTED,
+            ImportIssue::JulianDateKept => msg::WARNING_IMPORT_JULIAN_KEPT,
+            ImportIssue::RepublicanDateConverted => msg::WARNING_IMPORT_REPUBLICAN_CONVERTED,
+            ImportIssue::DateQualifierChanged => msg::WARNING_IMPORT_QUALIFIER_CHANGED,
+            ImportIssue::PictureFromThumbnail => msg::WARNING_IMPORT_PICTURE_THUMBNAIL,
+            ImportIssue::PictureNotImported => msg::WARNING_IMPORT_PICTURE_NOT_IMPORTED,
+        };
+        let event = match warning.subject {
+            ImportSubject::EventDate(event) => tree
+                .event(event)
+                .map(|event| self.tree_event_name(tree, event)),
+            ImportSubject::Picture(_) => None,
+        };
+        self.format(
+            message,
+            &[
+                ("event", event.unwrap_or_default().into()),
+                ("original", warning.original.as_str().into()),
+            ],
+        )
     }
 
     /// Name of a ceremony in the list of a marriage, "Not specified" for
@@ -616,6 +653,20 @@ mod tests {
             "known",
             "possible",
             "original",
+            "role",
+            "details",
+            "version",
+            "persons",
+            "events",
+            "places",
+            "warnings",
+            "comment",
+            "note",
+            "latitude",
+            "longitude",
+            "title",
+            "code",
+            "dates",
         ]
         .into_iter()
         .map(|name| (name, FluentValue::from("x")))

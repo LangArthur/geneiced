@@ -18,6 +18,8 @@ pub enum HeredisError {
     },
     #[error("the Heredis file cannot be read: {0}")]
     Read(#[from] rusqlite::Error),
+    #[error("the Heredis file has no person")]
+    NoPerson,
     /// The file holds data that contradicts its own structure.
     #[error("the Heredis file is inconsistent: {0}")]
     Inconsistent(String),
