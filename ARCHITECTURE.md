@@ -34,6 +34,8 @@ This file is the source of truth for requirements. Decisions taken during implem
 6. **Statistics and relationship calculator**.
 7. **GEDCOM 7 export**.
 
+After v1: **Heredis import** of `.heredis` databases of schema 713 (Heredis PC 20.2); see [Import page](#import-page). Its format, as far as it is known, is described in `docs/heredis-format.md`.
+
 ## Out of scope for v1
 
 - Graph view (V2): a free-floating network showing the relations of all persons, in another visual view. The network is not built with an animation. Deferred because of its algorithmic complexity.
@@ -43,7 +45,7 @@ This file is the source of truth for requirements. Decisions taken during implem
 - Online map (maybe V2; the offline requirement will be reviewed then).
 - When deleting a person, re-attaching the persons linked to them to someone else instead of deleting their ancestors (V2).
 - GEDCOM 7 import.
-- Heredis import: `.heredis` databases of schema 713 (Heredis PC 20.2) and `.hmwsav` archives (the `.heredis` file, its backup and the media). See `docs/heredis-format.md`.
+- Heredis import of `.hmwsav` archives (the `.heredis` file, its backup and the media), once a sample has been examined, and of other Heredis versions.
 
 # Glossary
 
@@ -183,7 +185,10 @@ A navigation bar on the left side, opened with a hamburger icon (as in most web 
 - Statistics.
 - Relationship calculator.
 - Export.
+- Import.
 - Settings.
+
+Import and Settings are available even when no tree is open.
 
 ## Settings
 
@@ -323,6 +328,17 @@ Each person in the tree is shown as a summary card with:
 - A baptism or a custom event shared by several persons is written in the record of each of them, the others of them listed as associations of the event (`ASSO` with `ROLE OTHER`), before its other persons.
 - A civil or religious marriage is a `MARR` with `TYPE Civil` or `TYPE Religious`.
 
+# Import page
+
+- Creates a new tree from a Heredis file (`.heredis`, Heredis PC 20.2, database version 713); other files and versions are refused with the reason. An import never merges into an open tree: the new tree opens as "Open tree" would open it.
+- The page says what is imported (every person with their names, sex, profession, title of nobility and notes; parents and children; marriages and the other events with their dates, places, sources and the persons linked to them; profile pictures), that persons not linked to the root person become outside persons, that the Heredis file is not modified, and that every changed value gets an import warning.
+- "Choose a file…" opens the system's open dialog; the chosen file is checked, then the name of the new tree is proposed (the file's name without its extension) and can be changed before Import.
+- The root person is Heredis' root person (de cujus). Heredis types other than births, baptisms, deaths and marriages become custom types with their French names; the fields Geneiced has no place for, and the roles of the persons linked to an event, become labelled lines of the event's description, in the language of the application.
+- Dates are converted to the Gregorian calendar (Julian dates with a day, French republican dates) or to the closest kind of date (calculated, estimated and interpreted dates, periods). A date that cannot be read is left unknown.
+- Every value the import could not read or had to change gets an **import warning**, kept with the tree with the original value: it shows like the data warnings (the orange badge on the card, a line in the warning box of the full card) and goes away when the value is changed, when its record is deleted, or with its Dismiss button (undoable). The statistics page lists all of them, closest to the root person first, each name opening the person.
+- Nothing is lost: a copy of the Heredis file and a plain-text report are kept in the tree's folder. The report, written in the language of the application, lists the values changed or not understood and everything not imported, by person, then the details of places and the rest. It is a snapshot: it does not follow later edits.
+- After the import, a summary dialog gives the number of persons of the family tree and of outside persons, events, places, pictures, import warnings and things not imported, with "Open the report", which opens the report with the system's default application.
+
 # Undo and redo
 
 - Every change goes through a single command layer, so that every edit can be undone (except the actions on the whole tree below).
@@ -330,7 +346,7 @@ Each person in the tree is shown as a summary card with:
 - Each undo or redo shows a notification summarising what changed, for example "Undo: description update".
 - The history size defaults to 20 actions and can be changed in Settings.
 - The history is kept in memory only. It is cleared when the application closes or when another tree is opened.
-- Imports, when they exist, are not undoable.
+- Imports are not undoable: an import creates a new tree, and leaves the open one as it was.
 - Changing the root person is not undoable either, and it clears the history: its actions were made around the former root person.
 
 # Keyboard shortcuts
