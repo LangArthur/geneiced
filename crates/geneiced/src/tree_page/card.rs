@@ -238,11 +238,24 @@ pub fn view<'a>(
         let list = info.warnings.iter().fold(
             column![text(l.text(msg::FULL_CARD_WARNINGS)).size(13).font(BOLD)].spacing(4),
             |list, warning| {
-                list.push(
-                    selectable(warning_text(l, tree, *warning))
-                        .size(13)
-                        .width(Length::Fill),
-                )
+                let line = selectable(warning_text(l, tree, *warning))
+                    .size(13)
+                    .width(Length::Fill);
+                match warning {
+                    // An import warning goes once the value is checked.
+                    Warning::Import(id) => list.push(
+                        row![
+                            line,
+                            button(text(l.text(msg::FULL_CARD_DISMISS)).size(12))
+                                .padding([2, 8])
+                                .style(button::secondary)
+                                .on_press(Message::DismissImportWarning(*id)),
+                        ]
+                        .spacing(8)
+                        .align_y(Alignment::Center),
+                    ),
+                    _ => list.push(line),
+                }
             },
         );
         sections.push(

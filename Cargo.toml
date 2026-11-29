@@ -24,6 +24,7 @@ geneiced-storage = { path = "crates/geneiced-storage" }
 geneiced-i18n = { path = "crates/geneiced-i18n" }
 geneiced-layout = { path = "crates/geneiced-layout" }
 geneiced-gedcom = { path = "crates/geneiced-gedcom" }
+geneiced-heredis = { path = "crates/geneiced-heredis" }
 
 fluent-bundle = "0.16"
 futures-channel = "0.3"

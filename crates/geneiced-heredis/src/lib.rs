@@ -11,6 +11,8 @@
 
 pub mod dates;
 mod error;
+#[cfg(any(test, feature = "test-support"))]
+pub mod fixture;
 pub mod mapping;
 mod names;
 pub mod reader;

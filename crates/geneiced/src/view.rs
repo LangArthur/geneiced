@@ -146,7 +146,8 @@ fn navigation(app: &App) -> Element<'_, Message> {
         .into_iter()
         .fold(Column::new().spacing(2), |entries, page| {
             // Tree pages need an open tree; settings are always available.
-            let available = tree_open || page == Page::Settings;
+            // Settings and imports need no open tree.
+            let available = tree_open || matches!(page, Page::Settings | Page::Import);
             entries.push(
                 button(text(l.text(page.title())).size(14))
                     .width(Length::Fill)
@@ -183,6 +184,8 @@ fn content(app: &App) -> Element<'_, Message> {
         .into()
     } else if app.page() == Page::Settings {
         settings_page(app)
+    } else if app.page() == Page::Import {
+        crate::import_page::view(app.import(), l).map(Message::Import)
     } else {
         match app.tree() {
             TreeState::Loading => center(text(l.text(msg::LOADING_TREE))).into(),
@@ -207,7 +210,7 @@ fn content(app: &App) -> Element<'_, Message> {
                         .map(Message::Kinship)
                 }
                 Page::Export => crate::export_page::view(&workspace.export, l).map(Message::Export),
-                Page::Settings => settings_page(app),
+                Page::Import | Page::Settings => settings_page(app),
             },
         }
     };
@@ -364,6 +367,7 @@ fn dialog_overlay<'a>(app: &'a App, dialog: &'a Dialog) -> Element<'a, Message> 
             // The dialog belongs to an open tree.
             TreeState::Loading | TreeState::Closed { .. } => return space().into(),
         },
+        Dialog::ImportSummary(summary) => summary.view(l).map(Message::Import),
     };
     opaque(center(card).style(theme::backdrop))
 }

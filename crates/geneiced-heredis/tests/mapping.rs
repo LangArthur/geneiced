@@ -115,7 +115,7 @@ fn person(raw: i64) -> PersonId {
 
 fn import(language: Language) -> ImportedTree {
     let dir = tempfile::tempdir().unwrap();
-    let (path, connection) = common::heredis_file(dir.path(), "Valbrume.heredis");
+    let (path, connection) = common::heredis_file(dir.path(), "Valbrume.heredis").unwrap();
     connection.execute_batch(FAMILY).unwrap();
     drop(connection);
     let file = reader::read(&path).unwrap();
@@ -462,7 +462,7 @@ fn texts_follow_the_language_but_types_stay_french() {
 #[test]
 fn unusual_records_never_break_the_import() {
     let dir = tempfile::tempdir().unwrap();
-    let (path, connection) = common::heredis_file(dir.path(), "Odd.heredis");
+    let (path, connection) = common::heredis_file(dir.path(), "Odd.heredis").unwrap();
     connection
         .execute_batch(
             r#"
@@ -498,7 +498,7 @@ fn unusual_records_never_break_the_import() {
     assert_eq!(birth.participants.as_slice(), [person(1), person(2)]);
     assert_eq!(birth.date, date("1900"));
 
-    let (empty, connection) = common::heredis_file(dir.path(), "Empty.heredis");
+    let (empty, connection) = common::heredis_file(dir.path(), "Empty.heredis").unwrap();
     drop(connection);
     let file = reader::read(&empty).unwrap();
     assert!(matches!(

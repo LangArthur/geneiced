@@ -2035,3 +2035,30 @@ fn a_link_to_an_outside_person_opens_their_section() {
     // The birth is not part of Rozenn's life.
     assert!(card.record.events.is_empty());
 }
+
+#[test]
+fn an_import_warning_is_dismissed_from_the_full_card() {
+    use geneiced_core::{ImportIssue, ImportSubject, ImportWarning, ImportWarningId};
+
+    let mut fixture = Fixture::new();
+    let warning = ImportWarning {
+        id: ImportWarningId::from_raw(1),
+        subject: ImportSubject::Picture(id(1)),
+        issue: ImportIssue::PictureNotImported,
+        original: "C:/Photos/aube.jpg".into(),
+    };
+    fixture.apply(&[Operation::InsertImportWarning(warning.clone())]);
+    assert_eq!(fixture.tree().import_warning_count(), 1);
+
+    let outcome = fixture.send(Message::DismissImportWarning(warning.id));
+    assert_eq!(outcome.applied.len(), 1);
+    assert_eq!(outcome.applied[0].kind, CommandKind::DismissImportWarning);
+    assert_eq!(
+        outcome.applied[0].operations,
+        [Operation::RemoveImportWarning(warning.clone())]
+    );
+    assert_eq!(fixture.tree().import_warning_count(), 0);
+    // Already gone: nothing happens.
+    let outcome = fixture.send(Message::DismissImportWarning(warning.id));
+    assert!(outcome.applied.is_empty());
+}

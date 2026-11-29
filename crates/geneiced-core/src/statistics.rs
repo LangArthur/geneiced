@@ -306,7 +306,7 @@ impl Incomplete {
 
 /// The number of parent or child links from the root person to every
 /// person connected to them.
-fn distances_from_root(tree: &FamilyTree) -> HashMap<PersonId, u32> {
+pub(crate) fn distances_from_root(tree: &FamilyTree) -> HashMap<PersonId, u32> {
     let root = tree.root();
     let mut distances = HashMap::from([(root, 0)]);
     let mut queue = VecDeque::from([root]);

@@ -23,6 +23,7 @@ nav-timeline = Frise chronologique
 nav-statistics = Statistiques
 nav-relationship = Calcul de parenté
 nav-export = Export
+nav-import = Importer
 nav-settings = Paramètres
 
 ## Start-up
@@ -903,3 +904,44 @@ import-report-unused-source = Source citée par aucun événement importé : { $
 import-report-source-media = Média de la source « { $title } » non importé : { $path }
 import-report-place-media = Média du lieu « { $name } » non importé : { $path }
 import-report-event-without-person = « { $event } » sans personne dans le fichier, non importé ({ $date })
+
+## Import page, its summary and the import warnings.
+
+import-intro = Créez un nouvel arbre à partir d’un fichier Heredis. Seuls les fichiers de Heredis 20.2 (version de base 713) peuvent être importés.
+import-contents-title = Ce qui est importé
+import-contents = Toutes les personnes, avec leurs noms, sexe, profession, titre de noblesse et notes ; les parents et les enfants ; les mariages et les autres événements, avec leurs dates, lieux, sources et les personnes qui leur sont liées ; les photos. Les personnes qui ne sont pas reliées à la personne racine par des parents et des enfants deviennent des personnes extérieures.
+import-original = Le fichier Heredis n’est pas modifié. Une copie est gardée avec le nouvel arbre, à côté d’un rapport de ce qui a été modifié ou non importé.
+import-warnings-help = Chaque valeur que l’import a modifiée ou n’a pas pu lire (calendriers, dates approximatives, photos) reçoit un avertissement d’import sur la fiche de sa personne.
+import-choose = Choisir un fichier…
+import-checking = Vérification du fichier…
+import-file = Fichier
+import-name = Nom du nouvel arbre
+import-button = Importer
+import-busy = Import en cours…
+import-dialog-title = Choisir un fichier Heredis
+import-dialog-filter = Fichiers Heredis
+notify-import-failed = L’import a échoué : { $error }
+error-heredis-not-heredis = { $path } n’est pas un fichier Heredis
+error-heredis-version = ce fichier Heredis est de la version { $version }, et seuls les fichiers de Heredis 20.2 (version 713) peuvent être importés
+error-heredis-read = le fichier Heredis ne peut pas être lu
+error-heredis-inconsistent = le fichier Heredis contient des données qui ne peuvent pas être importées
+error-heredis-empty = le fichier Heredis ne contient aucune personne
+import-summary-title = Import terminé
+import-summary-tree = L’arbre « { $name } » est ouvert.
+import-summary-persons = Personnes de l’arbre
+import-summary-outside = Personnes extérieures
+import-summary-events = Événements
+import-summary-places = Lieux
+import-summary-pictures = Photos
+import-summary-warnings = Avertissements d’import
+import-summary-left-out = Éléments non importés
+import-summary-report = Le rapport liste tout ce qui a été modifié ou non importé. Il est gardé avec l’arbre : { $path }
+import-summary-open-report = Ouvrir le rapport
+notify-report-not-opened = Le rapport ne peut pas être ouvert : { $path }
+full-card-dismiss = Ignorer
+stats-import-warnings = Avertissements d’import
+stats-import-warnings-help = Valeurs que l’import a modifiées ou n’a pas pu lire, des plus proches de la personne racine aux plus éloignées. Cliquez sur un nom pour afficher la personne, puis vérifiez la valeur et ignorez l’avertissement depuis sa fiche.
+stats-import-warnings-count = { $count ->
+    [one] { $value } avertissement d’import à vérifier
+   *[other] { $value } avertissements d’import à vérifier
+}

@@ -29,12 +29,13 @@ use geneiced_core::edit::{
     plan_add_child, plan_add_outside_person, plan_add_parent, plan_add_spouse, plan_link_child,
     plan_link_parent, suggested_parent_sex,
 };
+use geneiced_core::import_warning::plan_dismiss;
 use geneiced_core::merge::{plan_mark_distinct, plan_merge};
 use geneiced_core::sosa::smallest_number;
 use geneiced_core::{
     Applied, Change, Command, CompletenessIndex, Document, DuplicateIndex, EditError, EventId,
-    FamilyTree, Membership, NameIndex, Operation, ParentAges, ParentSlot, PersonDraft, PersonId,
-    PersonRecord, PictureFile, Sex, Sosa, TreeViewSettings, WarningIndex,
+    FamilyTree, ImportWarningId, Membership, NameIndex, Operation, ParentAges, ParentSlot,
+    PersonDraft, PersonId, PersonRecord, PictureFile, Sex, Sosa, TreeViewSettings, WarningIndex,
 };
 use geneiced_i18n::{Localizer, msg};
 use geneiced_layout::{
@@ -223,6 +224,8 @@ pub enum Message {
         other: PersonId,
     },
     Distinct(PersonId, PersonId),
+    /// The Dismiss button of an import warning in the full card.
+    DismissImportWarning(ImportWarningId),
     /// Whether the field being typed still has the focus.
     FocusChecked {
         field: Field,
@@ -1022,6 +1025,12 @@ impl TreeView {
                     Err(error) => outcome
                         .notices
                         .push(Notice::Error(errors::edit(localizer, &error))),
+                }
+            }
+            Message::DismissImportWarning(id) => {
+                self.commit_editor(document, localizer, &mut outcome);
+                if let Some(command) = plan_dismiss(document.tree(), id) {
+                    self.execute(Ok(command), document, localizer, &mut outcome);
                 }
             }
             Message::FocusChecked { field, focused } => {

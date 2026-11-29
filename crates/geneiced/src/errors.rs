@@ -5,6 +5,7 @@
 
 use geneiced_core::{EditError, ModelError};
 use geneiced_gedcom::ExportError;
+use geneiced_heredis::HeredisError;
 use geneiced_i18n::{Localizer, msg};
 use geneiced_storage::{StorageError, UnavailableReason};
 
@@ -25,6 +26,33 @@ pub fn describe(l: &Localizer, error: &StorageError) -> String {
         StorageError::WorkerStopped | StorageError::Interrupted => l.text(msg::ERROR_INTERRUPTED),
         StorageError::UnsupportedPicture(p) => l.format(msg::ERROR_UNSUPPORTED_PICTURE, &path(p)),
         StorageError::PictureTooLarge(p) => l.format(msg::ERROR_PICTURE_TOO_LARGE, &path(p)),
+    }
+}
+
+/// Why a Heredis file cannot be imported.
+pub fn heredis(l: &Localizer, error: &HeredisError) -> String {
+    match error {
+        HeredisError::NotHeredis(path) => l.format(
+            msg::ERROR_HEREDIS_NOT_HEREDIS,
+            &[("path", path.display().to_string().into())],
+        ),
+        HeredisError::UnsupportedVersion { found, .. } => l.format(
+            msg::ERROR_HEREDIS_VERSION,
+            &[("version", found.as_str().into())],
+        ),
+        HeredisError::Open(..) | HeredisError::Read(_) => l.text(msg::ERROR_HEREDIS_READ),
+        HeredisError::NoPerson => l.text(msg::ERROR_HEREDIS_EMPTY),
+        HeredisError::Inconsistent(_) => l.text(msg::ERROR_HEREDIS_INCONSISTENT),
+    }
+}
+
+/// Why an import failed.
+pub fn import(l: &Localizer, error: &crate::import_page::ImportError) -> String {
+    use crate::import_page::ImportError;
+    match error {
+        ImportError::Heredis(error) => heredis(l, error),
+        ImportError::Storage(error) => describe(l, error),
+        ImportError::Interrupted => l.text(msg::ERROR_INTERRUPTED),
     }
 }
 

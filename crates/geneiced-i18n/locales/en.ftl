@@ -23,6 +23,7 @@ nav-timeline = Timeline
 nav-statistics = Statistics
 nav-relationship = Relationship calculator
 nav-export = Export
+nav-import = Import
 nav-settings = Settings
 
 ## Start-up
@@ -878,3 +879,44 @@ import-report-unused-source = Source cited by no imported event: { $title }
 import-report-source-media = Media of the source “{ $title }” not imported: { $path }
 import-report-place-media = Media of the place “{ $name }” not imported: { $path }
 import-report-event-without-person = “{ $event }” of nobody in the file, not imported ({ $date })
+
+## Import page, its summary and the import warnings.
+
+import-intro = Create a new tree from a Heredis file. Only files of Heredis 20.2 (database version 713) can be imported.
+import-contents-title = What is imported
+import-contents = Every person, with their names, sex, profession, title of nobility and notes; parents and children; marriages and the other events, with their dates, places, sources and the persons linked to them; profile pictures. Persons not linked to the root person by parents and children become outside persons.
+import-original = The Heredis file is not modified. A copy of it is kept with the new tree, beside a report of what was changed or not imported.
+import-warnings-help = Every value the import changed or could not read (calendars, vague dates, pictures) gets an import warning on the card of its person.
+import-choose = Choose a file…
+import-checking = Checking the file…
+import-file = File
+import-name = Name of the new tree
+import-button = Import
+import-busy = Importing…
+import-dialog-title = Choose a Heredis file
+import-dialog-filter = Heredis files
+notify-import-failed = The import failed: { $error }
+error-heredis-not-heredis = { $path } is not a Heredis file
+error-heredis-version = this Heredis file is of version { $version }, and only files of Heredis 20.2 (version 713) can be imported
+error-heredis-read = the Heredis file cannot be read
+error-heredis-inconsistent = the Heredis file holds data that cannot be imported
+error-heredis-empty = the Heredis file has no person
+import-summary-title = Import finished
+import-summary-tree = The tree “{ $name }” is open.
+import-summary-persons = Persons of the family tree
+import-summary-outside = Outside persons
+import-summary-events = Events
+import-summary-places = Places
+import-summary-pictures = Pictures
+import-summary-warnings = Import warnings
+import-summary-left-out = Things not imported
+import-summary-report = The report lists everything that was changed or not imported. It is kept with the tree: { $path }
+import-summary-open-report = Open the report
+notify-report-not-opened = The report cannot be opened: { $path }
+full-card-dismiss = Dismiss
+stats-import-warnings = Import warnings
+stats-import-warnings-help = Values the import changed or could not read, closest to the root person first. Click a name to show the person, then check the value and dismiss the warning from their card.
+stats-import-warnings-count = { $count ->
+    [one] { $value } import warning to check
+   *[other] { $value } import warnings to check
+}

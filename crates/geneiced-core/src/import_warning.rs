@@ -12,6 +12,8 @@ use std::collections::HashSet;
 use crate::history::{Command, CommandKind};
 use crate::id::{EventId, ImportWarningId, PersonId};
 use crate::operation::Operation;
+use crate::search::fold;
+use crate::statistics::distances_from_root;
 use crate::tree::FamilyTree;
 
 /// What an import warning is about.
@@ -124,6 +126,44 @@ pub(crate) fn stale_import_warnings(tree: &FamilyTree, operations: &[Operation])
         .into_iter()
         .map(|warning| Operation::RemoveImportWarning(warning.clone()))
         .collect()
+}
+
+/// An import warning in the list of all of them, under the person whose
+/// card shows it first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ListedWarning {
+    pub person: PersonId,
+    pub warning: ImportWarningId,
+}
+
+/// Every import warning, under the first person of its subject: closest to
+/// the root person first (by parent or child links; outside persons last),
+/// then by last name and first names, like the incomplete cards.
+pub fn listed(tree: &FamilyTree) -> Vec<ListedWarning> {
+    if tree.import_warning_count() == 0 {
+        return Vec::new();
+    }
+    let distances = distances_from_root(tree);
+    let mut listed: Vec<ListedWarning> = tree
+        .import_warnings()
+        .filter_map(|warning| {
+            let person = *warning.persons(tree).first()?;
+            Some(ListedWarning {
+                person,
+                warning: warning.id,
+            })
+        })
+        .collect();
+    listed.sort_by_cached_key(|entry| {
+        let (last, first) = tree
+            .person(entry.person)
+            .map_or_else(Default::default, |person| {
+                (fold(&person.last_name), fold(&person.first_names.join(" ")))
+            });
+        let distance = distances.get(&entry.person).copied().unwrap_or(u32::MAX);
+        (distance, last, first, entry.person, entry.warning)
+    });
+    listed
 }
 
 /// The command dismissing an import warning, or `None` when the tree has no

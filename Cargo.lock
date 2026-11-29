@@ -1180,6 +1180,7 @@ version = "0.1.0"
 dependencies = [
  "geneiced-core",
  "geneiced-gedcom",
+ "geneiced-heredis",
  "geneiced-i18n",
  "geneiced-layout",
  "geneiced-storage",
@@ -1189,6 +1190,7 @@ dependencies = [
  "rfd",
  "sys-locale",
  "tempfile",
+ "thiserror 2.0.21",
  "tracing",
  "tracing-appender",
  "tracing-subscriber",

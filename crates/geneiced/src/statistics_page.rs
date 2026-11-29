@@ -8,6 +8,7 @@
 //! cards is folded at first, then listed by pages, so that a large tree
 //! stays quick to draw.
 
+use geneiced_core::import_warning::{ListedWarning, listed};
 use geneiced_core::statistics::{AgeFigures, Average, GenerationRow, Missing, Statistics};
 use geneiced_core::{Document, EventKind, FamilyTree, ParentAges, PersonId};
 use geneiced_i18n::{Localizer, MessageId, msg};
@@ -45,6 +46,10 @@ pub enum Message {
     ShowMoreIncomplete,
     /// Unfolds or folds the list of incomplete cards.
     ToggleIncomplete,
+    /// Lists more import warnings.
+    ShowMoreImportWarnings,
+    /// Unfolds or folds the list of import warnings.
+    ToggleImportWarnings,
 }
 
 #[derive(Debug)]
@@ -57,6 +62,10 @@ pub struct StatisticsView {
     incomplete_open: bool,
     /// Number of incomplete cards listed once it is.
     incomplete_shown: usize,
+    /// Every import warning, closest to the root person first.
+    import_warnings: Vec<ListedWarning>,
+    import_warnings_open: bool,
+    import_warnings_shown: usize,
 }
 
 impl Default for StatisticsView {
@@ -66,6 +75,9 @@ impl Default for StatisticsView {
             built_from: None,
             incomplete_open: false,
             incomplete_shown: INCOMPLETE_PAGE,
+            import_warnings: Vec::new(),
+            import_warnings_open: false,
+            import_warnings_shown: INCOMPLETE_PAGE,
         }
     }
 }
@@ -77,6 +89,7 @@ impl StatisticsView {
         let source = (document.revision(), ages, current_day());
         if self.built_from != Some(source) {
             self.statistics = Some(Statistics::of(document.tree(), ages, source.2));
+            self.import_warnings = listed(document.tree());
             self.built_from = Some(source);
         }
     }
@@ -87,6 +100,10 @@ impl StatisticsView {
         match message {
             Message::ShowMoreIncomplete => self.incomplete_shown += INCOMPLETE_PAGE,
             Message::ToggleIncomplete => self.incomplete_open = !self.incomplete_open,
+            Message::ShowMoreImportWarnings => self.import_warnings_shown += INCOMPLETE_PAGE,
+            Message::ToggleImportWarnings => {
+                self.import_warnings_open = !self.import_warnings_open;
+            }
             Message::ShowPerson(_) => {}
         }
     }
@@ -107,19 +124,23 @@ pub fn view<'a>(
             .padding(32)
             .into();
     };
-    let content = column![
+    let mut content = column![
         text(l.text(msg::NAV_STATISTICS)).size(28),
         tiles(statistics, l),
         overview(statistics, tree, l),
         quality(statistics, l),
         incomplete(statistics, l),
         incomplete_list(page, statistics, tree, l),
-        generations(statistics, l),
-        life(statistics, tree, l),
-        rankings(statistics, l),
     ]
     .spacing(28)
     .max_width(PAGE_MAX_WIDTH);
+    if !page.import_warnings.is_empty() {
+        content = content.push(import_warnings_list(page, tree, l));
+    }
+    let content = content
+        .push(generations(statistics, l))
+        .push(life(statistics, tree, l))
+        .push(rankings(statistics, l));
     scrollable(container(content).padding(32).width(Length::Fill))
         .width(Length::Fill)
         .height(Length::Fill)
@@ -426,6 +447,109 @@ fn incomplete_list<'a>(
         Some(l.text(msg::STATS_INCOMPLETE_LIST_HELP)),
         card(None, list.into()),
     )
+}
+
+/// The import warnings of the tree, closest to the root person first: the
+/// names show the person, whose card holds the Dismiss button. The list is
+/// folded until it is asked for, then listed by pages.
+fn import_warnings_list<'a>(
+    page: &StatisticsView,
+    tree: &FamilyTree,
+    l: &Localizer,
+) -> Element<'a, Message> {
+    let warnings = &page.import_warnings;
+    let total = warnings.len();
+    let toggle = |label: MessageId| {
+        button(text(l.text(label)).size(13))
+            .padding([4, 10])
+            .style(button::secondary)
+            .on_press(Message::ToggleImportWarnings)
+    };
+    let count = text(l.format(
+        msg::STATS_IMPORT_WARNINGS_COUNT,
+        &[
+            ("count", total.into()),
+            ("value", l.integer(total as u128).into()),
+        ],
+    ));
+    let title = l.text(msg::STATS_IMPORT_WARNINGS);
+    let help = Some(l.text(msg::STATS_IMPORT_WARNINGS_HELP));
+    if !page.import_warnings_open {
+        let folded = row![
+            count,
+            space::horizontal(),
+            toggle(msg::STATS_INCOMPLETE_SHOW)
+        ]
+        .spacing(12)
+        .align_y(Alignment::Center);
+        return section(title, help, card(None, folded.into()));
+    }
+    let shown = page.import_warnings_shown.min(total);
+    let list = warnings[..shown]
+        .iter()
+        .fold(Column::new().spacing(8), |list, entry| {
+            let (Some(person), Some(warning)) = (
+                tree.person(entry.person),
+                tree.import_warning(entry.warning),
+            ) else {
+                return list;
+            };
+            list.push(
+                row![
+                    button(text(l.person_name(person)).size(14))
+                        .padding([2, 4])
+                        .style(theme::link)
+                        .on_press(Message::ShowPerson(entry.person))
+                        .width(Length::FillPortion(2)),
+                    selectable(l.import_warning(tree, warning))
+                        .size(13)
+                        .width(Length::FillPortion(3)),
+                ]
+                .spacing(12)
+                .align_y(Alignment::Center),
+            )
+        });
+    let mut footer = row![
+        text(l.format(
+            msg::STATS_INCOMPLETE_SHOWN,
+            &[
+                ("shown", l.integer(shown as u128).into()),
+                ("total", l.integer(total as u128).into()),
+            ],
+        ))
+        .size(13)
+        .style(theme::muted)
+    ]
+    .spacing(12)
+    .align_y(Alignment::Center);
+    if shown < total {
+        let more = INCOMPLETE_PAGE.min(total - shown);
+        footer = footer.push(
+            button(
+                text(l.format(
+                    msg::STATS_INCOMPLETE_MORE,
+                    &[
+                        ("count", more.into()),
+                        ("value", l.integer(more as u128).into()),
+                    ],
+                ))
+                .size(13),
+            )
+            .padding([4, 10])
+            .style(button::secondary)
+            .on_press(Message::ShowMoreImportWarnings),
+        );
+    }
+    footer = footer
+        .push(space::horizontal())
+        .push(toggle(msg::STATS_INCOMPLETE_HIDE));
+    let body = column![
+        row![count, space::horizontal()].align_y(Alignment::Center),
+        list,
+        footer,
+    ]
+    .spacing(12);
+    section(title, help, card(None, body.into()))
 }
 
 /// The label counting the cards missing `item`.
@@ -879,5 +1003,54 @@ mod tests {
     fn shares_never_divide_by_zero() {
         assert_eq!(share(3, 0), 0.0);
         assert_eq!(share(1, 4), 0.25);
+    }
+
+    #[test]
+    fn import_warnings_are_listed_when_there_are_some() {
+        use geneiced_core::{
+            Command, CommandKind, ImportIssue, ImportSubject, ImportWarning, ImportWarningId,
+            Operation,
+        };
+
+        let tree = generate(GeneratorConfig::default()).unwrap();
+        let root = tree.root();
+        let mut document = Document::new(tree, History::DEFAULT_CAPACITY);
+        let l = Localizer::new(Language::English);
+        let mut page = StatisticsView::default();
+        page.refresh(&document, ParentAges::default());
+        let shows = |page: &StatisticsView, document: &Document, label: &str| {
+            iced_test::simulator(view(page, document.tree(), &l))
+                .find(label)
+                .is_ok()
+        };
+        assert!(!shows(&page, &document, "Import warnings"));
+
+        let warning = ImportWarning {
+            id: ImportWarningId::from_raw(1),
+            subject: ImportSubject::Picture(root),
+            issue: ImportIssue::PictureNotImported,
+            original: "C:/Photos/root.jpg".into(),
+        };
+        document
+            .execute(Command::new(
+                CommandKind::EditPerson,
+                vec![Operation::InsertImportWarning(warning)],
+            ))
+            .unwrap();
+        page.refresh(&document, ParentAges::default());
+        assert!(shows(&page, &document, "Import warnings"));
+        assert!(shows(&page, &document, "1 import warning to check"));
+        page.update(Message::ToggleImportWarnings);
+        assert!(shows(
+            &page,
+            &document,
+            "The picture could not be imported: C:/Photos/root.jpg"
+        ));
+        page.update(Message::ToggleImportWarnings);
+        assert!(!shows(
+            &page,
+            &document,
+            "The picture could not be imported: C:/Photos/root.jpg"
+        ));
     }
 }

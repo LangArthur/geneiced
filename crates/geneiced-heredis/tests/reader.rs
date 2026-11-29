@@ -23,7 +23,7 @@ fn files_of_another_kind_or_version_are_refused() {
         .unwrap();
     assert!(matches!(check(&other), Err(HeredisError::NotHeredis(_))));
 
-    let (newer, connection) = common::heredis_file(dir.path(), "newer.heredis");
+    let (newer, connection) = common::heredis_file(dir.path(), "newer.heredis").unwrap();
     connection
         .execute(
             "UPDATE Informations SET Value = '2703' WHERE Key = 'DatabaseVersion'",
@@ -46,7 +46,7 @@ fn files_of_another_kind_or_version_are_refused() {
 #[test]
 fn every_record_is_read_with_its_references_resolved() {
     let dir = tempfile::tempdir().unwrap();
-    let (path, connection) = common::heredis_file(dir.path(), "Valbrume.heredis");
+    let (path, connection) = common::heredis_file(dir.path(), "Valbrume.heredis").unwrap();
     connection
         .execute_batch(
             r#"

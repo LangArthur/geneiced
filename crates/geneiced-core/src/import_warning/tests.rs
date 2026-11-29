@@ -309,3 +309,25 @@ fn warnings_flag_the_cards() {
     index.apply(&tree, &operations);
     assert!(index.is_empty());
 }
+
+#[test]
+fn the_list_shows_the_closest_persons_first() {
+    // Event 2 (a birth of person 2, a partner who is not linked to the root
+    // person by a child) gets a warning too: person 2 is an outside person.
+    let mut tree = tree();
+    let birth = warning(
+        3,
+        ImportSubject::EventDate(EventId::from_raw(2)),
+        ImportIssue::JulianDateKept,
+        "@#DJULIAN@ 1825",
+    );
+    tree.apply(&Operation::InsertImportWarning(birth)).unwrap();
+    let listed = listed(&tree);
+    let entry = |person: i64, warning: i64| ListedWarning {
+        person: PersonId::from_raw(person),
+        warning: ImportWarningId::from_raw(warning),
+    };
+    // The marriage is listed under the root person, its first person.
+    assert_eq!(listed, [entry(1, 1), entry(2, 2), entry(2, 3)]);
+    assert!(super::listed(&FamilyTree::new("Empty", Person::new(person(1)))).is_empty());
+}

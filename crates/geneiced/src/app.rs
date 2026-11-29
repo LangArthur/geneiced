@@ -15,6 +15,7 @@ use crate::change_root;
 use crate::errors;
 use crate::export_page::{self, ExportView};
 use crate::handoff::Handoff;
+use crate::import_page::{self, ImportError, ImportOutcome, ImportSummary, ImportView};
 use crate::kinship_page::{self, KinshipView};
 use crate::new_tree;
 use crate::shortcuts::{Shortcut, shortcut};
@@ -34,17 +35,19 @@ pub enum Page {
     Statistics,
     Relationship,
     Export,
+    Import,
     Settings,
 }
 
 impl Page {
-    pub const ALL: [Page; 7] = [
+    pub const ALL: [Page; 8] = [
         Page::FamilyTree,
         Page::OutsidePersons,
         Page::Timeline,
         Page::Statistics,
         Page::Relationship,
         Page::Export,
+        Page::Import,
         Page::Settings,
     ];
 
@@ -56,6 +59,7 @@ impl Page {
             Page::Statistics => msg::NAV_STATISTICS,
             Page::Relationship => msg::NAV_RELATIONSHIP,
             Page::Export => msg::NAV_EXPORT,
+            Page::Import => msg::NAV_IMPORT,
             Page::Settings => msg::NAV_SETTINGS,
         }
     }
@@ -159,6 +163,8 @@ pub enum Dialog {
     /// `None` while the trees are being listed.
     OpenTree(Option<Vec<TreeSummary>>),
     ChangeRoot(change_root::Dialog),
+    /// What an import did, after it opened the new tree.
+    ImportSummary(ImportSummary),
 }
 
 /// Menus of the menu bar.
@@ -209,6 +215,9 @@ pub enum Message {
     Statistics(statistics_page::Message),
     Kinship(kinship_page::Message),
     Export(export_page::Message),
+    Import(import_page::Message),
+    /// An import finished.
+    Imported(Handoff<Result<ImportOutcome, ImportError>>),
     TreeSettingsSaved {
         tree: TreeId,
         result: Result<(), Arc<StorageError>>,
@@ -249,6 +258,8 @@ pub struct App {
     /// The youngest and oldest parent ages as typed.
     parent_age_drafts: (String, String),
     settings_saves: SettingsSaves,
+    /// The import page, which works with or without an open tree.
+    import: ImportView,
 }
 
 /// Orders the background saves of the settings, so that a slow save never
@@ -338,6 +349,7 @@ impl App {
             toasts: Toasts::default(),
             close_warned: false,
             settings_saves: SettingsSaves::default(),
+            import: ImportView::default(),
         };
         (app, Task::batch(tasks))
     }
@@ -375,6 +387,10 @@ impl App {
     /// a dialog of the family tree page over it.
     pub fn can_change_root(&self) -> bool {
         matches!(&self.tree, TreeState::Open(workspace) if !workspace.view.has_dialog())
+    }
+
+    pub fn import(&self) -> &ImportView {
+        &self.import
     }
 
     pub fn dialog(&self) -> Option<&Dialog> {
@@ -461,7 +477,7 @@ impl App {
                     .refresh(document, self.settings.parent_ages),
                 Page::Relationship => workspace.kinship.refresh(document, &self.localizer),
                 Page::Export => workspace.export.refresh(document),
-                Page::FamilyTree | Page::OutsidePersons | Page::Settings => {}
+                Page::FamilyTree | Page::OutsidePersons | Page::Import | Page::Settings => {}
             }
         }
         task
@@ -645,6 +661,13 @@ impl App {
                 self.show_notices(notices);
                 task.map(Message::Export)
             }
+            Message::Import(message) => self.update_import(message),
+            Message::Imported(result) => {
+                let Some(result) = result.take() else {
+                    return Task::none();
+                };
+                self.imported(result)
+            }
             Message::Kinship(message) => {
                 if let TreeState::Open(workspace) = &mut self.tree {
                     workspace.kinship.update(
@@ -819,6 +842,74 @@ impl App {
                         result: Handoff::new(result),
                     },
                 )
+            }
+        }
+    }
+
+    fn update_import(&mut self, message: import_page::Message) -> Task<Message> {
+        match message {
+            import_page::Message::OpenReport(path) => {
+                if let Err(error) = crate::opener::open(&path) {
+                    tracing::error!(path = %path.display(), %error, "cannot open the import report");
+                    let text = self.localizer.format(
+                        msg::NOTIFY_REPORT_NOT_OPENED,
+                        &[("path", path.display().to_string().into())],
+                    );
+                    self.notify(ToastKind::Error, text);
+                }
+                Task::none()
+            }
+            import_page::Message::CloseSummary => {
+                if matches!(self.dialog, Some(Dialog::ImportSummary(_))) {
+                    self.dialog = None;
+                }
+                Task::none()
+            }
+            message => {
+                let (task, notices, request) = self.import.update(message, &self.localizer);
+                self.show_notices(notices);
+                let task = task.map(Message::Import);
+                let Some(request) = request else {
+                    return task;
+                };
+                let Ok(library) = &self.library else {
+                    tracing::error!(file = %request.file.display(), "no library to import into");
+                    self.import.finished(false);
+                    return task;
+                };
+                let import = import_page::run(library.clone(), request, self.localizer.language());
+                Task::batch([
+                    task,
+                    Task::perform(import, |result| Message::Imported(Handoff::new(result))),
+                ])
+            }
+        }
+    }
+
+    /// Opens the tree an import created and shows the summary, or says why
+    /// the import failed.
+    fn imported(&mut self, result: Result<ImportOutcome, ImportError>) -> Task<Message> {
+        self.import.finished(result.is_ok());
+        match result {
+            Ok(ImportOutcome { imported, left_out }) => {
+                let summary = ImportSummary::new(
+                    &imported.opened.tree,
+                    imported.pictures,
+                    left_out,
+                    imported.report,
+                );
+                let task = self.tree_opened(false, Ok(imported.opened));
+                self.dialog = Some(Dialog::ImportSummary(summary));
+                task
+            }
+            Err(error) => {
+                tracing::error!(%error, "import failed");
+                let text = self.localizer.format(
+                    msg::NOTIFY_IMPORT_FAILED,
+                    &[("error", errors::import(&self.localizer, &error).into())],
+                );
+                self.notify(ToastKind::Error, text);
+                Task::none()
             }
         }
     }
@@ -1016,7 +1107,7 @@ impl App {
                         Page::Relationship => {
                             workspace.kinship.escape();
                         }
-                        Page::Statistics | Page::Export | Page::Settings => {}
+                        Page::Statistics | Page::Export | Page::Import | Page::Settings => {}
                     }
                 }
                 Task::none()
@@ -1997,5 +2088,60 @@ mod tests {
         assert_eq!(app.menu(), None);
         let _ = app.update(Message::ShowNewTree);
         assert!(app.dialog().is_none());
+    }
+
+    #[test]
+    fn an_import_from_the_import_page_opens_the_tree_and_its_summary() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut app, library) = start(dir.path());
+        // The page is there without an open tree.
+        let _ = app.update(Message::Navigate(Page::Import));
+        assert_eq!(app.page(), Page::Import);
+        assert!(shows(&app, "Choose a file…"));
+
+        let (file, connection) =
+            geneiced_heredis::fixture::heredis_file(dir.path(), "Morel.heredis").unwrap();
+        connection
+            .execute_batch(
+                "INSERT INTO Noms VALUES (1, 'MOREL');
+                 INSERT INTO Individus (CodeID, Sexe, XrefNom, Prenoms)
+                     VALUES (1, 102, 1, 'Jeanne');",
+            )
+            .unwrap();
+        drop(connection);
+        let request = import_page::ImportRequest {
+            file,
+            name: "Morel".into(),
+        };
+        let result = iced::futures::executor::block_on(import_page::run(
+            library,
+            request,
+            Language::English,
+        ));
+        let _ = app.update(Message::Imported(Handoff::new(result)));
+        match app.tree() {
+            TreeState::Open(workspace) => assert_eq!(workspace.document.tree().name(), "Morel"),
+            _ => panic!("the imported tree is not open"),
+        }
+        assert_eq!(app.page(), Page::FamilyTree);
+        assert!(matches!(app.dialog(), Some(Dialog::ImportSummary(_))));
+        assert!(shows(&app, "Import finished"));
+        let _ = app.update(Message::Import(import_page::Message::CloseSummary));
+        assert!(app.dialog().is_none());
+    }
+
+    #[test]
+    fn a_failed_import_is_reported() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut app, _) = start(dir.path());
+        let error = ImportError::Interrupted;
+        let _ = app.update(Message::Imported(Handoff::new(Err(error))));
+        assert!(matches!(app.tree(), TreeState::Closed { .. }));
+        assert!(app.dialog().is_none());
+        assert!(
+            app.toasts()
+                .iter()
+                .any(|toast| toast.text.starts_with("The import failed"))
+        );
     }
 }

@@ -11,6 +11,7 @@ publish.workspace = true
 [dependencies]
 geneiced-core.workspace = true
 geneiced-gedcom.workspace = true
+geneiced-heredis.workspace = true
 geneiced-i18n.workspace = true
 geneiced-layout.workspace = true
 geneiced-storage.workspace = true
@@ -35,12 +36,14 @@ iced = { workspace = true, features = [
 ] }
 rfd.workspace = true
 sys-locale.workspace = true
+thiserror.workspace = true
 tracing.workspace = true
 tracing-appender.workspace = true
 tracing-subscriber.workspace = true
 
 [dev-dependencies]
 geneiced-core = { workspace = true, features = ["test-support"] }
+geneiced-heredis = { workspace = true, features = ["test-support"] }
 iced_test.workspace = true
 tempfile.workspace = true
 
