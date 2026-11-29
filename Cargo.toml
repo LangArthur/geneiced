@@ -6,6 +6,7 @@ members = [
     "crates/geneiced-i18n",
     "crates/geneiced-layout",
     "crates/geneiced-gedcom",
+    "crates/geneiced-heredis",
     "crates/geneiced",
 ]
 
