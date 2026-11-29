@@ -27,7 +27,7 @@ The import supports schema 713 only. Figures below come from the 713 file unless
 - `XrefNote` → `Notes`.
 - `XrefMainEventNaissance` and `XrefMainEventDeces`: the event shown as birth or death. When the birth or death is unknown it can be the baptism (type 8, 80 persons) or the burial (type 6, 29 persons).
 - Flags with no geneiced equivalent: `SansPosterite`, `SansAlliance`, `Signature` (0–2), `Filiation` (1, 2, 4, 8), `PereIntrouvable`, `MereIntrouvable`, `FicheCoherente`, `Confidentiel`, `Marque`, `Secondaire`.
-- `AlternateNames` (53 rows): other names of a person (`XrefNom`, `Prenoms`, `Surnom`...; first names linked by `LiensAlternateNamesPrenoms`), `Type` 0, 4 or 5 (meaning unknown).
+- `AlternateNames` (53 rows): other names of a person (`XrefNom`, `Prenoms`, `Surnom`...; first names linked by `LiensAlternateNamesPrenoms`). `Type`, inferred: 4 a married name (its one name is a woman's partner's last name); 0 another form of the name (49 names, often the person's own last name with other first names, or another spelling); 5 unclear (3 names). These fit the order of GEDCOM's name types (aka, birth, immigrant, maiden, married, user-defined), which is a guess.
 
 ## Root person and Sosa numbers
 
@@ -78,8 +78,28 @@ The import supports schema 713 only. Figures below come from the 713 file unless
 - The main marriage of a union (`XrefMainEventMariage`) is a civil marriage (61), a religious marriage (68) or a marriage contract (59).
 - Other fields: `DateGed` and `TimeGed` (`HH:MM`, 255 events), `XrefLieu` → `Lieux`, `XrefSubdivision` → `Subdivisions` (a precise place such as a church or a street, sometimes with coordinates), `Cause` (free text, often an act number), `AgeSurActe`, `AgeLui`, `AgeElle` (ages written on the record), `XrefNote`, `Private`, `RechercheActe`. `DateTri` is a sort key; its values appear to be Julian day numbers times 1440 (minutes), and the `Age…Tri` columns minutes.
 - `Shared`: an event of one owner that other persons share (census, residence), listed in `LienIndividuEvenement`.
-- `LienIndividuEvenement` links persons to an event: `XrefIndividuOrig`, `TypeLienIndividu`, `Commentaire`, `Age`, `Titre`. Codes 101–106, 108, 110, 121 and 122 appear on unshared events (witnesses, godparents..., meanings unknown); 107, 114, 120, 123 and 124 on shared events (107 carries a relationship such as "Neveu" in `Titre`).
-- `LienIndividuIndividu` (26 rows): links between two persons, `TypeLienIndividu` 3, 4, 6, 8, 9 or 15 (meanings unknown), with a comment.
+- `LienIndividuEvenement` (1,149 rows) links persons to an event: `XrefIndividuOrig`, `TypeLienIndividu` (the role), `Commentaire` (366 set), `Age` (262 set), `Titre`. 99 links point to the event's own person (codes 114, 120, 123 and 124), as many as there are shared events: apparently Heredis lists the owner among those sharing the event.
+- `LienIndividuIndividu` (26 rows): links between two persons, `TypeLienIndividu` 3, 4, 6, 8, 9 or 15 (meanings unknown), with a comment. Type 8 (20 links) is mostly between unrelated persons of either sex, sometimes siblings; the others have one or two links each.
+
+Heredis names no role in the file. The roles below are inferred from where each code appears and from the sex of the linked persons and their family relation to the event's person (to either partner for a union event):
+
+| Code | Role (inferred) | Links | Where, and who |
+| --- | --- | --- | --- |
+| 101 | déclarant | 154 | deaths, births, burials; men, often a child or a parent of the person |
+| 102 | officier de l'état civil | 47 | births, deaths, civil marriages; men, never related |
+| 103 | officiant (the priest) | 80 | baptisms, religious marriages, burials; men, never related |
+| 104 | parrain or marraine, by sex | 224 | baptisms (219); as many women as men, sometimes grandparents, uncles or aunts |
+| 105 | a relative present at the act (medium confidence) | 127 | marriages, baptisms, deaths; three quarters are parents of the person |
+| 106 | témoin | 213 | every kind of event; men, mostly unrelated |
+| 107 | other member of the household, the relationship in `Titre` ("Neveu"...) | 5 | census (shared) |
+| 108 | notaire | 8 | marriage contracts; unrelated |
+| 110 | unknown | 4 | marriages and a death; relatives |
+| 114 | person sharing the event | 166 | residences and census (shared); the person themselves or their partner |
+| 120 | head of household | 21 | census (shared), one each; men, usually the event's own person |
+| 121 | father | 4 | religious marriages, a birth; men, parents |
+| 122 | mother | 4 | religious marriages; women, parents |
+| 123 | wife of the head of household | 18 | census (shared), one each; women, mostly the partner |
+| 124 | child of the head of household | 74 | census (shared); children of the person |
 
 ## Dates
 
@@ -116,6 +136,6 @@ The file has 173 date shapes; the 113 rarest have not been seen.
 
 ## Still unknown
 
-- The meanings of the codes above marked unknown: event roles, links between persons, alternate name types, source type, nature and certainty, `Filiation`. A sample made in Heredis with one of each would settle them.
+- The meanings of the codes above marked unknown: role 110, links between persons, alternate name type 5, source type, nature and certainty, `Filiation`; and Heredis' own names for the inferred roles (105 in particular). Heredis' list of roles, or a sample made in Heredis with one of each, would settle them.
 - The 113 rarest date shapes.
 - The layout of a `.hmwsav` archive, and where a schema 713 tree keeps its media files.
