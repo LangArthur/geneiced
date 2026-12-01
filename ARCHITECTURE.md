@@ -203,7 +203,7 @@ Import and Settings are available even when no tree is open.
 
 # Family tree page
 
-The most important page of the application. It offers several views of the tree: the tree view (default) and the fan chart. The graph view comes in V2.
+The most important page of the application. It offers several views of the tree: the tree view (default) and the fan chart, chosen with two icon buttons on the toolbar, named by their tooltips. The graph view comes in V2.
 
 ## Tree view
 
@@ -240,7 +240,7 @@ Each person in the tree is shown as a summary card with:
   - the name, the title of nobility and the sex in the header, with the profile picture (the person's own or the default);
   - data warnings, if any;
   - all names, in this order: last name, married name and sex, first names, nicknames; then the profession, and a "Noble" tick that shows the title field;
-  - the birth, the other events and the death in chronological order: the birth first, then the events by date (undated ones last), then the death, then events dated after the death (such as a burial). Each event has its type, date, place, other persons, description and source; the list adding an event comes after them;
+  - the birth, the other events and the death in chronological order: the birth first, then the events by date (undated ones last), then the death, then events dated after the death (such as a burial). Each event has its type, date, place, other persons, description and source; the description and source may hold several lines, their fields growing with their text; the list adding an event comes after them;
   - the other persons of an event are a list of names, each a link to the person (as for the relationships below) with a button removing them from the event. A small "+ Add a person" link under the list opens a search of every person in its place; choosing a person (Enter or a click) adds them and the search closes again, as it does when it is left or on Escape. Without other persons, the event only shows the link;
   - the other persons of a baptism or a custom event also have a link button, next to the button removing them, which shares the event with them. The persons it is shared with, besides the person of the card, are listed above the other persons, under "Shared with": each a link to the person, with an unlink button (back among the other persons) and a button removing them from the event;
   - a marriage also has its partner and its ceremony (not specified, civil or religious). A new marriage is shared at once with the person's latest partner (the one with the most recent dated common child or marriage, else the one recorded last), so that it appears on both cards. The partner is a link to them, with a button removing them; without a partner, a "+ Choose the partner" link opens a search of every person, the known partners first, ending with a "New person…" entry that opens the person form (the new spouse and the marriage are one undoable action);
@@ -294,8 +294,8 @@ Each person in the tree is shown as a summary card with:
 
 # Outside persons section
 
-- An entry of the navigation bar. A searchable list of the outside persons as cards (picture, name, dates), with a "New outside person" button opening the same form as Add parent.
-- Clicking an outside person opens their full card, the same editable card as on the family tree, with the usual notes to describe how they may be related.
+- An entry of the navigation bar. A searchable gallery of the outside persons as cards drawn like the summary cards of the tree (picture, name, dates), with a "New outside person" button opening the same form as Add parent.
+- Clicking an outside person opens their full card over the gallery, in a drawer on the right: the same editable card as on the family tree, with the usual notes to describe how they may be related.
 - The full card of an outside person has Add parent, Add child and Delete buttons above it. Choosing a person of the family tree as their parent or child makes them join the family tree (a notification says so), and they leave this section.
 - A link to an outside person from another page (timeline, relationship calculator...) opens their card in this section.
 
