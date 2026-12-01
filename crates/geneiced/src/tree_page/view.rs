@@ -6,9 +6,9 @@ use geneiced_core::{FamilyTree, PersonId, TreeViewSettings};
 use geneiced_i18n::{Localizer, msg};
 use iced::widget::{
     Column, button, canvas, center, column, container, mouse_area, opaque, pick_list, pin, row,
-    rule, scrollable, space, stack, text, text_input,
+    rule, scrollable, space, stack, text, text_input, tooltip,
 };
-use iced::{Alignment, Element, Length};
+use iced::{Alignment, Color, Element, Length, Theme};
 
 use super::canvas::TreeCanvas;
 use super::editor::{Fields, Lookup, heading};
@@ -16,6 +16,7 @@ use super::fan::{FanCanvas, FanPainter, FanScene};
 use super::outside;
 use super::{FormPurpose, Message, PersonForm, Section, TreeView, ViewMode, card, layout_size};
 use crate::check::check;
+use crate::icons;
 use crate::person_search;
 use crate::select::select;
 use crate::theme;
@@ -55,6 +56,25 @@ impl fmt::Display for ParentChoice {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.label)
     }
+}
+
+/// Identifier of the toolbar button showing the view `mode`, which has an
+/// icon and no text.
+pub fn view_button_id(mode: ViewMode) -> &'static str {
+    match mode {
+        ViewMode::Tree => "tree-view-button",
+        ViewMode::Fan => "fan-chart-button",
+    }
+}
+
+/// The colour of texts and icons on a primary button.
+fn on_primary(theme: &Theme) -> Color {
+    theme.extended_palette().primary.base.text
+}
+
+/// The colour of texts and icons on a secondary button.
+fn on_secondary(theme: &Theme) -> Color {
+    theme.extended_palette().secondary.base.text
 }
 
 fn generation_choices(
@@ -139,22 +159,32 @@ fn toolbar<'a>(page: &'a TreeView, l: &'a Localizer) -> Element<'a, Message> {
     })
     .padding([5, 10])
     .text_size(14);
-    let mode_button = |label: String, mode: ViewMode| {
-        let style = if page.mode == mode {
+    // Icons named by their tooltip, the active view's button filled.
+    let mode_button = |mode: ViewMode| {
+        let active = page.mode == mode;
+        let style = if active {
             button::primary
         } else {
             button::secondary
         };
-        button(text(label).size(14))
-            .padding([6, 12])
-            .style(style)
-            .on_press(Message::ShowView(mode))
+        let color = if active { on_primary } else { on_secondary };
+        let (icon, label) = match mode {
+            ViewMode::Tree => (icons::tree_view(color), msg::TREE_VIEW_TREE),
+            ViewMode::Fan => (icons::fan_chart(color), msg::TREE_VIEW_FAN),
+        };
+        let button = tooltip(
+            button(icon)
+                .padding([6, 10])
+                .style(style)
+                .on_press(Message::ShowView(mode)),
+            container(text(l.text(label)).size(13))
+                .padding(6)
+                .style(theme::panel),
+            tooltip::Position::Bottom,
+        );
+        container(button).id(view_button_id(mode))
     };
-    let modes = row![
-        mode_button(l.text(msg::TREE_VIEW_TREE), ViewMode::Tree),
-        mode_button(l.text(msg::TREE_VIEW_FAN), ViewMode::Fan),
-    ]
-    .spacing(2);
+    let modes = row![mode_button(ViewMode::Tree), mode_button(ViewMode::Fan)].spacing(2);
     let mut bar = row![search, modes, space::horizontal()]
         .spacing(10)
         .align_y(Alignment::Center);

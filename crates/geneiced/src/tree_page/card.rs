@@ -60,6 +60,16 @@ pub fn picture<'a, M: 'a>(
     pictures: &Pictures,
     pictures_dir: &Path,
 ) -> Element<'a, M> {
+    sized_picture(person, pictures, pictures_dir, PICTURE)
+}
+
+/// The picture of a person, `size` pixels a side.
+pub fn sized_picture<'a, M: 'a>(
+    person: &Person,
+    pictures: &Pictures,
+    pictures_dir: &Path,
+    size: f32,
+) -> Element<'a, M> {
     let sex = person.sex;
     let content: Element<'a, M> = match &person.picture {
         Some(file) => image(image::Handle::from_path(pictures::thumbnail_path(
@@ -83,8 +93,8 @@ pub fn picture<'a, M: 'a>(
         .into(),
     };
     container(content)
-        .width(Length::Fixed(PICTURE))
-        .height(Length::Fixed(PICTURE))
+        .width(Length::Fixed(size))
+        .height(Length::Fixed(size))
         .style(move |theme: &Theme| default_picture_style(theme, sex))
         .into()
 }

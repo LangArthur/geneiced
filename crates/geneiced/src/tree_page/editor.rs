@@ -2,15 +2,18 @@
 //!
 //! Fields are edited directly. The text being typed is kept as a draft and
 //! saved when the field loses focus, when Enter or Tab is pressed, or when
-//! the card closes; each saved field is one [`Change`]. Dates are typed as a
-//! qualifier and one or two numeric dates; places are picked among the
-//! places of the tree, created, or kept as free text. The other persons of
-//! an event are listed by name; a link opens a search adding one. The
-//! partner of a marriage is shown the same way, a search choosing them when
-//! the marriage has none. The other persons of a baptism or a custom event
-//! can be linked to it, which shares it with them: they are then listed
-//! above the other persons, under "Shared with".
+//! the card closes; each saved field is one [`Change`]. The notes and the
+//! descriptions and sources of events hold several lines (Enter starts a
+//! new one), the description and source fields growing with their text.
+//! Dates are typed as a qualifier and one or two numeric dates; places are
+//! picked among the places of the tree, created, or kept as free text. The
+//! other persons of an event are listed by name; a link opens a search
+//! adding one. The partner of a marriage is shown the same way, a search
+//! choosing them when the marriage has none. The other persons of a baptism
+//! or a custom event can be linked to it, which shares it with them: they
+//! are then listed above the other persons, under "Shared with".
 
+use std::collections::HashMap;
 use std::fmt;
 
 use geneiced_core::date_input::{self, DateInputError, DateMode};
@@ -112,6 +115,14 @@ impl Field {
     fn is_date(self) -> bool {
         matches!(self, Field::Date(_))
     }
+
+    /// Whether the field holds several lines, typed in a text editor.
+    fn is_multiline(self) -> bool {
+        matches!(
+            self,
+            Field::Notes | Field::Description(_) | Field::Source(_)
+        )
+    }
 }
 
 /// The type chosen in an event type list.
@@ -164,7 +175,9 @@ pub enum EditorMessage {
     /// field.
     SuggestionsPointer(Field, bool),
     RemoveEvent(EventRef),
-    Notes(text_editor::Action),
+    /// An action in a field of several lines: the notes, a description or
+    /// a source.
+    Text(Field, text_editor::Action),
     ChoosePicture,
     RemovePicture,
 }
@@ -392,20 +405,28 @@ pub struct Editor {
     /// takes the focus away from the field without leaving it, since the
     /// suggestion is chosen when the button is released.
     pointer_on_suggestions: Option<Field>,
-    notes: text_editor::Content,
+    /// The texts of the fields of several lines shown for the record (see
+    /// [`multiline_fields`]), the one being typed included.
+    texts: HashMap<Field, text_editor::Content>,
+    /// Shown by a field of several lines whose text is not prepared, which
+    /// [`Editor::refresh`] prevents.
+    blank: text_editor::Content,
 }
 
 impl Editor {
     pub fn new(record: &PersonRecord) -> Self {
-        Self {
+        let mut editor = Self {
             draft: None,
             error: None,
             highlighted: 0,
             naming_type: None,
             person_search: None,
             pointer_on_suggestions: None,
-            notes: text_editor::Content::with_text(&record.person.notes),
-        }
+            texts: HashMap::new(),
+            blank: text_editor::Content::new(),
+        };
+        editor.sync_texts(record);
+        editor
     }
 
     /// The field being typed, if any.
@@ -413,13 +434,10 @@ impl Editor {
         self.draft.as_ref().map(|draft| draft.field)
     }
 
-    /// Follows changes of the record made elsewhere (undo, redo...).
+    /// Follows changes of the record, made by the editor or elsewhere (undo,
+    /// redo...).
     pub fn refresh(&mut self, record: &PersonRecord) {
-        if self.editing() != Some(Field::Notes)
-            && self.notes.text().trim_end() != record.person.notes
-        {
-            self.notes = text_editor::Content::with_text(&record.person.notes);
-        }
+        self.sync_texts(record);
         // The search of an event that is gone closes, and so does the search
         // of a partner once the event has one or is no longer a marriage.
         let stale = match self.person_search {
@@ -432,6 +450,37 @@ impl Editor {
         if stale {
             self.close_person_search();
         }
+    }
+
+    /// Prepares the texts of the fields of several lines shown for `record`
+    /// with their saved texts, except the one being typed, and forgets the
+    /// others.
+    fn sync_texts(&mut self, record: &PersonRecord) {
+        let editing = self.editing();
+        let fields = multiline_fields(record);
+        self.texts
+            .retain(|field, _| Some(*field) == editing || fields.contains(field));
+        for field in fields {
+            if Some(field) == editing {
+                continue;
+            }
+            let saved = saved_text(record, field);
+            let current = self
+                .texts
+                .get(&field)
+                .map(|content| one_line_ending(&content.text()));
+            if current.as_deref() != Some(one_line_ending(&saved).as_str()) {
+                self.texts
+                    .insert(field, text_editor::Content::with_text(&saved));
+            }
+        }
+    }
+
+    /// The text typed in a field of several lines.
+    fn text_of(&self, field: Field) -> String {
+        self.texts
+            .get(&field)
+            .map_or_else(String::new, |content| one_line_ending(&content.text()))
     }
 
     /// Closes the search of a person (to add to an event, or the partner of
@@ -709,12 +758,14 @@ impl Editor {
                 }
                 output.changes.push(Change::RemoveEvent(target));
             }
-            EditorMessage::Notes(action) => {
-                let edit = action.is_edit();
-                if edit {
-                    self.switch_to(Field::Notes, record, lookup, &mut output);
+            EditorMessage::Text(field, action) => {
+                if action.is_edit() {
+                    self.switch_to(field, record, lookup, &mut output);
                 }
-                self.notes.perform(action);
+                self.texts
+                    .entry(field)
+                    .or_insert_with(|| text_editor::Content::with_text(&saved_text(record, field)))
+                    .perform(action);
             }
             EditorMessage::ChoosePicture => {
                 output.changes.extend(self.commit(record, lookup));
@@ -782,7 +833,11 @@ impl Editor {
     /// date stays in its field with its error.
     pub fn commit(&mut self, record: &PersonRecord, lookup: Lookup<'_>) -> Option<Change> {
         let draft = self.draft.take()?;
-        let text = draft.text.clone();
+        let text = if draft.field.is_multiline() {
+            self.text_of(draft.field)
+        } else {
+            draft.text.clone()
+        };
         let change = match draft.field {
             Field::FirstNames => Change::FirstNames(text),
             Field::LastName => Change::LastName(text),
@@ -790,7 +845,7 @@ impl Editor {
             Field::Nicknames => Change::Nicknames(text),
             Field::Profession => Change::Profession(text),
             Field::Title => Change::Title(text),
-            Field::Notes => Change::Notes(self.notes.text()),
+            Field::Notes => Change::Notes(text),
             Field::Description(target) => Change::Description(target, text),
             Field::Source(target) => Change::Source(target, text),
             Field::Date(target) => match date_input::build(draft.mode, &draft.text, &draft.end) {
@@ -878,6 +933,42 @@ fn event_date(record: &PersonRecord, target: EventRef) -> Date {
     record
         .event(target)
         .map_or(Date::Unknown, |event| event.date)
+}
+
+/// The fields of several lines shown for `record`: the notes, then the
+/// description and source of the birth, the other events and the death,
+/// recorded or not.
+fn multiline_fields(record: &PersonRecord) -> Vec<Field> {
+    let mut fields = vec![Field::Notes];
+    for entry in record.life() {
+        let target = match entry {
+            LifeEntry::Birth => EventRef::Birth,
+            LifeEntry::Death => EventRef::Death,
+            LifeEntry::Event(event) => EventRef::Event(event.id),
+        };
+        fields.extend([Field::Description(target), Field::Source(target)]);
+    }
+    fields
+}
+
+/// The saved text of a field of several lines.
+fn saved_text(record: &PersonRecord, field: Field) -> String {
+    let event_text = |target: EventRef, text: fn(&Event) -> &str| {
+        record
+            .event(target)
+            .map_or_else(String::new, |event| text(event).to_owned())
+    };
+    match field {
+        Field::Notes => record.person.notes.clone(),
+        Field::Description(target) => event_text(target, |event| &event.description),
+        Field::Source(target) => event_text(target, |event| &event.source),
+        _ => String::new(),
+    }
+}
+
+/// `text` with its line endings written `\n`, whatever was pasted.
+fn one_line_ending(text: &str) -> String {
+    text.replace("\r\n", "\n").replace('\r', "\n")
 }
 
 /// Localised text of a date input error.
@@ -1151,26 +1242,51 @@ impl<'a> Fields<'a> {
         content.into()
     }
 
-    /// The description and source of an event.
+    /// The description and source of an event, each as high as its text.
     pub fn details(&self, target: EventRef) -> Element<'a, EditorMessage> {
         let l = self.l;
-        let event = self.record.event(target);
+        let area = |title, field, placeholder| {
+            column![
+                label(l.text(title)),
+                self.multiline(field, placeholder, [4, 8], Length::Shrink),
+            ]
+            .spacing(2)
+        };
         column![
-            self.text_field(
-                l.text(msg::EVENT_FIELD_DESCRIPTION),
+            area(
+                msg::EVENT_FIELD_DESCRIPTION,
                 Field::Description(target),
-                event.map(|e| e.description.clone()).unwrap_or_default(),
                 String::new(),
             ),
-            self.text_field(
-                l.text(msg::EVENT_FIELD_SOURCE),
+            area(
+                msg::EVENT_FIELD_SOURCE,
                 Field::Source(target),
-                event.map(|e| e.source.clone()).unwrap_or_default(),
                 l.text(msg::EVENT_SOURCE_PLACEHOLDER),
             ),
         ]
         .spacing(8)
         .into()
+    }
+
+    /// The text editor of a field of several lines; with
+    /// [`Length::Shrink`], it grows with its text.
+    fn multiline(
+        &self,
+        field: Field,
+        placeholder: String,
+        padding: [u16; 2],
+        height: Length,
+    ) -> Element<'a, EditorMessage> {
+        let content = self.editor.texts.get(&field).unwrap_or(&self.editor.blank);
+        text_editor(content)
+            .id(field.id())
+            .on_action(move |action| EditorMessage::Text(field, action))
+            .placeholder(placeholder)
+            .padding(padding)
+            .size(14)
+            .height(height)
+            .style(theme::field_editor)
+            .into()
     }
 
     /// The birth or death of the person: date, place, description, source.
@@ -1578,13 +1694,12 @@ impl<'a> Fields<'a> {
     }
 
     pub fn notes(&self) -> Element<'a, EditorMessage> {
-        let editor = text_editor(&self.editor.notes)
-            .id(Field::Notes.id())
-            .on_action(EditorMessage::Notes)
-            .placeholder(self.l.text(msg::FULL_CARD_NOTES_PLACEHOLDER))
-            .padding(8)
-            .size(14)
-            .height(Length::Fixed(NOTES_HEIGHT));
+        let editor = self.multiline(
+            Field::Notes,
+            self.l.text(msg::FULL_CARD_NOTES_PLACEHOLDER),
+            [8, 8],
+            Length::Fixed(NOTES_HEIGHT),
+        );
         column![heading(self.l.text(msg::FULL_CARD_NOTES)), editor]
             .spacing(6)
             .into()
@@ -1781,5 +1896,97 @@ mod tests {
         // Leaving an untouched place saves nothing.
         editor.update(EditorMessage::Input(field, String::new()), &record, lookup);
         assert_eq!(editor.commit(&record, lookup), None);
+    }
+
+    fn edit(field: Field, edit: text_editor::Edit) -> EditorMessage {
+        EditorMessage::Text(field, text_editor::Action::Edit(edit))
+    }
+
+    #[test]
+    fn descriptions_and_sources_hold_several_lines() {
+        let tree = FamilyTree::new("Test", Person::new(PersonId::from_raw(1)));
+        let names = NameIndex::new(&tree);
+        let lookup = Lookup {
+            tree: &tree,
+            draft: None,
+            names: &names,
+        };
+        let record = record();
+        let mut editor = Editor::new(&record);
+        let description = Field::Description(EventRef::Birth);
+        for action in [
+            text_editor::Edit::Insert('a'),
+            text_editor::Edit::Enter,
+            text_editor::Edit::Paste(std::sync::Arc::new("b\r\nc".into())),
+        ] {
+            let output = editor.update(edit(description, action), &record, lookup);
+            assert!(output.changes.is_empty());
+        }
+        assert_eq!(editor.editing(), Some(description));
+        // Moving the cursor of another field saves nothing; typing in it
+        // saves the text typed before, its pasted line ending included.
+        let source = Field::Source(EventRef::Death);
+        let output = editor.update(
+            EditorMessage::Text(source, text_editor::Action::Move(text_editor::Motion::Home)),
+            &record,
+            lookup,
+        );
+        assert!(output.changes.is_empty());
+        let output = editor.update(
+            edit(source, text_editor::Edit::Insert('S')),
+            &record,
+            lookup,
+        );
+        assert_eq!(
+            output.changes,
+            [Change::Description(EventRef::Birth, "a\nb\nc".into())]
+        );
+        assert_eq!(
+            editor.commit(&record, lookup),
+            Some(Change::Source(EventRef::Death, "S".into()))
+        );
+    }
+
+    #[test]
+    fn texts_of_several_lines_follow_the_record_except_the_one_typed() {
+        let tree = FamilyTree::new("Test", Person::new(PersonId::from_raw(1)));
+        let names = NameIndex::new(&tree);
+        let lookup = Lookup {
+            tree: &tree,
+            draft: None,
+            names: &names,
+        };
+        let mut record = record();
+        record.person.notes = "Notes".into();
+        let mut editor = Editor::new(&record);
+        assert_eq!(editor.text_of(Field::Notes), "Notes");
+        assert_eq!(editor.text_of(Field::Source(EventRef::Birth)), "");
+
+        // An event added elsewhere (undo, redo...) gets its texts.
+        let id = EventId::from_raw(7);
+        let mut event = Event::new(
+            id,
+            EventKind::Baptism,
+            geneiced_core::Participants::single(record.person.id),
+        );
+        event.description = "Line one\nLine two".into();
+        record.events.push(event);
+        let typed = Field::Source(EventRef::Event(id));
+        editor.update(edit(typed, text_editor::Edit::Insert('x')), &record, lookup);
+        record.events[0].source = "Saved elsewhere".into();
+        record.person.notes = "Changed".into();
+        editor.refresh(&record);
+        let description = Field::Description(EventRef::Event(id));
+        assert_eq!(editor.text_of(description), "Line one\nLine two");
+        assert_eq!(editor.text_of(Field::Notes), "Changed");
+        assert_eq!(editor.text_of(typed), "x", "the text being typed stays");
+
+        // The texts of an event that is gone are forgotten.
+        editor.commit(&record, lookup);
+        record.events.clear();
+        editor.refresh(&record);
+        assert!(!editor.texts.contains_key(&description));
+        assert!(!editor.texts.contains_key(&typed));
+        assert_eq!(editor.texts.len(), multiline_fields(&record).len());
     }
 }

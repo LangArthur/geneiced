@@ -608,6 +608,7 @@ impl TreeView {
             self.hovered = None;
             self.hovered_since = None;
             self.section = section;
+            self.prepare_labels(document.tree(), localizer);
         }
         outcome
     }
@@ -884,7 +885,10 @@ impl TreeView {
                     &mut outcome,
                 );
             }
-            Message::OutsideQuery(query) => self.outside_query = query,
+            Message::OutsideQuery(query) => {
+                self.outside_query = query;
+                self.prepare_labels(document.tree(), localizer);
+            }
             Message::OpenOutside(person) => {
                 self.open_outside(person, document, localizer, &mut outcome)
             }
@@ -1847,6 +1851,7 @@ impl TreeView {
                 Err(error) => form.error = Some(errors::edit(localizer, &error)),
             }
         }
+        form.editor.refresh(form.draft.record());
     }
 
     /// Applies changes to a person of the tree, each as one undoable action.
@@ -1932,8 +1937,16 @@ impl TreeView {
         }
     }
 
-    /// Prepares the texts of the cards in view.
+    /// Prepares the texts of the cards in view: the summary cards of the
+    /// tree view, or the cards of the outside persons listed by their
+    /// section.
     fn prepare_labels(&mut self, tree: &FamilyTree, localizer: &Localizer) {
+        if self.section == Section::Outside {
+            let persons = self.outside_persons(tree);
+            self.labels
+                .prepare(persons, tree, localizer, &self.pictures_dir);
+            return;
+        }
         let (Some(layout), Some(viewport)) = (&self.layout, self.viewport) else {
             return;
         };

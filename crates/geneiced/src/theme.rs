@@ -8,7 +8,7 @@ use iced::theme::palette::{
     Background, Danger, Extended, Pair, Primary, Secondary, Success, Warning,
 };
 use iced::theme::{Palette, Theme};
-use iced::widget::{button, container, text_input};
+use iced::widget::{button, container, text_editor, text_input};
 use iced::{Border, Color, Shadow, Vector};
 
 use geneiced_core::ThemePreference;
@@ -208,6 +208,26 @@ pub fn panel(theme: &Theme) -> container::Style {
     }
 }
 
+/// A panel as high as the page, over its right side.
+pub fn drawer(theme: &Theme) -> container::Style {
+    let palette = theme.extended_palette();
+    container::Style {
+        background: Some(palette.background.base.color.into()),
+        text_color: Some(palette.background.base.text),
+        border: Border {
+            color: palette.background.neutral.color,
+            width: 1.0,
+            radius: 0.0.into(),
+        },
+        shadow: Shadow {
+            color: Color::from_rgba(0.0, 0.0, 0.0, 0.25),
+            offset: Vector::new(-4.0, 0.0),
+            blur_radius: 16.0,
+        },
+        snap: true,
+    }
+}
+
 /// Menu bar and navigation bar.
 pub fn bar(theme: &Theme) -> container::Style {
     let palette = theme.extended_palette();
@@ -279,6 +299,35 @@ pub fn field_input(theme: &Theme, status: text_input::Status) -> text_input::Sty
         },
     };
     text_input::Style {
+        background: palette.background.base.color.into(),
+        border,
+        placeholder: muted_text(theme),
+        ..base
+    }
+}
+
+/// Text editors of the full card and forms, drawn like [`field_input`].
+pub fn field_editor(theme: &Theme, status: text_editor::Status) -> text_editor::Style {
+    let palette = theme.extended_palette();
+    let base = text_editor::default(theme, status);
+    let border = match status {
+        text_editor::Status::Focused { .. } => Border {
+            color: palette.primary.base.color,
+            width: 2.0,
+            radius: 4.0.into(),
+        },
+        text_editor::Status::Hovered => Border {
+            color: palette.background.strong.color,
+            width: 1.0,
+            radius: 4.0.into(),
+        },
+        text_editor::Status::Active | text_editor::Status::Disabled => Border {
+            color: palette.background.neutral.color,
+            width: 1.0,
+            radius: 4.0.into(),
+        },
+    };
+    text_editor::Style {
         background: palette.background.base.color.into(),
         border,
         placeholder: muted_text(theme),

@@ -967,13 +967,27 @@ impl Fixture {
     }
 }
 
+/// The messages published by a click on the toolbar button showing the
+/// view `mode`.
+fn click_view_button(fixture: &Fixture, mode: ViewMode) -> Vec<Message> {
+    let mut ui = iced_test::simulator(view(&fixture.view, fixture.tree(), &fixture.localizer));
+    ui.click(iced_test::selector::id(view::view_button_id(mode)))
+        .unwrap();
+    ui.into_messages().collect()
+}
+
 const LEFT_PRESS: mouse::Event = mouse::Event::ButtonPressed(mouse::Button::Left);
 const RIGHT_PRESS: mouse::Event = mouse::Event::ButtonPressed(mouse::Button::Right);
 
 #[test]
 fn the_fan_chart_shows_the_ancestors_around_the_selected_person() {
     let mut fixture = Fixture::new();
-    assert!(shows(&fixture, "Fan chart"));
+    // The views are chosen with icon buttons, named by their tooltips.
+    assert!(!shows(&fixture, "Fan chart"));
+    assert!(matches!(
+        click_view_button(&fixture, ViewMode::Fan)[..],
+        [Message::ShowView(ViewMode::Fan)]
+    ));
     fixture.show_fan();
     assert!(
         fixture.view.layout.is_none(),
@@ -990,7 +1004,10 @@ fn the_fan_chart_shows_the_ancestors_around_the_selected_person() {
     let (_, radius) = fan.config().ring(fan.rings());
     let visible = camera.visible(layout_size(fixture.view.viewport.unwrap()));
     assert!(visible.height >= 2.0 * radius);
-    assert!(shows(&fixture, "Tree view"));
+    assert!(matches!(
+        click_view_button(&fixture, ViewMode::Tree)[..],
+        [Message::ShowView(ViewMode::Tree)]
+    ));
 
     fixture.send(Message::Fit);
     fixture.finish_animation();
@@ -1469,7 +1486,7 @@ fn the_tree_background_menu_adds_an_outside_person() {
         .unwrap()
         .id;
     assert!(fixture.view.is_outside(rozenn));
-    // Their card opens beside the list.
+    // Their full card opens over the gallery.
     let card = fixture.view.card.as_ref().unwrap();
     assert_eq!((card.person, card.node), (rozenn, None));
     assert!(shows(&fixture, "Rozenn Ardal"));
@@ -1489,6 +1506,16 @@ fn the_outside_list_is_searched_and_its_cards_link_to_the_tree() {
         .view
         .set_section(Section::Outside, &mut fixture.document, &fixture.localizer);
     assert_eq!(fixture.view.outside_persons(fixture.tree()), [outside]);
+    // The gallery shows them as a card, which opens their full card.
+    let label = fixture.view.labels.get(outside).unwrap();
+    assert_eq!(
+        (label.last_name.as_str(), label.first_names.as_str()),
+        ("Ardal", "Rozenn")
+    );
+    let mut ui = iced_test::simulator(view(&fixture.view, fixture.tree(), &fixture.localizer));
+    ui.click("Ardal").unwrap();
+    let messages: Vec<Message> = ui.into_messages().collect();
+    assert!(matches!(messages[..], [Message::OpenOutside(person)] if person == outside));
     fixture.send(Message::OutsideQuery("odon".into()));
     assert!(fixture.view.outside_persons(fixture.tree()).is_empty());
     assert!(shows(&fixture, "No outside person matches this search."));
