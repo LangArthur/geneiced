@@ -52,6 +52,7 @@ fn main() -> iced::Result {
         .window(iced::window::Settings {
             size: Size::new(1280.0, 800.0),
             min_size: Some(Size::new(800.0, 560.0)),
+            icon: icons::application(),
             exit_on_close_request: false,
             ..iced::window::Settings::default()
         })

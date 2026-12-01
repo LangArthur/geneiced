@@ -173,8 +173,9 @@ fn toolbar<'a>(page: &'a TreeView, l: &'a Localizer) -> Element<'a, Message> {
             ViewMode::Fan => (icons::fan_chart(color), msg::TREE_VIEW_FAN),
         };
         let button = tooltip(
+            // As high as the text buttons: a 20-pixel icon.
             button(icon)
-                .padding([6, 10])
+                .padding([5, 10])
                 .style(style)
                 .on_press(Message::ShowView(mode)),
             container(text(l.text(label)).size(13))

@@ -26,6 +26,8 @@ geneiced-layout = { path = "crates/geneiced-layout" }
 geneiced-gedcom = { path = "crates/geneiced-gedcom" }
 geneiced-heredis = { path = "crates/geneiced-heredis" }
 
+# Windows resources (the application icon), compiled at build time only.
+embed-resource = "3.0"
 fluent-bundle = "0.16"
 futures-channel = "0.3"
 futures-executor = "0.3"

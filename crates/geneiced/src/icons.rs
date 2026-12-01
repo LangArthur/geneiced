@@ -1,7 +1,10 @@
-//! Vector icons, drawn in the current text colour.
+//! Vector icons, drawn in the current text colour, and the application
+//! icon. The icons made by others are in `assets`, with their credits in
+//! the README.
 
 use iced::widget::{Svg, svg};
-use iced::{Color, Length, Theme};
+use iced::{Color, Length, Theme, window};
+use image::imageops::{self, FilterType};
 
 use crate::theme;
 
@@ -13,11 +16,17 @@ const LINK: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 
 /// The two chain links apart, with marks across the gap.
 const UNLINK: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round"><g transform="rotate(-45 12 12)"><rect x="1.5" y="8" width="9" height="8" rx="4"/><rect x="13.5" y="8" width="9" height="8" rx="4"/><path d="M12 3.5v2.5M12 18v2.5"/></g></svg>"#;
 
-/// Two parents above their child, joined by lines.
-const TREE_VIEW: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="3" width="7" height="6" rx="1.5"/><rect x="14.5" y="3" width="7" height="6" rx="1.5"/><rect x="8.5" y="15" width="7" height="6" rx="1.5"/><path d="M6 9v3h12V9M12 12v3"/></svg>"#;
-/// A disc in two rings, the inner one cut in halves, the outer one in
-/// quarters, like the fan chart.
-const FAN_CHART: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="1.75" stroke-linecap="round"><circle cx="12" cy="12" r="3"/><circle cx="12" cy="12" r="6.5"/><circle cx="12" cy="12" r="10"/><path d="M12 2v7M12 15v7M2 12h3.5M18.5 12h3.5"/></svg>"#;
+/// Two parents joined above their child.
+const TREE_VIEW: &[u8] = include_bytes!("../assets/tree-view.svg");
+/// A half fan of cells in rings around a disc.
+const FAN_CHART: &[u8] = include_bytes!("../assets/fan-chart.svg");
+
+/// The application icon, 512 pixels a side.
+const APPLICATION: &[u8] = include_bytes!("../assets/geneiced.png");
+/// Side of the window icon, in pixels. On Windows it is only the small icon
+/// of the title bar (the executable holds the others, see `build.rs`);
+/// other systems may show it larger.
+const WINDOW_ICON_SIZE: u32 = if cfg!(windows) { 32 } else { 128 };
 
 fn icon<'a>(bytes: &'static [u8], size: f32, color: fn(&Theme) -> Color) -> Svg<'a> {
     svg(svg::Handle::from_memory(bytes))
@@ -39,12 +48,30 @@ pub fn close<'a>(color: fn(&Theme) -> Color) -> Svg<'a> {
 
 /// The tree view of the family tree page.
 pub fn tree_view<'a>(color: fn(&Theme) -> Color) -> Svg<'a> {
-    icon(TREE_VIEW, 18.0, color)
+    icon(TREE_VIEW, 20.0, color)
 }
 
 /// The fan chart of the family tree page.
 pub fn fan_chart<'a>(color: fn(&Theme) -> Color) -> Svg<'a> {
-    icon(FAN_CHART, 18.0, color)
+    icon(FAN_CHART, 20.0, color)
+}
+
+/// The application icon of the window, `None` (logged) if it cannot be
+/// made.
+pub fn application() -> Option<window::Icon> {
+    let decoded = image::load_from_memory_with_format(APPLICATION, image::ImageFormat::Png)
+        .inspect_err(|error| tracing::warn!(%error, "the application icon cannot be read"))
+        .ok()?
+        .into_rgba8();
+    let resized = imageops::resize(
+        &decoded,
+        WINDOW_ICON_SIZE,
+        WINDOW_ICON_SIZE,
+        FilterType::Lanczos3,
+    );
+    window::icon::from_rgba(resized.into_raw(), WINDOW_ICON_SIZE, WINDOW_ICON_SIZE)
+        .inspect_err(|error| tracing::warn!(%error, "the application icon cannot be used"))
+        .ok()
 }
 
 /// A bin, for removing an item: muted, in the danger colour under the
@@ -74,4 +101,17 @@ fn action<'a>(bytes: &'static [u8], size: f32, hovered: fn(&Theme) -> Color) -> 
             svg::Status::Idle => theme::muted_text(theme),
         }),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_application_icon_is_made_at_its_size() {
+        assert!(application().is_some());
+        let decoded =
+            image::load_from_memory_with_format(APPLICATION, image::ImageFormat::Png).unwrap();
+        assert_eq!((decoded.width(), decoded.height()), (512, 512));
+    }
 }

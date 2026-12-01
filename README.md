@@ -74,4 +74,18 @@ GENEICED_LIBRARY=target/demo-library cargo run --release
 
 ## Licence
 
-[MIT](LICENSE).
+[MIT](LICENSE), except the icons (below).
+
+## Icons
+
+The icons in `crates/geneiced/assets` come from Flaticon, free to use with
+these credits:
+
+- Application icon: [Dna icons created by Smashicons - Flaticon](https://www.flaticon.com/free-icons/dna)
+- Fan chart button: [Chart analysis icons created by Ida Desi Mariana - Flaticon](https://www.flaticon.com/free-icons/chart-analysis)
+- Tree view button: [Family tree icons created by Magnific - Flaticon](https://www.flaticon.com/free-icons/family-tree)
+
+The PNG files are the originals. `tree-view.svg` and `fan-chart.svg` are
+their outlines traced into paths, so that the buttons draw them in the
+colour of the theme; `geneiced.ico` holds the application icon from 16 to
+256 pixels for the Windows executable.
