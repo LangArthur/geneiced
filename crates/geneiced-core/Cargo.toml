@@ -1,0 +1,21 @@
+[package]
+name = "geneiced-core"
+description = "Data model, validation, commands and undo history of Geneiced"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[features]
+# Exposes the fictional tree generator to other crates' tests and benchmarks.
+test-support = []
+
+[dependencies]
+thiserror.workspace = true
+tracing.workspace = true
+unicode-normalization.workspace = true
+
+[lints]
+workspace = true

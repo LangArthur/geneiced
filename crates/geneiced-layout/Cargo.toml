@@ -1,0 +1,18 @@
+[package]
+name = "geneiced-layout"
+description = "Layout of the Geneiced tree view, fan chart, timeline and relationship chains"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+geneiced-core.workspace = true
+
+[dev-dependencies]
+geneiced-core = { workspace = true, features = ["test-support"] }
+
+[lints]
+workspace = true

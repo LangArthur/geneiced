@@ -1,0 +1,8 @@
+# Links the C runtime statically into Windows executables, so that Geneiced
+# starts on a Windows without the Visual C++ redistributable.
+#
+# A `RUSTFLAGS` environment variable replaces these flags: the release
+# workflow leaves it unset, and checks that the executable does not need
+# the C runtime DLLs.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
