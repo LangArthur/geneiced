@@ -63,6 +63,9 @@ pub struct Settings {
     undo_history_size: usize,
     /// The ages checked by the data warnings about parents.
     pub parent_ages: ParentAges,
+    /// Whether Geneiced asks GitHub for its latest version when it starts:
+    /// its only access to the network.
+    pub check_for_updates: bool,
 }
 
 impl Settings {
@@ -74,6 +77,7 @@ impl Settings {
             theme: None,
             undo_history_size: History::DEFAULT_CAPACITY,
             parent_ages: ParentAges::default(),
+            check_for_updates: true,
         }
     }
 
@@ -221,6 +225,11 @@ mod tests {
         assert_eq!(settings.undo_history_size(), 500);
         settings.set_undo_history_size(42);
         assert_eq!(settings.undo_history_size(), 42);
+    }
+
+    #[test]
+    fn updates_are_checked_by_default() {
+        assert!(Settings::default().check_for_updates);
     }
 
     #[test]

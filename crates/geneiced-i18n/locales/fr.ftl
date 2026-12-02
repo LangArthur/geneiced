@@ -14,6 +14,8 @@ menu-file-open-tree = Ouvrir un arbre…
 menu-toggle-navigation = Afficher ou masquer la navigation
 menu-tree = Arbre
 menu-tree-change-root = Changer la personne racine…
+menu-help = Aide
+menu-help-about = À propos de Geneiced…
 
 ## Navigation bar
 
@@ -709,6 +711,23 @@ settings-parent-ages = Âge des parents
 settings-parent-youngest = Le plus jeune
 settings-parent-oldest = Le plus âgé
 settings-parent-ages-help = Un parent plus jeune ou plus âgé que ces âges à la naissance de son enfant reçoit un avertissement, son enfant aussi. L’âge le plus jeune va de { $youngest_min } à { $youngest_max }, le plus âgé de { $oldest_min } à { $oldest_max }, et le plus jeune doit être inférieur au plus âgé.
+settings-updates = Mises à jour
+settings-check-updates = Rechercher une nouvelle version au démarrage de Geneiced
+settings-check-updates-help = Geneiced demande alors à GitHub le numéro de sa dernière version, sans rien envoyer d’autre : c’est son seul accès au réseau. Vous utilisez la version { $version }.
+
+## À propos
+
+about-title = À propos de Geneiced
+about-version = Version { $version }
+about-description = Une application de généalogie simple, faite pour être utilisée hors ligne.
+about-licence = Distribué sous la licence MIT.
+about-project-page = Page du projet
+about-third-party = Licences tierces
+about-third-party-missing = Les licences tierces sont installées avec le programme.
+about-icons = Icônes
+about-icon-application = Icône de l’application :
+about-icon-fan-chart = Bouton de l’éventail :
+about-icon-tree-view = Bouton de la vue en arbre :
 language-english = English
 language-french = Français
 
@@ -726,6 +745,12 @@ notify-open-failed = L’arbre n’a pas pu être ouvert : { $error }
 notify-create-failed = L’arbre n’a pas pu être créé : { $error }
 notify-list-failed = Les arbres n’ont pas pu être listés : { $error }
 notify-settings-failed = Les paramètres n’ont pas pu être enregistrés : { $error }
+notify-skip-failed = La version ignorée n’a pas pu être enregistrée : { $error }
+notify-page-not-opened = La page n’a pas pu être ouverte dans le navigateur.
+notify-licences-not-opened = Les licences tierces n’ont pas pu être ouvertes.
+update-available = Geneiced { $version } est disponible. Vous utilisez la version { $current }.
+update-download = Télécharger
+update-skip = Ignorer cette version
 notify-tree-created = L’arbre « { $name } » a été créé.
 notify-tree-settings-failed = Les options d’affichage n’ont pas pu être enregistrées : { $error }
 notify-parent-added = Le parent a été ajouté.
@@ -945,3 +970,10 @@ stats-import-warnings-count = { $count ->
     [one] { $value } avertissement d’import à vérifier
    *[other] { $value } avertissements d’import à vérifier
 }
+
+## Échecs au démarrage, dans une boîte de message
+
+fatal-start-failed = Geneiced n’a pas pu démarrer.
+fatal-graphics-failed = Geneiced n’a pas pu utiliser la carte graphique. Il lui faut une carte graphique prenant en charge DirectX 12 ou Vulkan ; mettre à jour son pilote peut aider.
+fatal-panic = Geneiced s’est arrêté à cause d’une erreur inattendue.
+fatal-log = Le journal, dans { $path }, peut en dire plus.

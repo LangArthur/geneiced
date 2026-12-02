@@ -1,10 +1,11 @@
-//! Runs blocking work (disk access) away from the interface and the async
-//! executor.
+//! Runs blocking work (disk and network access) away from the interface and
+//! the async executor.
 
 use std::future::Future;
 
 use geneiced_gedcom::ExportError;
 use geneiced_storage::StorageError;
+use geneiced_update::UpdateError;
 use iced::futures::channel::oneshot;
 
 /// An error a background job can end with.
@@ -23,6 +24,12 @@ impl JobError for StorageError {
 impl JobError for ExportError {
     fn interrupted() -> Self {
         ExportError::Interrupted
+    }
+}
+
+impl JobError for UpdateError {
+    fn interrupted() -> Self {
+        UpdateError::Interrupted
     }
 }
 

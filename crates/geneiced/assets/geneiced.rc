@@ -1,5 +1,0 @@
-// Resources of the Windows executable, compiled by `build.rs`.
-
-// The application icon, in several sizes. Windows shows the icon of lowest
-// identifier for the executable (Explorer, taskbar, shortcuts).
-1 ICON "geneiced.ico"

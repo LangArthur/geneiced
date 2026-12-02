@@ -15,6 +15,7 @@ geneiced-heredis.workspace = true
 geneiced-i18n.workspace = true
 geneiced-layout.workspace = true
 geneiced-storage.workspace = true
+geneiced-update.workspace = true
 image.workspace = true
 iced = { workspace = true, features = [
     # GPU renderer only: no CPU rendering fallback in v1.

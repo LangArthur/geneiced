@@ -8,8 +8,10 @@ use geneiced_core::{
 };
 use geneiced_i18n::{Arg, Localizer, MessageId, msg};
 use geneiced_storage::{Autosaver, Library, OpenedTree, StorageError, TreeId, TreeSummary};
+use geneiced_update::{Checker, GENEICED, UpdateError, Version};
 use iced::{Subscription, Task, Theme, event, keyboard, mouse, system, time, widget, window};
 
+use crate::about::About;
 use crate::background;
 use crate::change_root;
 use crate::errors;
@@ -165,6 +167,7 @@ pub enum Dialog {
     ChangeRoot(change_root::Dialog),
     /// What an import did, after it opened the new tree.
     ImportSummary(ImportSummary),
+    About(About),
 }
 
 /// Menus of the menu bar.
@@ -172,6 +175,7 @@ pub enum Dialog {
 pub enum Menu {
     File,
     Tree,
+    Help,
 }
 
 /// Why the library could not be opened at start-up.
@@ -231,6 +235,20 @@ pub enum Message {
         draft: String,
     },
     SettingsSaved(Result<(), Arc<StorageError>>),
+    CheckForUpdatesToggled(bool),
+    /// The update check ended, with the newer version to announce if any.
+    UpdateChecked(Result<Option<Version>, Arc<UpdateError>>),
+    /// Opens the page of the announced version.
+    DownloadUpdate,
+    /// Never announces the announced version again.
+    SkipUpdate,
+    /// Closes the announcement until the next start.
+    DismissUpdate,
+    SkippedVersionSaved(Result<(), Arc<StorageError>>),
+    ShowAbout,
+    /// Opens a web page in the browser.
+    OpenPage(String),
+    OpenThirdPartyLicences,
     Shortcut(Shortcut),
     /// A mouse button was pressed anywhere in the window.
     PointerPressed,
@@ -260,6 +278,8 @@ pub struct App {
     settings_saves: SettingsSaves,
     /// The import page, which works with or without an open tree.
     import: ImportView,
+    /// The newer version announced, until the announcement is closed.
+    update: Option<Version>,
 }
 
 /// Orders the background saves of the settings, so that a slow save never
@@ -274,9 +294,6 @@ struct SettingsSaves {
 
 impl App {
     pub fn boot() -> (Self, Task<Message>) {
-        let locale_language = sys_locale::get_locale()
-            .map(|locale| Language::from_locale(&locale))
-            .unwrap_or_default();
         let library = match library_root() {
             Ok(root) => Library::open(&root).map_err(|error| LibraryFailure {
                 location: root.display().to_string(),
@@ -287,7 +304,7 @@ impl App {
                 error,
             }),
         };
-        Self::start(library, Settings::new(locale_language))
+        Self::start(library, Settings::new(system_language()))
     }
 
     /// Starts on the given library; `defaults` apply to settings never saved.
@@ -329,6 +346,11 @@ impl App {
             },
             Err(_) => TreeState::Closed { has_trees: false },
         };
+        if settings.check_for_updates
+            && let Ok(library) = &library
+        {
+            tasks.push(check_for_update(library.clone()));
+        }
 
         let app = Self {
             library,
@@ -350,6 +372,7 @@ impl App {
             close_warned: false,
             settings_saves: SettingsSaves::default(),
             import: ImportView::default(),
+            update: None,
         };
         (app, Task::batch(tasks))
     }
@@ -399,6 +422,11 @@ impl App {
 
     pub fn toasts(&self) -> &Toasts {
         &self.toasts
+    }
+
+    /// The newer version announced.
+    pub fn available_update(&self) -> Option<&Version> {
+        self.update.as_ref()
     }
 
     /// A save failed and was not retried successfully yet.
@@ -781,6 +809,73 @@ impl App {
             Message::SettingsSaved(result) => {
                 if let Err(error) = result {
                     self.notify_error(msg::NOTIFY_SETTINGS_FAILED, &error);
+                }
+                Task::none()
+            }
+            Message::CheckForUpdatesToggled(check) => {
+                self.settings.check_for_updates = check;
+                self.save_settings()
+            }
+            Message::UpdateChecked(result) => {
+                match result {
+                    // Turned off while the check was running.
+                    _ if !self.settings.check_for_updates => {}
+                    Ok(Some(version)) => {
+                        tracing::info!(%version, "a newer version is available");
+                        self.update = Some(version);
+                    }
+                    Ok(None) => tracing::info!("no newer version to announce"),
+                    Err(error) => tracing::warn!(%error, "the update check failed"),
+                }
+                Task::none()
+            }
+            Message::DownloadUpdate => {
+                if let Some(version) = self.update.take() {
+                    self.open_page(&GENEICED.release_page(&version));
+                }
+                Task::none()
+            }
+            Message::SkipUpdate => {
+                let (Some(version), Ok(library)) = (self.update.take(), &self.library) else {
+                    return Task::none();
+                };
+                let library = library.clone();
+                Task::perform(
+                    background::run(move || library.set_skipped_version(&version.to_string())),
+                    |result| Message::SkippedVersionSaved(result.map_err(Arc::new)),
+                )
+            }
+            Message::DismissUpdate => {
+                self.update = None;
+                Task::none()
+            }
+            Message::SkippedVersionSaved(result) => {
+                if let Err(error) = result {
+                    self.notify_error(msg::NOTIFY_SKIP_FAILED, &error);
+                }
+                Task::none()
+            }
+            Message::ShowAbout => {
+                self.menu = None;
+                self.dialog = Some(Dialog::About(About::new()));
+                Task::none()
+            }
+            Message::OpenPage(url) => {
+                self.open_page(&url);
+                Task::none()
+            }
+            Message::OpenThirdPartyLicences => {
+                let Some(Dialog::About(about)) = &self.dialog else {
+                    return Task::none();
+                };
+                if let Some(path) = about.licences()
+                    && let Err(error) = crate::opener::open(path)
+                {
+                    tracing::error!(path = %path.display(), %error, "cannot open the third-party licences");
+                    self.notify(
+                        ToastKind::Error,
+                        self.localizer.text(msg::NOTIFY_LICENCES_NOT_OPENED),
+                    );
                 }
                 Task::none()
             }
@@ -1314,6 +1409,17 @@ impl App {
         self.toasts.push(kind, text, Instant::now());
     }
 
+    /// Opens a web page in the browser, or says that it could not.
+    fn open_page(&mut self, url: &str) {
+        if let Err(error) = crate::opener::open_url(url) {
+            tracing::error!(url, %error, "cannot open the page");
+            self.notify(
+                ToastKind::Error,
+                self.localizer.text(msg::NOTIFY_PAGE_NOT_OPENED),
+            );
+        }
+    }
+
     fn notify_error(&mut self, id: MessageId, error: &StorageError) {
         let error = errors::describe(&self.localizer, error);
         let text = self.localizer.format(id, &[("error", Arg::from(error))]);
@@ -1330,6 +1436,13 @@ pub fn library_root() -> Result<std::path::PathBuf, StorageError> {
         Some(path) if !path.is_empty() => Ok(path.into()),
         _ => Library::default_root(),
     }
+}
+
+/// The language of the operating system, English when it is not supported.
+pub fn system_language() -> Language {
+    sys_locale::get_locale()
+        .map(|locale| Language::from_locale(&locale))
+        .unwrap_or_default()
 }
 
 fn on_event(event: iced::Event, status: event::Status, _window: window::Id) -> Option<Message> {
@@ -1349,6 +1462,27 @@ fn open_tree(library: Library, id: TreeId) -> Task<Message> {
             created: false,
             result: Handoff::new(result),
         }
+    })
+}
+
+/// Asks GitHub for the latest release in the background, and keeps it if
+/// it is newer than the running version and than the version skipped.
+fn check_for_update(library: Library) -> Task<Message> {
+    let check = move || {
+        let skipped = match library.skipped_version() {
+            Ok(skipped) => skipped.and_then(|text| Version::parse(&text).ok()),
+            Err(error) => {
+                tracing::warn!(%error, "cannot read the skipped version");
+                None
+            }
+        };
+        let latest = Checker::new(GENEICED).latest_release()?;
+        let current = geneiced_update::current_version();
+        Ok(latest
+            .filter(|latest| geneiced_update::is_announced(latest, &current, skipped.as_ref())))
+    };
+    Task::perform(background::run(check), |result| {
+        Message::UpdateChecked(result.map_err(Arc::new))
     })
 }
 
@@ -1567,6 +1701,91 @@ mod tests {
         let _ = app.update(Message::LanguageSelected(Language::French));
         assert!(shows(&app, "Paramètres"));
         assert_eq!(app.settings().language, Language::French);
+    }
+
+    #[test]
+    fn a_newer_version_is_announced_until_it_is_closed() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut app, _) = start(dir.path());
+        let announcement = format!(
+            "Geneiced 9.0.0 is available. You are using version {}.",
+            geneiced_update::CURRENT
+        );
+        let _ = app.update(Message::UpdateChecked(Ok(Some(Version::new(9, 0, 0)))));
+        assert!(shows(&app, &announcement));
+        // It does not expire like the other notifications.
+        let _ = app.update(Message::Tick(Instant::now() + Duration::from_secs(3600)));
+        assert!(shows(&app, &announcement));
+
+        // Download opens the browser: only the message is checked.
+        let messages = click(&app, "Download");
+        assert!(matches!(messages.as_slice(), [Message::DownloadUpdate]));
+        let messages = click(&app, "Skip this version");
+        assert!(matches!(messages.as_slice(), [Message::SkipUpdate]));
+        let _ = app.update(Message::SkipUpdate);
+        assert!(!shows(&app, &announcement));
+        assert_eq!(app.available_update(), None);
+
+        // Nothing to announce, or a failed check: nothing is shown.
+        let _ = app.update(Message::UpdateChecked(Ok(None)));
+        let _ = app.update(Message::UpdateChecked(Err(Arc::new(
+            UpdateError::Interrupted,
+        ))));
+        assert_eq!(app.available_update(), None);
+        assert!(app.toasts().is_empty());
+
+        // Closed, it comes back at the next start only.
+        let _ = app.update(Message::UpdateChecked(Ok(Some(Version::new(9, 0, 1)))));
+        let _ = app.update(Message::DismissUpdate);
+        assert_eq!(app.available_update(), None);
+    }
+
+    #[test]
+    fn the_update_check_can_be_turned_off() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut app, _) = start(dir.path());
+        assert!(app.settings().check_for_updates);
+        let _ = app.update(Message::Navigate(Page::Settings));
+        assert!(shows(&app, "Check for a new version when Geneiced starts"));
+        let _ = app.update(Message::CheckForUpdatesToggled(false));
+        assert!(!app.settings().check_for_updates);
+        // A check that was running when it was turned off is ignored.
+        let _ = app.update(Message::UpdateChecked(Ok(Some(Version::new(9, 0, 0)))));
+        assert_eq!(app.available_update(), None);
+    }
+
+    #[test]
+    fn the_help_menu_shows_the_about_dialog() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut app, _) = start(dir.path());
+        let messages = click(&app, "Help");
+        assert!(matches!(
+            messages.as_slice(),
+            [Message::ToggleMenu(Menu::Help)]
+        ));
+        let _ = app.update(Message::ToggleMenu(Menu::Help));
+        let messages = click(&app, "About Geneiced…");
+        assert!(matches!(messages.as_slice(), [Message::ShowAbout]));
+        let _ = app.update(Message::ShowAbout);
+        assert_eq!(app.menu(), None);
+
+        assert!(shows(
+            &app,
+            &format!("Version {}", geneiced_update::CURRENT)
+        ));
+        assert!(shows(&app, "Distributed under the MIT licence."));
+        // Beside a test program, the licences are not installed.
+        assert!(shows(
+            &app,
+            "The third-party licences are installed with the program."
+        ));
+        let messages = click(&app, "Project page");
+        assert!(matches!(
+            messages.as_slice(),
+            [Message::OpenPage(url)] if url == "https://github.com/LangArthur/geneiced"
+        ));
+        let _ = app.update(Message::Shortcut(Shortcut::Escape));
+        assert!(app.dialog().is_none());
     }
 
     #[test]

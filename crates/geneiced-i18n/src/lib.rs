@@ -689,6 +689,7 @@ mod tests {
             ("items", FluentValue::from("x")),
             ("shown", FluentValue::from("x")),
             ("total", FluentValue::from("x")),
+            ("current", FluentValue::from("x")),
         ])
         .collect();
         let args = FluentArgs::from_iter(args);

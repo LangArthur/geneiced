@@ -59,19 +59,27 @@ pub fn fan_chart<'a>(color: fn(&Theme) -> Color) -> Svg<'a> {
 /// The application icon of the window, `None` (logged) if it cannot be
 /// made.
 pub fn application() -> Option<window::Icon> {
+    let pixels = application_pixels(WINDOW_ICON_SIZE)?;
+    window::icon::from_rgba(pixels, WINDOW_ICON_SIZE, WINDOW_ICON_SIZE)
+        .inspect_err(|error| tracing::warn!(%error, "the application icon cannot be used"))
+        .ok()
+}
+
+/// The application icon as a picture `size` pixels a side, `None` (logged)
+/// if it cannot be made. Make it once: a handle identifies its picture in
+/// the renderer's cache.
+pub fn application_picture(size: u32) -> Option<iced::widget::image::Handle> {
+    let pixels = application_pixels(size)?;
+    Some(iced::widget::image::Handle::from_rgba(size, size, pixels))
+}
+
+/// The RGBA pixels of the application icon, `size` pixels a side.
+fn application_pixels(size: u32) -> Option<Vec<u8>> {
     let decoded = image::load_from_memory_with_format(APPLICATION, image::ImageFormat::Png)
         .inspect_err(|error| tracing::warn!(%error, "the application icon cannot be read"))
         .ok()?
         .into_rgba8();
-    let resized = imageops::resize(
-        &decoded,
-        WINDOW_ICON_SIZE,
-        WINDOW_ICON_SIZE,
-        FilterType::Lanczos3,
-    );
-    window::icon::from_rgba(resized.into_raw(), WINDOW_ICON_SIZE, WINDOW_ICON_SIZE)
-        .inspect_err(|error| tracing::warn!(%error, "the application icon cannot be used"))
-        .ok()
+    Some(imageops::resize(&decoded, size, size, FilterType::Lanczos3).into_raw())
 }
 
 /// A bin, for removing an item: muted, in the danger colour under the

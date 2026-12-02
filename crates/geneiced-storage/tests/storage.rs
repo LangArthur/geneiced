@@ -468,10 +468,28 @@ fn settings_round_trip_and_default() {
 
     settings.theme = None;
     settings.parent_ages = ParentAges::new(14, 70).unwrap();
+    settings.check_for_updates = false;
     library.save_settings(&settings).unwrap();
     let loaded = library.load_settings(defaults).unwrap();
     assert_eq!(loaded.theme, None);
     assert_eq!(loaded.parent_ages, settings.parent_ages);
+    assert!(!loaded.check_for_updates);
+    assert_eq!(loaded, settings);
+}
+
+#[test]
+fn the_skipped_version_is_remembered() {
+    let dir = tempfile::tempdir().unwrap();
+    let library = library(dir.path());
+    assert_eq!(library.skipped_version().unwrap(), None);
+    library.set_skipped_version("0.2.0").unwrap();
+    library.set_skipped_version("0.3.1").unwrap();
+    assert_eq!(library.skipped_version().unwrap().as_deref(), Some("0.3.1"));
+    // Saving the settings keeps it.
+    library
+        .save_settings(&Settings::new(Language::English))
+        .unwrap();
+    assert_eq!(library.skipped_version().unwrap().as_deref(), Some("0.3.1"));
 }
 
 #[test]

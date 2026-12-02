@@ -10,6 +10,7 @@ use iced::widget::{
 use iced::{Alignment, Element, Length, Padding, Theme};
 
 use crate::app::{App, Dialog, Menu, Message, Page, TreeState};
+use crate::check::check;
 use crate::errors;
 use crate::icons;
 use crate::theme;
@@ -46,7 +47,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
     if let Some(dialog) = app.dialog() {
         layers.push(dialog_overlay(app, dialog));
     }
-    if !app.toasts().is_empty() {
+    if !app.toasts().is_empty() || app.available_update().is_some() {
         layers.push(toasts(app));
     }
     stack(layers)
@@ -85,6 +86,7 @@ fn menu_bar(app: &App) -> Element<'_, Message> {
         toggle,
         menu(msg::MENU_FILE, Menu::File),
         menu(msg::MENU_TREE, Menu::Tree),
+        menu(msg::MENU_HELP, Menu::Help),
     ]
     .spacing(MENU_BUTTON_SPACING)
     .align_y(Alignment::Center);
@@ -121,6 +123,10 @@ fn menu_panel(app: &App, menu: Menu) -> Element<'_, Message> {
                 app.can_change_root().then_some(Message::ShowChangeRoot),
             )],
             1_u8,
+        ),
+        Menu::Help => (
+            column![entry(msg::MENU_HELP_ABOUT, Some(Message::ShowAbout))],
+            2_u8,
         ),
     };
     let panel = container(entries.spacing(2).width(Length::Fixed(240.0)))
@@ -343,12 +349,28 @@ fn settings_page(app: &App) -> Element<'_, Message> {
     ]
     .spacing(6);
 
+    let updates = column![
+        check(
+            l.text(msg::SETTINGS_CHECK_UPDATES),
+            settings.check_for_updates,
+            Message::CheckForUpdatesToggled,
+        ),
+        text(l.format(
+            msg::SETTINGS_CHECK_UPDATES_HELP,
+            &[("version", geneiced_update::CURRENT.into())],
+        ))
+        .size(13)
+        .style(theme::muted),
+    ]
+    .spacing(6);
+
     let page = column![
         text(l.text(msg::SETTINGS_TITLE)).size(28),
         section(l.text(msg::SETTINGS_LANGUAGE), languages.into()),
         section(l.text(msg::SETTINGS_THEME), themes.into()),
         section(l.text(msg::SETTINGS_UNDO_HISTORY), undo.into()),
         section(l.text(msg::SETTINGS_PARENT_AGES), parent_ages.into()),
+        section(l.text(msg::SETTINGS_UPDATES), updates.into()),
     ]
     .spacing(28)
     .max_width(640);
@@ -368,6 +390,7 @@ fn dialog_overlay<'a>(app: &'a App, dialog: &'a Dialog) -> Element<'a, Message> 
             TreeState::Loading | TreeState::Closed { .. } => return space().into(),
         },
         Dialog::ImportSummary(summary) => summary.view(l).map(Message::Import),
+        Dialog::About(about) => about.view(l),
     };
     opaque(center(card).style(theme::backdrop))
 }
@@ -452,35 +475,36 @@ type ContainerStyle = fn(&Theme) -> container::Style;
 type ColorOf = fn(&Theme) -> iced::Color;
 
 fn toasts(app: &App) -> Element<'_, Message> {
-    let items = app
-        .toasts()
-        .iter()
-        .fold(Column::new().spacing(8), |items, toast| {
-            let (style, icon_color): (ContainerStyle, ColorOf) = match toast.kind {
-                ToastKind::Info => (theme::panel, |theme| {
-                    theme.extended_palette().background.weak.text
-                }),
-                ToastKind::Error => (theme::attention, |theme| {
-                    theme.extended_palette().warning.base.text
-                }),
-            };
-            items.push(
-                container(
-                    row![
-                        text(toast.text.clone()).size(14).width(Length::Fill),
-                        button(icons::close(icon_color))
-                            .padding(4)
-                            .style(button::text)
-                            .on_press(Message::DismissToast(toast.id)),
-                    ]
-                    .spacing(8)
-                    .align_y(Alignment::Center),
-                )
-                .padding([10, 14])
-                .width(Length::Fill)
-                .style(style),
+    let mut items = Column::new().spacing(8);
+    if let Some(version) = app.available_update() {
+        items = items.push(update_notification(app.localizer(), version));
+    }
+    let items = app.toasts().iter().fold(items, |items, toast| {
+        let (style, icon_color): (ContainerStyle, ColorOf) = match toast.kind {
+            ToastKind::Info => (theme::panel, |theme| {
+                theme.extended_palette().background.weak.text
+            }),
+            ToastKind::Error => (theme::attention, |theme| {
+                theme.extended_palette().warning.base.text
+            }),
+        };
+        items.push(
+            container(
+                row![
+                    text(toast.text.clone()).size(14).width(Length::Fill),
+                    button(icons::close(icon_color))
+                        .padding(4)
+                        .style(button::text)
+                        .on_press(Message::DismissToast(toast.id)),
+                ]
+                .spacing(8)
+                .align_y(Alignment::Center),
             )
-        });
+            .padding([10, 14])
+            .width(Length::Fill)
+            .style(style),
+        )
+    });
     container(items.width(Length::Fixed(380.0)))
         .width(Length::Fill)
         .height(Length::Fill)
@@ -488,4 +512,48 @@ fn toasts(app: &App) -> Element<'_, Message> {
         .align_y(Alignment::End)
         .padding(16)
         .into()
+}
+
+/// The announcement of a newer version, which stays until it is closed.
+fn update_notification<'a>(
+    l: &Localizer,
+    version: &geneiced_update::Version,
+) -> Element<'a, Message> {
+    let icon_color = |theme: &Theme| theme.extended_palette().background.weak.text;
+    let announcement = text(l.format(
+        msg::UPDATE_AVAILABLE,
+        &[
+            ("version", version.to_string().into()),
+            ("current", geneiced_update::CURRENT.into()),
+        ],
+    ))
+    .size(14)
+    .width(Length::Fill);
+    let actions = row![
+        button(text(l.text(msg::UPDATE_DOWNLOAD)).size(14))
+            .padding([6, 14])
+            .style(button::primary)
+            .on_press(Message::DownloadUpdate),
+        button(text(l.text(msg::UPDATE_SKIP)).size(14))
+            .padding([6, 8])
+            .style(theme::link)
+            .on_press(Message::SkipUpdate),
+    ]
+    .spacing(8)
+    .align_y(Alignment::Center);
+    container(
+        row![
+            column![announcement, actions].spacing(10),
+            button(icons::close(icon_color))
+                .padding(4)
+                .style(button::text)
+                .on_press(Message::DismissUpdate),
+        ]
+        .spacing(8)
+        .align_y(Alignment::Start),
+    )
+    .padding([12, 14])
+    .width(Length::Fill)
+    .style(theme::panel)
+    .into()
 }

@@ -40,7 +40,10 @@ const KEY_THEME: &str = "theme";
 const KEY_UNDO_HISTORY_SIZE: &str = "undo_history_size";
 const KEY_PARENT_AGE_YOUNGEST: &str = "parent_age_youngest";
 const KEY_PARENT_AGE_OLDEST: &str = "parent_age_oldest";
+const KEY_CHECK_FOR_UPDATES: &str = "check_for_updates";
 const KEY_LAST_TREE: &str = "last_tree";
+/// The version the user chose not to be told about again.
+const KEY_SKIPPED_VERSION: &str = "skipped_version";
 
 /// Identifies a tree of the library. It is also the name of its folder.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -333,6 +336,12 @@ impl Library {
                 None => tracing::warn!("ignoring invalid parent ages"),
             }
         }
+        if let Some(value) = get_setting(&connection, KEY_CHECK_FOR_UPDATES)? {
+            match value.parse() {
+                Ok(check) => settings.check_for_updates = check,
+                Err(_) => tracing::warn!(value, "ignoring invalid update check option"),
+            }
+        }
         Ok(settings)
     }
 
@@ -361,8 +370,23 @@ impl Library {
             KEY_PARENT_AGE_OLDEST,
             &settings.parent_ages.oldest().to_string(),
         )?;
+        set_setting(
+            &transaction,
+            KEY_CHECK_FOR_UPDATES,
+            &settings.check_for_updates.to_string(),
+        )?;
         transaction.commit()?;
         Ok(())
+    }
+
+    /// The version of Geneiced the user chose not to be told about again,
+    /// as it was saved.
+    pub fn skipped_version(&self) -> Result<Option<String>> {
+        get_setting(&self.connect()?, KEY_SKIPPED_VERSION)
+    }
+
+    pub fn set_skipped_version(&self, version: &str) -> Result<()> {
+        set_setting(&self.connect()?, KEY_SKIPPED_VERSION, version)
     }
 }
 

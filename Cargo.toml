@@ -7,6 +7,7 @@ members = [
     "crates/geneiced-layout",
     "crates/geneiced-gedcom",
     "crates/geneiced-heredis",
+    "crates/geneiced-update",
     "crates/geneiced",
 ]
 
@@ -25,6 +26,7 @@ geneiced-i18n = { path = "crates/geneiced-i18n" }
 geneiced-layout = { path = "crates/geneiced-layout" }
 geneiced-gedcom = { path = "crates/geneiced-gedcom" }
 geneiced-heredis = { path = "crates/geneiced-heredis" }
+geneiced-update = { path = "crates/geneiced-update" }
 
 # Windows resources (the application icon), compiled at build time only.
 embed-resource = "3.0"
@@ -36,6 +38,10 @@ iced_test = "0.14"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 rfd = "0.18"
 rusqlite = { version = "0.42", features = ["bundled"] }
+# Versions of the releases and the GitHub answer, for the update check.
+semver = "1.0"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
 sys-locale = "0.3"
 tempfile = "3.27"
 thiserror = "2.0"
@@ -44,6 +50,10 @@ tracing-appender = "0.2"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 unicode-normalization = "0.1"
 unic-langid = { version = "0.9", features = ["macros"] }
+# The update check: HTTPS with rustls, certificates checked by the operating
+# system (its root store, with the roots added by antivirus software or
+# company proxies).
+ureq = { version = "3.5", default-features = false, features = ["rustls", "platform-verifier"] }
 uuid = { version = "1.18", features = ["v4"] }
 # GEDZIP archives: written only, stored or deflated (ISO/IEC 21320-1).
 zip = { version = "9.6", default-features = false, features = ["deflate-flate2-zlib-rs"] }
