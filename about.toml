@@ -1,0 +1,37 @@
+# The third-party licences file shipped with Geneiced, written by
+# cargo-about with `about.hbs` when a release is built (see the release
+# workflow). The licences are those allowed by `deny.toml`.
+
+accepted = [
+    "0BSD",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "BSL-1.0",
+    "CC0-1.0",
+    "CDLA-Permissive-2.0",
+    "ISC",
+    "MIT",
+    "MIT-0",
+    "Unicode-3.0",
+    "Unlicense",
+    "Zlib",
+]
+
+# The released program: Windows, without the crates used only to build or
+# test it.
+targets = ["x86_64-pc-windows-msvc"]
+ignore-build-dependencies = true
+ignore-dev-dependencies = true
+
+# Licence texts come from the crates themselves, without asking an online
+# service.
+no-clearly-defined = true
+
+# Crates whose licence files cargo-about needs help to read.
+workarounds = ["ring"]
+
+# The crates of the workspace are Geneiced itself.
+[private]
+ignore = true

@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Geneiced: third-party licences</title>
+  <style>
+    body { font-family: system-ui, sans-serif; line-height: 1.5; margin: 0; color: #1f1f1f; background: #f7f7f7; }
+    main { max-width: 60rem; margin: 0 auto; padding: 2rem; }
+    h1 { margin-top: 0; }
+    a { color: #1b6b2a; }
+    .overview { columns: 2; padding-left: 1.2rem; }
+    .licence { background: #fff; border: 1px solid #ddd; border-radius: 6px; padding: 1rem 1.5rem; margin: 1.5rem 0; }
+    .used-by { columns: 3; padding-left: 1.2rem; font-size: 0.9rem; }
+    pre { white-space: pre-wrap; font-size: 0.8rem; background: #f2f2f2; padding: 1rem; border-radius: 4px; overflow-x: auto; }
+    @media (prefers-color-scheme: dark) {
+      body { color: #e6e6e6; background: #1c1c1c; }
+      a { color: #7fd48d; }
+      .licence { background: #262626; border-color: #3a3a3a; }
+      pre { background: #1f1f1f; }
+    }
+  </style>
+</head>
+<body>
+<main>
+  <h1>Third-party licences</h1>
+  <p>Geneiced is distributed under the MIT licence. It is built with the open-source crates listed below: each licence is followed by the crates that use it, then by its text.</p>
+
+  <h2>Icons</h2>
+  <p>The icons of Geneiced come from Flaticon, free to use with these credits:</p>
+  <ul>
+    <li>Application icon: <a href="https://www.flaticon.com/free-icons/dna">Dna icons created by Smashicons - Flaticon</a></li>
+    <li>Fan chart button: <a href="https://www.flaticon.com/free-icons/chart-analysis">Chart analysis icons created by Ida Desi Mariana - Flaticon</a></li>
+    <li>Tree view button: <a href="https://www.flaticon.com/free-icons/family-tree">Family tree icons created by Magnific - Flaticon</a></li>
+  </ul>
+
+  <h2>Licences</h2>
+  <ul class="overview">
+    {{#each overview}}
+    <li><a href="#{{id}}">{{name}}</a> ({{count}})</li>
+    {{/each}}
+  </ul>
+
+  {{#each licenses}}
+  <section class="licence">
+    <h3 id="{{id}}">{{name}}</h3>
+    <h4>Used by</h4>
+    <ul class="used-by">
+      {{#each used_by}}
+      <li><a href="{{#if crate.repository}}{{crate.repository}}{{else}}https://crates.io/crates/{{crate.name}}{{/if}}">{{crate.name}} {{crate.version}}</a></li>
+      {{/each}}
+    </ul>
+    <pre>{{text}}</pre>
+  </section>
+  {{/each}}
+</main>
+</body>
+</html>
