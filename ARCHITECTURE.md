@@ -19,8 +19,8 @@ This file is the source of truth for requirements. Decisions taken during implem
 - SQLite for storage.
 - `thiserror` for error types. `anyhow` is not used.
 - `tracing` for logging.
-- Platforms: Windows is required, Linux is nice to have. No installer and no automatic updates.
-- Strictly offline: the application never accesses the network.
+- Platforms: Windows is required, Linux is nice to have (only Windows is released for now). Windows releases come with an installer. No automatic updates: the application only tells the user that a new version exists (see [Distribution](#distribution)).
+- Offline: the application never accesses the network, except for the update check, which can be turned off (see [Update check](#update-check)).
 
 # Scope
 
@@ -162,9 +162,13 @@ A menu bar at the top of the window, like the one in VS Code, with a **File** me
 - New tree.
 - Open tree (lists the trees of the library).
 
-and a **Tree** menu, for the actions on the whole open tree that are rarely needed:
+a **Tree** menu, for the actions on the whole open tree that are rarely needed:
 
 - Change the root person (see [Changing the root person](#changing-the-root-person)).
+
+and a **Help** menu:
+
+- About Geneiced (see [About](#about)).
 
 ## Changing the root person
 
@@ -196,10 +200,12 @@ Import and Settings are available even when no tree is open.
 - Theme: light or dark. Defaults to the operating system's theme when it can be detected, otherwise light.
 - Undo history size (default 20).
 - Ages of parents: the youngest (default 10) and oldest (default 80) ages a parent is expected to have at the birth of their child.
+- Updates: check for a new version when Geneiced starts (on by default; see [Update check](#update-check)).
 
 ## Notifications
 
 - Short, non-blocking notifications that disappear on their own, used for example after an undo or redo.
+- The notification of a new version is the exception: it stays until it is closed (see [Update check](#update-check)).
 
 # Family tree page
 
@@ -408,6 +414,48 @@ Use of each colour:
 - **Primary** (green): interactive and highlighted elements, such as buttons, links, the keyboard focus, the selected person and search matches.
 - **UICP** (orange): things that need attention, such as data warnings, suspected duplicates and repeated-node markers.
 
+# Distribution
+
+## Versions and releases
+
+- The version is the workspace's, in `Cargo.toml`, following semantic versioning. Versions 0.x are betas; 0.1.0 is the first one.
+- A release is made by pushing a tag `vX.Y.Z` on `master`, matching the version. A GitHub Actions workflow then runs the tests, builds the program and its installer, and publishes a GitHub release with the installer and the release notes. The workflow refuses a tag that does not match the version.
+- The release notes are the version's section of `CHANGELOG.md`; a version without its section is refused.
+- Releases are normal GitHub releases, not pre-releases, so that the update check sees them.
+- When the packaging files change, or when it is started by hand, the workflow builds and tests the installer without publishing anything, so that packaging is checked before a release.
+- The program and the installer are not code-signed for now: Windows SmartScreen warns on the first run of each new version ("More info", then "Run anyway"), and the release notes and the README say so.
+- No checksums file: GitHub shows the SHA-256 of every release file.
+
+## Installer
+
+- Made with Inno Setup (free for non-commercial use), in English and French, following the language of Windows.
+- The user chooses to install for themselves only (no administrator rights, in `%LOCALAPPDATA%\Programs\Geneiced`) or for all the users of the computer (administrator rights, in `Program Files`).
+- A Start menu shortcut, and a desktop shortcut as an unticked option; Geneiced can be started at the end.
+- A new version installs over the previous one, closing Geneiced first if it is running.
+- Uninstalling removes the program only: the library (trees, settings, logs) stays.
+- The licence and the third-party licences are installed beside the program.
+- Windows 10 or later, 64-bit.
+
+## Update check
+
+- When Geneiced starts and the setting is on (the default), it asks GitHub for its latest release: one anonymous HTTPS request to the GitHub API, which sends nothing but the request itself (its user agent names Geneiced and its version). Nothing is downloaded or installed.
+- When the latest release is newer than the running version and was not skipped, a notification that stays until it is closed says so, with "Download", which opens the release page in the browser, and "Skip this version", after which that version is not announced again (a later one is).
+- When the check fails (no network, GitHub unreachable, no release yet), nothing is shown; the failure is logged.
+
+## About
+
+- "About Geneiced" in the Help menu shows the name, version and description of the program, its licence (MIT) and copyright, a link to the project page, the third-party licences (the file installed beside the program) and the credits of the icons.
+
+## Third-party licences
+
+- The third-party licences file lists every crate of the shipped program with its licence text. It is generated when a release is built and installed with the program.
+- CI checks the licences of every dependency against an allow list, and the dependencies against the RustSec advisories.
+
+## Start-up failures
+
+- Release builds have no console window. When Geneiced cannot start (for example without a graphics card supporting DirectX 12 or Vulkan) or stops on an unexpected error, a message box says so and where the log is.
+- The Windows program links the C runtime statically, so it needs no Visual C++ redistributable.
+
 # Engineering
 
 ## Workspace
@@ -418,6 +466,8 @@ Use of each colour:
   - `geneiced-storage`: SQLite library, migrations, autosave;
   - `geneiced-layout`: tree, fan chart and timeline layout;
   - `geneiced-gedcom`: GEDCOM 7 export (milestone 7);
+  - `geneiced-heredis`: Heredis import;
+  - `geneiced-update`: the update check (latest GitHub release, version comparison);
   - `geneiced`: the iced application.
 
 ## Code style
@@ -444,7 +494,8 @@ Use of each colour:
 
 ## Continuous integration
 
-- GitHub Actions running the build, `rustfmt`, `clippy` and the tests is nice to have.
+- GitHub Actions run the build, `rustfmt`, `clippy`, the tests and the dependency checks (licences, advisories, sources) on every push to `master` and `dev` and on pull requests.
+- The release workflow is described in [Versions and releases](#versions-and-releases).
 
 # Open questions
 

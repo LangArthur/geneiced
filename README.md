@@ -1,8 +1,10 @@
 # Geneiced
 
 A genealogy application built with [iced](https://iced.rs) and Rust, focused on
-simplicity, offline use and ease of use. Geneiced never accesses the network:
-your trees stay on your computer.
+simplicity, offline use and ease of use. Your trees stay on your computer:
+Geneiced's only access to the network is the check for a new version when it
+starts, one anonymous request to GitHub that sends nothing else, which can be
+turned off in the settings.
 
 The requirements are described in [ARCHITECTURE.md](ARCHITECTURE.md).
 
@@ -24,6 +26,19 @@ most frequent names and places) and the relationship calculator, which names
 how two persons are related and draws the chain of persons between them,
 and the export of the whole tree to GEDCOM 7 (`.ged`), or to GEDZIP (`.gdz`)
 with the profile pictures.
+
+## Installing
+
+Download the installer (`geneiced-X.Y.Z-setup.exe`) of the latest
+[release](https://github.com/LangArthur/geneiced/releases/latest) and run it.
+It installs Geneiced for you only (no administrator rights needed) or for all
+the users of the computer, and needs Windows 10 or 11 (64-bit) with a
+graphics card supporting DirectX 12 or Vulkan. A new version installs over
+the previous one; uninstalling keeps your trees.
+
+Geneiced is not signed with a code-signing certificate yet, so Windows
+SmartScreen may say that it protected your PC: choose **More info**, then
+**Run anyway**.
 
 ## Building and running
 
@@ -58,6 +73,9 @@ unit-tested:
 | `geneiced-storage` | SQLite library, versioned schemas and migrations, autosave worker, profile pictures and thumbnails |
 | `geneiced-i18n` | English and French texts (Fluent), dates, names, numbers and relationship names formatting |
 | `geneiced-layout` | Layout of the tree view, fan chart, timeline and relationship chains, cameras and smooth transitions |
+| `geneiced-gedcom` | GEDCOM 7 and GEDZIP export |
+| `geneiced-heredis` | Heredis import: reader, dates, mapping and the report of what was left out |
+| `geneiced-update` | Update check: the latest release published on GitHub |
 | `geneiced` | The iced application |
 
 Test data is always fictional. `geneiced-core` provides a generator of large
@@ -72,6 +90,24 @@ cargo run -p geneiced-storage --example generate_tree -- target/demo-library 12 
 GENEICED_LIBRARY=target/demo-library cargo run --release
 ```
 
+## Releases
+
+A release is made by pushing a tag `vX.Y.Z` on `master`, matching the version
+of `Cargo.toml`, with a section `## X.Y.Z` in [CHANGELOG.md](CHANGELOG.md).
+The [release workflow](.github/workflows/release.yml) then runs the tests,
+builds the program (C runtime linked statically, see
+[.cargo/config.toml](.cargo/config.toml)), its third-party licences
+([cargo-about](https://github.com/EmbarkStudios/cargo-about), configured by
+`about.toml` and `about.hbs`) and the installer
+([Inno Setup](https://jrsoftware.org/isinfo.php), `installer/geneiced.iss`),
+installs and uninstalls it, and publishes the GitHub release with the
+changelog section as its notes. Without a tag, the same workflow checks the
+packaging when its files change, and can be started by hand.
+
+CI also checks the licences of the dependencies, the RustSec advisories and
+the sources of the crates with
+[cargo-deny](https://github.com/EmbarkStudios/cargo-deny) (`deny.toml`).
+
 ## Licence
 
 [MIT](LICENSE), except the icons (below).
@@ -85,7 +121,8 @@ these credits:
 - Fan chart button: [Chart analysis icons created by Ida Desi Mariana - Flaticon](https://www.flaticon.com/free-icons/chart-analysis)
 - Tree view button: [Family tree icons created by Magnific - Flaticon](https://www.flaticon.com/free-icons/family-tree)
 
-The PNG files are the originals. `tree-view.svg` and `fan-chart.svg` are
+These credits are also in the About dialog and in the third-party licences
+installed with Geneiced. The PNG files are the originals. `tree-view.svg` and `fan-chart.svg` are
 their outlines traced into paths, so that the buttons draw them in the
 colour of the theme; `geneiced.ico` holds the application icon from 16 to
 256 pixels for the Windows executable.
