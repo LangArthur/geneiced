@@ -490,29 +490,52 @@ fn rankings_keep_the_most_frequent_entries() {
     );
 }
 
+/// The statistics take a time about proportional to the size of the tree:
+/// twice the persons take about twice the time, where an accidental
+/// quadratic computation would take four times as long. Comparing two sizes
+/// on the same machine keeps the test independent of its speed, unlike a
+/// time limit (CI runners are several times slower than a development
+/// computer, and debug builds than release builds).
 #[test]
-fn statistics_are_fast_on_large_trees() {
-    let tree = generate(GeneratorConfig {
-        generations: 15,
-        parent_probability: 100,
-        ..GeneratorConfig::default()
-    })
-    .unwrap();
-    let start = std::time::Instant::now();
-    let statistics = Statistics::of(&tree, ParentAges::default(), TODAY);
-    let elapsed = start.elapsed();
-    assert_eq!(statistics.overview.persons, 32_767);
-    assert_eq!(statistics.generations.rows.len(), 14);
+fn statistics_grow_linearly_with_the_tree() {
+    /// The best of a few computations on a complete tree of `generations`,
+    /// so that a pause of a busy machine does not count.
+    fn best_time(generations: u32) -> std::time::Duration {
+        let tree = generate(GeneratorConfig {
+            generations,
+            parent_probability: 100,
+            ..GeneratorConfig::default()
+        })
+        .unwrap();
+        let persons = (1 << generations) - 1;
+        (0..3)
+            .map(|_| {
+                let start = std::time::Instant::now();
+                let statistics = Statistics::of(&tree, ParentAges::default(), TODAY);
+                let elapsed = start.elapsed();
+                assert_eq!(statistics.overview.persons, persons);
+                assert_eq!(statistics.quality.with_birth_date, persons);
+                assert_eq!(statistics.generations.rows.len(), generations as usize - 1);
+                assert!(
+                    statistics
+                        .generations
+                        .rows
+                        .iter()
+                        .all(|row| row.completeness() == 1.0 && row.collapse() == 0.0)
+                );
+                elapsed
+            })
+            .min()
+            .unwrap()
+    }
+
+    let small = best_time(13);
+    let large = best_time(14);
+    let ratio = large.as_secs_f64() / small.as_secs_f64();
     assert!(
-        statistics
-            .generations
-            .rows
-            .iter()
-            .all(|row| row.completeness() == 1.0 && row.collapse() == 0.0)
+        ratio < 3.0,
+        "{small:?} for 8,191 persons, {large:?} for 16,383 persons ({ratio:.2} times)"
     );
-    assert_eq!(statistics.quality.with_birth_date, 32_767);
-    // Generous bound: debug builds are much slower than release builds.
-    assert!(elapsed.as_millis() < 3_000, "statistics took {elapsed:?}");
 }
 
 #[test]
