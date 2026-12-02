@@ -1,31 +1,15 @@
 # Geneiced
 
 A genealogy application built with [iced](https://iced.rs) and Rust, focused on
-simplicity, offline use and ease of use. Your trees stay on your computer:
-Geneiced's only access to the network is the check for a new version when it
-starts, one anonymous request to GitHub that sends nothing else, which can be
-turned off in the settings.
+simplicity.
 
-The requirements are described in [ARCHITECTURE.md](ARCHITECTURE.md).
+This project is an experiment working with Claude, while doing a tool that fit
+my needs.
+Do not expect regular updates.
 
 ## Status
 
-All v1 milestones are done: 1 (foundations), 2 (family tree view), 3
-(editing), 4 (timeline), 5 (fan chart), 6 (statistics and relationship
-calculator) and 7 (GEDCOM 7 export):
-data model, SQLite storage with migrations and autosave, application shell,
-English and French localisation, the family tree view with its cards, Sosa
-numbers, smooth panning and zooming, and search, and editing: full cards
-edited in place, adding parents (right-click or Ctrl+N), deleting a person
-with their ancestors, events, places, sources, profile pictures, undo and
-redo, data warnings and suspected duplicates, and the timeline of the events
-with an exact date, filtered by type, and the fan chart: the selected person
-at the centre of a circle, their ancestors in rings around them, the
-statistics of the tree (completeness by generation, pedigree collapse, ages,
-most frequent names and places) and the relationship calculator, which names
-how two persons are related and draws the chain of persons between them,
-and the export of the whole tree to GEDCOM 7 (`.ged`), or to GEDZIP (`.gdz`)
-with the profile pictures.
+Geneiced is currently on beta.
 
 ## Installing
 
@@ -34,7 +18,7 @@ Download the installer (`geneiced-X.Y.Z-setup.exe`) of the latest
 It installs Geneiced for you only (no administrator rights needed) or for all
 the users of the computer, and needs Windows 10 or 11 (64-bit) with a
 graphics card supporting DirectX 12 or Vulkan. A new version installs over
-the previous one; uninstalling keeps your trees.
+the previous one.
 
 Geneiced is not signed with a code-signing certificate yet, so Windows
 SmartScreen may say that it protected your PC: choose **More info**, then
@@ -120,9 +104,3 @@ these credits:
 - Application icon: [Dna icons created by Smashicons - Flaticon](https://www.flaticon.com/free-icons/dna)
 - Fan chart button: [Chart analysis icons created by Ida Desi Mariana - Flaticon](https://www.flaticon.com/free-icons/chart-analysis)
 - Tree view button: [Family tree icons created by Magnific - Flaticon](https://www.flaticon.com/free-icons/family-tree)
-
-These credits are also in the About dialog and in the third-party licences
-installed with Geneiced. The PNG files are the originals. `tree-view.svg` and `fan-chart.svg` are
-their outlines traced into paths, so that the buttons draw them in the
-colour of the theme; `geneiced.ico` holds the application icon from 16 to
-256 pixels for the Windows executable.
