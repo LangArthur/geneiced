@@ -68,7 +68,7 @@ After v1: **Heredis import** of `.heredis` databases of schema 713 (Heredis PC 2
 - Married name: optional, at most one.
 - Nicknames: zero or more.
 - Sex: male, female or unknown. Displayed as H / F / Inconnu in French and M / F / Unknown in English.
-- Profession: a single free-text field.
+- Professions: free texts, typed in one field separated by commas.
 - Nobility: whether the person is noble, and then their title of nobility (free text, possibly unknown).
 - Profile picture: optional. See [Pictures](#pictures).
 - Notes: plain text.

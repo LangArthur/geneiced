@@ -3,6 +3,15 @@
 The changes of each version of Geneiced. A release is made from the section
 of its version: its text becomes the notes of the GitHub release.
 
+## Unreleased
+
+- **Family tree**: a "Previous person" button next to "Root person" selects
+  again the persons selected before, one after the other.
+- **New child**: a new child takes their father's last name by default.
+- **Professions**: a person can have several professions, typed separated by
+  commas. They are counted one by one in the statistics and exported as one
+  GEDCOM `OCCU` each.
+
 ## 0.2.0
 
 Better data warnings, which can now be turned off kind by kind.

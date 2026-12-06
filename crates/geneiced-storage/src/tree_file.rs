@@ -382,7 +382,7 @@ fn insert_person(tx: &Transaction<'_>, person: &Person) -> Result<()> {
             person.last_name,
             person.married_name,
             sex_code(person.sex),
-            person.profession,
+            professions_text(person),
             person.picture.as_ref().map(PictureFile::as_str),
             person.notes,
             person.noble_title,
@@ -402,7 +402,7 @@ fn update_person(tx: &Transaction<'_>, person: &Person) -> Result<()> {
                 person.last_name,
                 person.married_name,
                 sex_code(person.sex),
-                person.profession,
+                professions_text(person),
                 person.picture.as_ref().map(PictureFile::as_str),
                 person.notes,
                 person.noble_title,
@@ -415,6 +415,21 @@ fn update_person(tx: &Transaction<'_>, person: &Person) -> Result<()> {
         [person.id.raw()],
     )?;
     insert_names(tx, person)
+}
+
+/// The `profession` column holds the professions separated by commas, the
+/// separator the user types them with, so that no profession contains one.
+fn professions_text(person: &Person) -> String {
+    person.professions.join(", ")
+}
+
+/// The professions of a `profession` column.
+fn professions_of(text: &str) -> Vec<String> {
+    text.split(',')
+        .map(str::trim)
+        .filter(|profession| !profession.is_empty())
+        .map(str::to_owned)
+        .collect()
 }
 
 fn insert_names(tx: &Transaction<'_>, person: &Person) -> Result<()> {
@@ -653,7 +668,7 @@ fn load_persons(connection: &Connection) -> Result<Vec<Person>> {
                 last_name: row.get(1)?,
                 married_name: row.get(2)?,
                 sex: parse_sex(&sex)?,
-                profession: row.get(4)?,
+                professions: professions_of(&row.get::<_, String>(4)?),
                 picture,
                 notes: row.get(6)?,
                 noble_title: row.get(7)?,

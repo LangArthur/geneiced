@@ -50,7 +50,7 @@ pub enum Field {
     LastName,
     MarriedName,
     Nicknames,
-    Profession,
+    Professions,
     /// The title of nobility, shown for noble persons.
     Title,
     Notes,
@@ -81,7 +81,7 @@ impl Field {
             Field::LastName => "last-name".to_owned(),
             Field::MarriedName => "married-name".to_owned(),
             Field::Nicknames => "nicknames".to_owned(),
-            Field::Profession => "profession".to_owned(),
+            Field::Professions => "professions".to_owned(),
             Field::Title => "title".to_owned(),
             Field::Notes => "notes".to_owned(),
             Field::Date(target) => format!("date-{}", event(target)),
@@ -889,7 +889,7 @@ impl Editor {
             Field::LastName => Change::LastName(text),
             Field::MarriedName => Change::MarriedName(text),
             Field::Nicknames => Change::Nicknames(text),
-            Field::Profession => Change::Profession(text),
+            Field::Professions => Change::Professions(text),
             Field::Title => Change::Title(text),
             Field::Notes => Change::Notes(text),
             Field::Description(target) => Change::Description(target, text),
@@ -1167,10 +1167,10 @@ impl<'a> Fields<'a> {
                 l.text(msg::PERSON_NICKNAMES_PLACEHOLDER),
             ),
             self.text_field(
-                l.text(msg::FULL_CARD_PROFESSION),
-                Field::Profession,
-                person.profession.clone(),
-                String::new(),
+                l.text(msg::FULL_CARD_PROFESSIONS),
+                Field::Professions,
+                person.professions.join(", "),
+                l.text(msg::FULL_CARD_PROFESSIONS_PLACEHOLDER),
             ),
             check(
                 l.text(msg::PERSON_NOBLE),
@@ -1863,13 +1863,13 @@ mod tests {
         assert!(output.changes.is_empty());
         assert_eq!(editor.editing(), Some(Field::LastName));
         let output = editor.update(
-            EditorMessage::Input(Field::Profession, "Baker".into()),
+            EditorMessage::Input(Field::Professions, "Baker".into()),
             &record,
             lookup,
         );
         assert_eq!(output.changes, [Change::LastName("Corbel".into())]);
-        let output = editor.update(EditorMessage::Submit(Field::Profession), &record, lookup);
-        assert_eq!(output.changes, [Change::Profession("Baker".into())]);
+        let output = editor.update(EditorMessage::Submit(Field::Professions), &record, lookup);
+        assert_eq!(output.changes, [Change::Professions("Baker".into())]);
         assert_eq!(editor.editing(), None);
     }
 
@@ -2039,7 +2039,7 @@ mod tests {
         );
         editor.update(EditorMessage::Submit(Field::Date(target)), &record, lookup);
         editor.update(
-            EditorMessage::Input(Field::Profession, "Baker".into()),
+            EditorMessage::Input(Field::Professions, "Baker".into()),
             &record,
             lookup,
         );
@@ -2057,7 +2057,7 @@ mod tests {
         );
         editor.update(EditorMessage::Submit(Field::Date(target)), &record, lookup);
         editor.update(
-            EditorMessage::Input(Field::Profession, "Baker".into()),
+            EditorMessage::Input(Field::Professions, "Baker".into()),
             &record,
             lookup,
         );
@@ -2065,7 +2065,7 @@ mod tests {
         assert_eq!(
             output.changes,
             [
-                Change::Profession("Baker".into()),
+                Change::Professions("Baker".into()),
                 Change::RemoveEvent(target)
             ]
         );

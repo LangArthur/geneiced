@@ -628,7 +628,13 @@ impl Rankings {
                     first_names.add(name);
                 }
             }
-            professions.add(&person.profession);
+            let mut seen = HashSet::new();
+            for profession in &person.professions {
+                // A profession listed twice counts once.
+                if seen.insert(fold(profession.trim())) {
+                    professions.add(profession);
+                }
+            }
             for (kind, counter) in [
                 (EventKind::Birth, &mut birth_places),
                 (EventKind::Death, &mut death_places),

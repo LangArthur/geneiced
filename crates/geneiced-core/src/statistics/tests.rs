@@ -29,7 +29,7 @@ fn person(raw: i64, first: &[&str], last: &str, sex: Sex, profession: &str) -> P
         first_names: first.iter().map(|name| (*name).to_owned()).collect(),
         last_name: last.to_owned(),
         sex,
-        profession: profession.to_owned(),
+        professions: profession.split(',').map(str::to_owned).collect(),
         ..Person::new(id(raw))
     }
 }
@@ -92,7 +92,13 @@ fn family() -> FamilyTree {
         root: Some(id(1)),
         persons: vec![
             person(1, &["Aube"], "Valbrume", Sex::Female, ""),
-            person(2, &["Odon", "Jorel"], "Valbrume", Sex::Male, "Boulanger"),
+            person(
+                2,
+                &["Odon", "Jorel"],
+                "Valbrume",
+                Sex::Male,
+                "Boulanger, Meunier, boulanger",
+            ),
             person(3, &["Léa"], "Corbel", Sex::Female, "boulanger"),
             person(4, &["Jorel"], "Valbrume", Sex::Male, " Boulanger "),
             person(5, &["Rosalie"], "", Sex::Female, ""),
@@ -467,7 +473,10 @@ fn rankings_group_spellings_and_count_persons() {
         owned(&[("Valcourt", 2), ("Bramefont", 1)])
     );
     assert_eq!(rankings.death_places, owned(&[("Pierrefage", 1)]));
-    assert_eq!(rankings.professions, owned(&[("Boulanger", 3)]));
+    assert_eq!(
+        rankings.professions,
+        owned(&[("Boulanger", 3), ("Meunier", 1)])
+    );
 }
 
 #[test]

@@ -35,7 +35,7 @@ pub(crate) fn year(year: i32) -> PartialDate {
 pub(crate) fn sample_tree() -> FamilyTree {
     let root = Person {
         nicknames: vec!["Pierrot".into()],
-        profession: "Baker".into(),
+        professions: vec!["Baker".into()],
         notes: "Line one\nLine two".into(),
         picture: Some(PictureFile::new("a.png").expect("a valid file name")),
         ..person(1, "Jean Pierre", "Martin", Sex::Male)

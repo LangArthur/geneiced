@@ -200,7 +200,7 @@ fn other_changes_keep_the_warning() {
 
     let old = document.tree().person(person(2)).unwrap().clone();
     let new = Person {
-        profession: "Weaver".into(),
+        professions: vec!["Weaver".into()],
         ..old.clone()
     };
     document

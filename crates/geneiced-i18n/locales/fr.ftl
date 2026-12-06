@@ -122,6 +122,7 @@ tree-generations-all = Toutes
 tree-close-relatives = Famille proche
 tree-fit = Ajuster à l’écran
 tree-show-root = Personne racine
+tree-show-previous = Personne précédente
 tree-view-tree = Vue en arbre
 tree-view-fan = Éventail
 # Années de naissance et de décès dans une case de l’éventail, par exemple « 1850 – 1921 ».
@@ -544,7 +545,8 @@ kin-step-child = { $generations ->
 card-sosa = Sosa { $number }
 card-birth = ° { $date }
 card-death = † { $date }
-full-card-profession = Profession
+full-card-professions = Professions
+full-card-professions-placeholder = Séparées par des virgules
 full-card-parents = Parents
 full-card-partners = { $count ->
     [one] Conjoint
