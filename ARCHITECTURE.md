@@ -201,7 +201,7 @@ Import and Settings are available even when no tree is open.
 - Language: English or French.
 - Theme: light or dark. Defaults to the operating system's theme when it can be detected, otherwise light.
 - Undo history size (default 20).
-- Warnings: a tick per kind of data warning (see [Data quality](#data-quality)), all ticked by default, then the ages of parents: the youngest (default 10) and oldest (default 80) ages a parent is expected to have at the birth of their child.
+- Warnings: a tick per kind of data warning (see [Data quality](#data-quality)), all ticked by default, with buttons ticking or unticking them all, then the ages of parents: the youngest (default 10) and oldest (default 80) ages a parent is expected to have at the birth of their child.
 - Updates: check for a new version when Geneiced starts (on by default; see [Update check](#update-check)).
 
 ## Notifications

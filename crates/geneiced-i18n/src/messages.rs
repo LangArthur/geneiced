@@ -274,6 +274,8 @@ pub mod msg {
         SETTINGS_UNDO_HISTORY_HELP => "settings-undo-history-help",
         SETTINGS_WARNINGS => "settings-warnings",
         SETTINGS_WARNINGS_HELP => "settings-warnings-help",
+        SETTINGS_WARNINGS_TICK_ALL => "settings-warnings-tick-all",
+        SETTINGS_WARNINGS_UNTICK_ALL => "settings-warnings-untick-all",
         SETTINGS_WARNING_DEATH_BEFORE_BIRTH => "settings-warning-death-before-birth",
         SETTINGS_WARNING_EVENT_BEFORE_BIRTH => "settings-warning-event-before-birth",
         SETTINGS_WARNING_EVENT_AFTER_DEATH => "settings-warning-event-after-death",

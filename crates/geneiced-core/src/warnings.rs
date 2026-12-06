@@ -153,6 +153,7 @@ pub struct WarningKinds(u8);
 
 impl WarningKinds {
     pub const ALL: Self = Self((1 << WarningKind::ALL.len()) - 1);
+    pub const NONE: Self = Self(0);
 
     pub fn contains(self, kind: WarningKind) -> bool {
         self.0 & kind.bit() != 0
@@ -875,6 +876,16 @@ mod tests {
         assert_eq!(
             kinds.disabled().collect::<Vec<_>>(),
             [WarningKind::EventAfterDeath]
+        );
+        assert!(
+            WarningKind::ALL
+                .into_iter()
+                .all(|kind| !WarningKinds::NONE.contains(kind))
+        );
+        assert!(
+            WarningKinds::NONE
+                .disabled()
+                .eq(WarningKind::ALL.into_iter())
         );
     }
 

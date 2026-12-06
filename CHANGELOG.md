@@ -14,7 +14,7 @@ of its version: its text becomes the notes of the GitHub release.
 - **Statistics**: each import warning of the list can be dismissed with its
   "×".
 - **Settings**: a Warnings section turns each kind of data warning on or
-  off; the ages of parents are part of it.
+  off, or all of them at once; the ages of parents are part of it.
 
 ## 0.1.0
 

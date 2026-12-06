@@ -1,6 +1,6 @@
 //! Layout of the application: menu bar, navigation bar, pages and overlays.
 
-use geneiced_core::{Language, ParentAges, Settings, ThemePreference, WarningKind};
+use geneiced_core::{Language, ParentAges, Settings, ThemePreference, WarningKind, WarningKinds};
 use geneiced_i18n::{Localizer, MessageId, msg};
 use geneiced_storage::TreeState as StoredTreeState;
 use iced::widget::{
@@ -350,14 +350,29 @@ fn settings_page(app: &App) -> Element<'_, Message> {
     ]
     .spacing(6);
 
-    // A tick per kind of data warning, then the ages the parent checks use.
+    // Buttons ticking or unticking every kind (disabled when nothing would
+    // change), a tick per kind of data warning, then the ages the parent
+    // checks use.
+    let all_button = |label: MessageId, kinds: WarningKinds, on: bool| {
+        button(text(l.text(label)).size(13))
+            .padding([4, 10])
+            .style(button::secondary)
+            .on_press_maybe(
+                (settings.warning_kinds != kinds).then_some(Message::AllWarningsToggled(on)),
+            )
+    };
     let warnings = WarningKind::ALL
         .into_iter()
         .fold(
             column![
                 text(l.text(msg::SETTINGS_WARNINGS_HELP))
                     .size(13)
-                    .style(theme::muted)
+                    .style(theme::muted),
+                row![
+                    all_button(msg::SETTINGS_WARNINGS_TICK_ALL, WarningKinds::ALL, true),
+                    all_button(msg::SETTINGS_WARNINGS_UNTICK_ALL, WarningKinds::NONE, false),
+                ]
+                .spacing(8),
             ]
             .spacing(8),
             |list, kind| {

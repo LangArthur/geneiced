@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use geneiced_core::{
     Applied, Document, Language, ParentAges, PersonId, Settings, ThemePreference, TreeSettings,
-    WarningKind,
+    WarningKind, WarningKinds,
 };
 use geneiced_i18n::{Arg, Localizer, MessageId, msg};
 use geneiced_storage::{Autosaver, Library, OpenedTree, StorageError, TreeId, TreeSummary};
@@ -238,6 +238,8 @@ pub enum Message {
     SettingsSaved(Result<(), Arc<StorageError>>),
     /// A kind of data warning was turned on or off.
     WarningToggled(WarningKind, bool),
+    /// Every kind of data warning was turned on (`true`) or off.
+    AllWarningsToggled(bool),
     CheckForUpdatesToggled(bool),
     /// The update check ended, with the newer version to announce if any.
     UpdateChecked(Result<Option<Version>, Arc<UpdateError>>),
@@ -815,6 +817,19 @@ impl App {
                     return Task::none();
                 }
                 self.settings.warning_kinds.set(kind, on);
+                self.warning_checks_changed();
+                self.save_settings()
+            }
+            Message::AllWarningsToggled(on) => {
+                let kinds = if on {
+                    WarningKinds::ALL
+                } else {
+                    WarningKinds::NONE
+                };
+                if self.settings.warning_kinds == kinds {
+                    return Task::none();
+                }
+                self.settings.warning_kinds = kinds;
                 self.warning_checks_changed();
                 self.save_settings()
             }
@@ -1767,6 +1782,22 @@ mod tests {
         assert_eq!(flagged(&mut app), (false, 0));
 
         let _ = app.update(Message::WarningToggled(WarningKind::DeathBeforeBirth, true));
+        assert_eq!(flagged(&mut app), (true, 1));
+
+        // Every kind at once; a button doing nothing is disabled.
+        let _ = app.update(Message::Navigate(Page::Settings));
+        assert!(click(&app, "Tick all").is_empty());
+        let messages = click(&app, "Untick all");
+        assert!(matches!(
+            messages.as_slice(),
+            [Message::AllWarningsToggled(false)]
+        ));
+        let _ = app.update(Message::AllWarningsToggled(false));
+        assert_eq!(app.settings().warning_kinds, WarningKinds::NONE);
+        assert!(click(&app, "Untick all").is_empty());
+        assert_eq!(flagged(&mut app), (false, 0));
+        let _ = app.update(Message::AllWarningsToggled(true));
+        assert_eq!(app.settings().warning_kinds, WarningKinds::ALL);
         assert_eq!(flagged(&mut app), (true, 1));
     }
 
