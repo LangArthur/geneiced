@@ -1,6 +1,6 @@
 use geneiced_core::{
-    CommandKind, EventKind, EventRef, History, KindInput, Language, ParentSlot, Person, Sex,
-    TreeViewSettings,
+    CommandKind, EventKind, EventRef, History, KindInput, Language, ParentAges, ParentSlot, Person,
+    Sex, TreeViewSettings, WarningKind,
 };
 use geneiced_layout::Point;
 use iced::mouse;
@@ -76,7 +76,7 @@ impl Fixture {
             document.tree(),
             TreeViewSettings::default(),
             dir.path().to_owned(),
-            ParentAges::default(),
+            WarningChecks::default(),
         );
         view.update(
             Message::Viewport(Size::new(1000.0, 700.0)),
@@ -633,6 +633,75 @@ fn an_invalid_date_is_reported_when_the_card_closes() {
     );
 }
 
+#[test]
+fn an_impossible_date_is_told_while_typed_and_kept_until_corrected() {
+    let mut fixture = Fixture::new();
+    fixture.open_card(2);
+    let birth = Field::Date(EventRef::Birth);
+    fixture.send(input(birth, "36/18/199"));
+    assert!(
+        !shows(&fixture, "This month does not exist."),
+        "still typed"
+    );
+    fixture.send(input(birth, "36/18/1998"));
+    assert!(shows(&fixture, "This month does not exist."));
+
+    // Typing in another field refuses the date: its error stays.
+    let outcome = fixture.send(input(Field::Profession, "Baker"));
+    assert!(outcome.applied.is_empty());
+    assert!(card_editor(&fixture).has_rejected_dates());
+    assert!(shows(&fixture, "This month does not exist."));
+
+    // Closing the card saves the other field and tells the date was lost.
+    let outcome = fixture.send(Message::Pressed);
+    assert!(fixture.view.card.is_none());
+    assert_eq!(outcome.applied.len(), 1);
+    assert_eq!(fixture.tree().person(id(2)).unwrap().profession, "Baker");
+    assert_eq!(
+        outcome.notices,
+        [Notice::Error(
+            "A date was not saved. This month does not exist.".into()
+        )]
+    );
+    assert!(
+        fixture
+            .tree()
+            .unique_event(id(2), EventKind::Birth)
+            .is_none()
+    );
+}
+
+#[test]
+fn a_form_is_not_saved_while_a_date_is_refused() {
+    let mut fixture = Fixture::new();
+    fixture.send(Message::AddParent(id(2)));
+    let birth = Field::Date(EventRef::Birth);
+    fixture.send(input(birth, "31/04/1820"));
+    fixture.send(input(Field::LastName, "Valbrume"));
+    let outcome = fixture.send(Message::SaveForm);
+    assert!(outcome.applied.is_empty());
+    let form = fixture.view.form.as_ref().unwrap();
+    assert_eq!(
+        form.error.as_deref(),
+        Some("Correct the highlighted fields first.")
+    );
+
+    fixture.send(input(birth, "30/04/1820"));
+    let outcome = fixture.send(Message::SaveForm);
+    assert_eq!(outcome.applied.len(), 1);
+    assert!(fixture.view.form.is_none());
+    let father = fixture.tree().parents(id(2)).first.unwrap();
+    assert_eq!(fixture.tree().person(father).unwrap().last_name, "Valbrume");
+    assert_eq!(
+        fixture
+            .tree()
+            .unique_event(father, EventKind::Birth)
+            .unwrap()
+            .date,
+        geneiced_core::Date::exact(1820, 4, 30).unwrap()
+    );
+}
+
 /// Edits a person directly, as an edit made elsewhere.
 fn edit_elsewhere(fixture: &mut Fixture, person: i64, change: Change) {
     let (applied, _) = fixture.document.edit(id(person), change).unwrap().unwrap();
@@ -736,15 +805,25 @@ fn parents_too_old_or_dead_before_the_birth_are_flagged() {
     ));
 
     // Older parents allowed by the settings: Odon is no longer flagged.
-    let ages = ParentAges::new(10, 95).unwrap();
-    fixture.view.set_parent_ages(fixture.document.tree(), ages);
+    let mut checks = WarningChecks {
+        ages: ParentAges::new(10, 95).unwrap(),
+        ..WarningChecks::default()
+    };
+    fixture
+        .view
+        .set_warning_checks(fixture.document.tree(), checks);
     assert!(!fixture.view.warnings.has_warnings(id(2)));
     assert!(!shows(
         &fixture,
         "Older than 80 at the birth of their child Aube Valbrume."
     ));
-    // Ilda's death still is.
+    // Ilda's death still is, until that kind is turned off.
     assert!(fixture.view.warnings.has_warnings(id(1)));
+    checks.kinds.set(WarningKind::ParentDiedBeforeBirth, false);
+    fixture
+        .view
+        .set_warning_checks(fixture.document.tree(), checks);
+    assert!(!fixture.view.warnings.has_warnings(id(1)));
 }
 
 #[test]

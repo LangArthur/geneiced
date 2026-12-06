@@ -1,6 +1,6 @@
 //! Layout of the application: menu bar, navigation bar, pages and overlays.
 
-use geneiced_core::{Language, ParentAges, Settings, ThemePreference};
+use geneiced_core::{Language, ParentAges, Settings, ThemePreference, WarningKind, WarningKinds};
 use geneiced_i18n::{Localizer, MessageId, msg};
 use geneiced_storage::TreeState as StoredTreeState;
 use iced::widget::{
@@ -330,6 +330,7 @@ fn settings_page(app: &App) -> Element<'_, Message> {
     };
     let (young_range, old_range) = (ParentAges::YOUNGEST_RANGE, ParentAges::OLDEST_RANGE);
     let parent_ages = column![
+        text(l.text(msg::SETTINGS_PARENT_AGES)).size(15),
         row![
             age_input(l.text(msg::SETTINGS_PARENT_YOUNGEST), youngest, false),
             age_input(l.text(msg::SETTINGS_PARENT_OLDEST), oldest, true),
@@ -348,6 +349,42 @@ fn settings_page(app: &App) -> Element<'_, Message> {
         .style(theme::muted),
     ]
     .spacing(6);
+
+    // Buttons ticking or unticking every kind (disabled when nothing would
+    // change), a tick per kind of data warning, then the ages the parent
+    // checks use.
+    let all_button = |label: MessageId, kinds: WarningKinds, on: bool| {
+        button(text(l.text(label)).size(13))
+            .padding([4, 10])
+            .style(button::secondary)
+            .on_press_maybe(
+                (settings.warning_kinds != kinds).then_some(Message::AllWarningsToggled(on)),
+            )
+    };
+    let warnings = WarningKind::ALL
+        .into_iter()
+        .fold(
+            column![
+                text(l.text(msg::SETTINGS_WARNINGS_HELP))
+                    .size(13)
+                    .style(theme::muted),
+                row![
+                    all_button(msg::SETTINGS_WARNINGS_TICK_ALL, WarningKinds::ALL, true),
+                    all_button(msg::SETTINGS_WARNINGS_UNTICK_ALL, WarningKinds::NONE, false),
+                ]
+                .spacing(8),
+            ]
+            .spacing(8),
+            |list, kind| {
+                list.push(check(
+                    l.text(warning_kind_label(kind)),
+                    settings.warning_kinds.contains(kind),
+                    move |on| Message::WarningToggled(kind, on),
+                ))
+            },
+        )
+        .push(space().height(8))
+        .push(parent_ages);
 
     let updates = column![
         check(
@@ -369,12 +406,25 @@ fn settings_page(app: &App) -> Element<'_, Message> {
         section(l.text(msg::SETTINGS_LANGUAGE), languages.into()),
         section(l.text(msg::SETTINGS_THEME), themes.into()),
         section(l.text(msg::SETTINGS_UNDO_HISTORY), undo.into()),
-        section(l.text(msg::SETTINGS_PARENT_AGES), parent_ages.into()),
+        section(l.text(msg::SETTINGS_WARNINGS), warnings.into()),
         section(l.text(msg::SETTINGS_UPDATES), updates.into()),
     ]
     .spacing(28)
     .max_width(640);
     scrollable(container(page).padding(32).width(Length::Fill)).into()
+}
+
+/// The label of the tick turning `kind` on or off.
+fn warning_kind_label(kind: WarningKind) -> MessageId {
+    match kind {
+        WarningKind::DeathBeforeBirth => msg::SETTINGS_WARNING_DEATH_BEFORE_BIRTH,
+        WarningKind::EventBeforeBirth => msg::SETTINGS_WARNING_EVENT_BEFORE_BIRTH,
+        WarningKind::EventAfterDeath => msg::SETTINGS_WARNING_EVENT_AFTER_DEATH,
+        WarningKind::ParentBornAfterChild => msg::SETTINGS_WARNING_PARENT_BORN_AFTER_CHILD,
+        WarningKind::ParentTooYoung => msg::SETTINGS_WARNING_PARENT_TOO_YOUNG,
+        WarningKind::ParentTooOld => msg::SETTINGS_WARNING_PARENT_TOO_OLD,
+        WarningKind::ParentDiedBeforeBirth => msg::SETTINGS_WARNING_PARENT_DIED_BEFORE_BIRTH,
+    }
 }
 
 fn dialog_overlay<'a>(app: &'a App, dialog: &'a Dialog) -> Element<'a, Message> {

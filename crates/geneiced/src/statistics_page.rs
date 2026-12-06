@@ -10,10 +10,10 @@
 
 use geneiced_core::import_warning::{ListedWarning, listed};
 use geneiced_core::statistics::{AgeFigures, Average, GenerationRow, Missing, Statistics};
-use geneiced_core::{Document, EventKind, FamilyTree, ParentAges, PersonId};
+use geneiced_core::{Document, EventKind, FamilyTree, ImportWarningId, PersonId, WarningChecks};
 use geneiced_i18n::{Localizer, MessageId, msg};
 use iced::alignment::Horizontal;
-use iced::widget::{Column, button, column, container, row, scrollable, space, text};
+use iced::widget::{Column, button, column, container, row, scrollable, space, text, tooltip};
 use iced::{Alignment, Element, Length};
 
 use crate::clock::current_day;
@@ -50,14 +50,17 @@ pub enum Message {
     ShowMoreImportWarnings,
     /// Unfolds or folds the list of import warnings.
     ToggleImportWarnings,
+    /// The "×" of an import warning: the application dismisses it like the
+    /// Dismiss button of the full card (undoable).
+    DismissImportWarning(ImportWarningId),
 }
 
 #[derive(Debug)]
 pub struct StatisticsView {
     statistics: Option<Statistics>,
-    /// Revision of the document, parent ages and day the figures were
+    /// Revision of the document, warning checks and day the figures were
     /// computed from.
-    built_from: Option<(u64, ParentAges, i64)>,
+    built_from: Option<(u64, WarningChecks, i64)>,
     /// Whether the list of incomplete cards is unfolded.
     incomplete_open: bool,
     /// Number of incomplete cards listed once it is.
@@ -83,19 +86,19 @@ impl Default for StatisticsView {
 }
 
 impl StatisticsView {
-    /// Computes the figures again if the tree, the parent ages or the day
+    /// Computes the figures again if the tree, the warning checks or the day
     /// (which tells who may still be alive) changed since.
-    pub fn refresh(&mut self, document: &Document, ages: ParentAges) {
-        let source = (document.revision(), ages, current_day());
+    pub fn refresh(&mut self, document: &Document, checks: WarningChecks) {
+        let source = (document.revision(), checks, current_day());
         if self.built_from != Some(source) {
-            self.statistics = Some(Statistics::of(document.tree(), ages, source.2));
+            self.statistics = Some(Statistics::of(document.tree(), checks, source.2));
             self.import_warnings = listed(document.tree());
             self.built_from = Some(source);
         }
     }
 
-    /// Handles the messages of the page; [`Message::ShowPerson`] is the
-    /// application's.
+    /// Handles the messages of the page; [`Message::ShowPerson`] and
+    /// [`Message::DismissImportWarning`] are the application's.
     pub fn update(&mut self, message: Message) {
         match message {
             Message::ShowMoreIncomplete => self.incomplete_shown += INCOMPLETE_PAGE,
@@ -104,7 +107,7 @@ impl StatisticsView {
             Message::ToggleImportWarnings => {
                 self.import_warnings_open = !self.import_warnings_open;
             }
-            Message::ShowPerson(_) => {}
+            Message::ShowPerson(_) | Message::DismissImportWarning(_) => {}
         }
     }
 
@@ -450,8 +453,8 @@ fn incomplete_list<'a>(
 }
 
 /// The import warnings of the tree, closest to the root person first: the
-/// names show the person, whose card holds the Dismiss button. The list is
-/// folded until it is asked for, then listed by pages.
+/// names show the person, and the "×" at the end of a warning dismisses it.
+/// The list is folded until it is asked for, then listed by pages.
 fn import_warnings_list<'a>(
     page: &StatisticsView,
     tree: &FamilyTree,
@@ -504,6 +507,16 @@ fn import_warnings_list<'a>(
                     selectable(l.import_warning(tree, warning))
                         .size(13)
                         .width(Length::FillPortion(3)),
+                    tooltip(
+                        button(text("×").size(14))
+                            .padding([0, 6])
+                            .style(theme::link)
+                            .on_press(Message::DismissImportWarning(entry.warning)),
+                        container(text(l.text(msg::STATS_IMPORT_WARNING_DISMISS)).size(13))
+                            .padding(6)
+                            .style(theme::panel),
+                        tooltip::Position::Top,
+                    ),
                 ]
                 .spacing(12)
                 .align_y(Alignment::Center),
@@ -968,7 +981,7 @@ mod tests {
         let tree = generate(GeneratorConfig::default()).unwrap();
         let document = Document::new(tree, History::DEFAULT_CAPACITY);
         let mut page = StatisticsView::default();
-        page.refresh(&document, ParentAges::default());
+        page.refresh(&document, WarningChecks::default());
         let total = page.statistics().unwrap().incomplete.cards.len();
         assert!(total > 2 * INCOMPLETE_PAGE, "{total} incomplete cards");
         let l = Localizer::new(Language::English);
@@ -993,7 +1006,7 @@ mod tests {
         page.update(Message::ShowMoreIncomplete);
         assert!(shows(&page, &format!("100 of {total} shown")));
         // The list stays as long while the tree does not change.
-        page.refresh(&document, ParentAges::default());
+        page.refresh(&document, WarningChecks::default());
         assert_eq!(page.incomplete_shown, 2 * INCOMPLETE_PAGE);
         page.update(Message::ToggleIncomplete);
         assert!(shows(&page, "Show the list"));
@@ -1008,8 +1021,7 @@ mod tests {
     #[test]
     fn import_warnings_are_listed_when_there_are_some() {
         use geneiced_core::{
-            Command, CommandKind, ImportIssue, ImportSubject, ImportWarning, ImportWarningId,
-            Operation,
+            Command, CommandKind, ImportIssue, ImportSubject, ImportWarning, Operation,
         };
 
         let tree = generate(GeneratorConfig::default()).unwrap();
@@ -1017,7 +1029,7 @@ mod tests {
         let mut document = Document::new(tree, History::DEFAULT_CAPACITY);
         let l = Localizer::new(Language::English);
         let mut page = StatisticsView::default();
-        page.refresh(&document, ParentAges::default());
+        page.refresh(&document, WarningChecks::default());
         let shows = |page: &StatisticsView, document: &Document, label: &str| {
             iced_test::simulator(view(page, document.tree(), &l))
                 .find(label)
@@ -1037,7 +1049,7 @@ mod tests {
                 vec![Operation::InsertImportWarning(warning)],
             ))
             .unwrap();
-        page.refresh(&document, ParentAges::default());
+        page.refresh(&document, WarningChecks::default());
         assert!(shows(&page, &document, "Import warnings"));
         assert!(shows(&page, &document, "1 import warning to check"));
         page.update(Message::ToggleImportWarnings);
@@ -1045,6 +1057,18 @@ mod tests {
             &page,
             &document,
             "The picture could not be imported: C:/Photos/root.jpg"
+        ));
+        // The "×" at the end of the warning asks the application to dismiss
+        // it. A tall window, so that the list is visible.
+        let mut ui = iced_test::Simulator::with_size(
+            iced::Settings::default(),
+            iced::Size::new(1200.0, 3000.0),
+            view(&page, document.tree(), &l),
+        );
+        ui.click("×").unwrap();
+        assert!(matches!(
+            ui.into_messages().collect::<Vec<_>>().as_slice(),
+            [Message::DismissImportWarning(id)] if *id == ImportWarningId::from_raw(1)
         ));
         page.update(Message::ToggleImportWarnings);
         assert!(!shows(

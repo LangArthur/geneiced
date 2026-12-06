@@ -16,6 +16,7 @@ use geneiced_core::{
     Ceremony, Change, Date, Document, Event, EventKind, EventPlace, EventRef, EventTypeId, Family,
     FamilyTree, History, KindInput, Language, Operation, ParentAges, ParentSlot, Participants,
     Person, PersonDraft, PersonId, Place, PlaceInput, Settings, Sex, ThemePreference, TreeSettings,
+    WarningKind, WarningKinds,
 };
 use geneiced_storage::{Library, StorageError, TreeState, UnavailableReason, pictures};
 
@@ -469,12 +470,25 @@ fn settings_round_trip_and_default() {
     settings.theme = None;
     settings.parent_ages = ParentAges::new(14, 70).unwrap();
     settings.check_for_updates = false;
+    settings
+        .warning_kinds
+        .set(WarningKind::EventAfterDeath, false);
+    settings.warning_kinds.set(WarningKind::ParentTooOld, false);
     library.save_settings(&settings).unwrap();
     let loaded = library.load_settings(defaults).unwrap();
     assert_eq!(loaded.theme, None);
     assert_eq!(loaded.parent_ages, settings.parent_ages);
     assert!(!loaded.check_for_updates);
+    assert_eq!(
+        loaded.warning_kinds.disabled().collect::<Vec<_>>(),
+        [WarningKind::EventAfterDeath, WarningKind::ParentTooOld]
+    );
     assert_eq!(loaded, settings);
+
+    // Every kind on again.
+    settings.warning_kinds = WarningKinds::ALL;
+    library.save_settings(&settings).unwrap();
+    assert_eq!(library.load_settings(defaults).unwrap(), settings);
 }
 
 #[test]

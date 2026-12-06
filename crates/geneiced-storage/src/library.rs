@@ -16,7 +16,8 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 
 use geneiced_core::{
-    FamilyTree, Language, ParentAges, Person, Settings, ThemePreference, TreeSettings,
+    FamilyTree, Language, ParentAges, Person, Settings, ThemePreference, TreeSettings, WarningKind,
+    WarningKinds,
 };
 use rusqlite::{Connection, OptionalExtension, params};
 use uuid::Uuid;
@@ -41,6 +42,9 @@ const KEY_UNDO_HISTORY_SIZE: &str = "undo_history_size";
 const KEY_PARENT_AGE_YOUNGEST: &str = "parent_age_youngest";
 const KEY_PARENT_AGE_OLDEST: &str = "parent_age_oldest";
 const KEY_CHECK_FOR_UPDATES: &str = "check_for_updates";
+/// The kinds of data warnings turned off, separated by commas: kinds added
+/// by later versions are on.
+const KEY_DISABLED_WARNINGS: &str = "disabled_warnings";
 const KEY_LAST_TREE: &str = "last_tree";
 /// The version the user chose not to be told about again.
 const KEY_SKIPPED_VERSION: &str = "skipped_version";
@@ -342,6 +346,19 @@ impl Library {
                 Err(_) => tracing::warn!(value, "ignoring invalid update check option"),
             }
         }
+        if let Some(value) = get_setting(&connection, KEY_DISABLED_WARNINGS)? {
+            settings.warning_kinds = WarningKinds::ALL;
+            for code in value
+                .split(',')
+                .map(str::trim)
+                .filter(|code| !code.is_empty())
+            {
+                match WarningKind::from_code(code) {
+                    Some(kind) => settings.warning_kinds.set(kind, false),
+                    None => tracing::warn!(code, "ignoring unknown warning kind"),
+                }
+            }
+        }
         Ok(settings)
     }
 
@@ -375,6 +392,12 @@ impl Library {
             KEY_CHECK_FOR_UPDATES,
             &settings.check_for_updates.to_string(),
         )?;
+        let disabled: Vec<&str> = settings
+            .warning_kinds
+            .disabled()
+            .map(WarningKind::code)
+            .collect();
+        set_setting(&transaction, KEY_DISABLED_WARNINGS, &disabled.join(","))?;
         transaction.commit()?;
         Ok(())
     }

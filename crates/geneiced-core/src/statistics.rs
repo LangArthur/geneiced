@@ -34,7 +34,7 @@ use crate::relationship::ParentSlot;
 use crate::search::fold;
 use crate::sosa::Sosa;
 use crate::tree::FamilyTree;
-use crate::warnings::{ParentAges, WarningIndex};
+use crate::warnings::{WarningChecks, WarningIndex};
 
 pub use crate::completeness::{Missing, POSSIBLY_ALIVE_YEARS};
 
@@ -60,23 +60,23 @@ pub struct Statistics {
 
 impl Statistics {
     /// The figures of the persons of the family tree; outside persons are
-    /// only counted ([`Overview::outside`]). Data warnings check parents
-    /// against `ages`; `today` (a day number) tells who may still be alive.
-    pub fn of(tree: &FamilyTree, ages: ParentAges, today: i64) -> Self {
+    /// only counted ([`Overview::outside`]). Data warnings are those of
+    /// `checks`; `today` (a day number) tells who may still be alive.
+    pub fn of(tree: &FamilyTree, checks: WarningChecks, today: i64) -> Self {
         let membership = Membership::new(tree);
         let outside = membership.outside_count();
         let mut statistics = match outside {
-            0 => Self::compute(tree, ages, today),
-            _ => Self::compute(&family_part(tree, &membership), ages, today),
+            0 => Self::compute(tree, checks, today),
+            _ => Self::compute(&family_part(tree, &membership), checks, today),
         };
         statistics.overview.outside = outside;
         statistics
     }
 
-    fn compute(tree: &FamilyTree, ages: ParentAges, today: i64) -> Self {
+    fn compute(tree: &FamilyTree, checks: WarningChecks, today: i64) -> Self {
         Self {
             overview: Overview::of(tree),
-            quality: Quality::of(tree, ages),
+            quality: Quality::of(tree, checks),
             incomplete: Incomplete::of(tree, today),
             generations: Generations::of(tree),
             life: LifeFigures::of(tree),
@@ -218,7 +218,7 @@ pub struct Quality {
 }
 
 impl Quality {
-    fn of(tree: &FamilyTree, ages: ParentAges) -> Self {
+    fn of(tree: &FamilyTree, checks: WarningChecks) -> Self {
         let dated = |person: PersonId, kind: EventKind| {
             tree.unique_event(person, kind)
                 .is_some_and(|event| !event.date.is_unknown())
@@ -228,7 +228,7 @@ impl Quality {
             with_death_date: 0,
             with_place: 0,
             with_source: 0,
-            with_warnings: WarningIndex::new(tree, ages).len(),
+            with_warnings: WarningIndex::new(tree, checks).len(),
             suspected_duplicates: 0,
         };
         let duplicates = DuplicateIndex::new(tree);

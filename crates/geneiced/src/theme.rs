@@ -351,6 +351,22 @@ pub fn danger_text(theme: &Theme) -> Color {
     }
 }
 
+/// Text of warnings given while a value is typed, before it is refused.
+pub fn warning_text(theme: &Theme) -> iced::widget::text::Style {
+    iced::widget::text::Style {
+        color: Some(attention_text(theme)),
+    }
+}
+
+/// UICP text readable on panels and on the page background.
+pub fn attention_text(theme: &Theme) -> Color {
+    if theme.extended_palette().is_dark {
+        u(7)
+    } else {
+        u(4)
+    }
+}
+
 /// The list of place suggestions under a place field.
 pub fn suggestions(theme: &Theme) -> container::Style {
     let palette = theme.extended_palette();
@@ -759,6 +775,13 @@ mod tests {
             // Errors on panels, and warnings in their boxes.
             let ratio = contrast(panel, danger_text(&theme));
             assert!(ratio >= 4.5, "{preference:?} errors: contrast {ratio:.2}");
+            for surface in [panel, theme.extended_palette().background.base.color] {
+                let ratio = contrast(surface, attention_text(&theme));
+                assert!(
+                    ratio >= 4.5,
+                    "{preference:?} warning text: contrast {ratio:.2}"
+                );
+            }
             let warning = theme.extended_palette().warning.weak;
             let ratio = contrast(warning.color, warning.text);
             assert!(ratio >= 4.5, "{preference:?} warnings: contrast {ratio:.2}");

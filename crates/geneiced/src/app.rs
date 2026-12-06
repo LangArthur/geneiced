@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 
 use geneiced_core::{
     Applied, Document, Language, ParentAges, PersonId, Settings, ThemePreference, TreeSettings,
+    WarningKind, WarningKinds,
 };
 use geneiced_i18n::{Arg, Localizer, MessageId, msg};
 use geneiced_storage::{Autosaver, Library, OpenedTree, StorageError, TreeId, TreeSummary};
@@ -235,6 +236,10 @@ pub enum Message {
         draft: String,
     },
     SettingsSaved(Result<(), Arc<StorageError>>),
+    /// A kind of data warning was turned on or off.
+    WarningToggled(WarningKind, bool),
+    /// Every kind of data warning was turned on (`true`) or off.
+    AllWarningsToggled(bool),
     CheckForUpdatesToggled(bool),
     /// The update check ended, with the newer version to announce if any.
     UpdateChecked(Result<Option<Version>, Arc<UpdateError>>),
@@ -502,7 +507,7 @@ impl App {
                 Page::Timeline => workspace.timeline.refresh(document, &self.localizer),
                 Page::Statistics => workspace
                     .statistics
-                    .refresh(document, self.settings.parent_ages),
+                    .refresh(document, self.settings.warning_checks()),
                 Page::Relationship => workspace.kinship.refresh(document, &self.localizer),
                 Page::Export => workspace.export.refresh(document),
                 Page::FamilyTree | Page::OutsidePersons | Page::Import | Page::Settings => {}
@@ -672,6 +677,11 @@ impl App {
             | Message::Kinship(kinship_page::Message::ShowPerson(person)) => {
                 self.show_person(person)
             }
+            Message::Statistics(statistics_page::Message::DismissImportWarning(id)) => {
+                // Dismissed by the family tree page, as from the full card:
+                // undoable, saved, and the card and badges follow.
+                self.handle(Message::Tree(tree_page::Message::DismissImportWarning(id)))
+            }
             Message::Statistics(message) => {
                 if let TreeState::Open(workspace) = &mut self.tree {
                     workspace.statistics.update(message);
@@ -796,15 +806,32 @@ impl App {
                 match ages {
                     Some(ages) if ages != self.settings.parent_ages => {
                         self.settings.parent_ages = ages;
-                        if let TreeState::Open(workspace) = &mut self.tree {
-                            workspace
-                                .view
-                                .set_parent_ages(workspace.document.tree(), ages);
-                        }
+                        self.warning_checks_changed();
                         self.save_settings()
                     }
                     _ => Task::none(),
                 }
+            }
+            Message::WarningToggled(kind, on) => {
+                if self.settings.warning_kinds.contains(kind) == on {
+                    return Task::none();
+                }
+                self.settings.warning_kinds.set(kind, on);
+                self.warning_checks_changed();
+                self.save_settings()
+            }
+            Message::AllWarningsToggled(on) => {
+                let kinds = if on {
+                    WarningKinds::ALL
+                } else {
+                    WarningKinds::NONE
+                };
+                if self.settings.warning_kinds == kinds {
+                    return Task::none();
+                }
+                self.settings.warning_kinds = kinds;
+                self.warning_checks_changed();
+                self.save_settings()
             }
             Message::SettingsSaved(result) => {
                 if let Err(error) = result {
@@ -1093,7 +1120,7 @@ impl App {
                     &opened.tree,
                     opened.settings.tree_view,
                     opened.pictures_dir,
-                    self.settings.parent_ages,
+                    self.settings.warning_checks(),
                 );
                 let mut timeline_settings = opened.settings.timeline;
                 // Identifiers of removed custom types may be reused by now.
@@ -1380,6 +1407,17 @@ impl App {
         self.theme = theme::theme(self.effective_theme());
     }
 
+    /// Checks the data warnings of the open tree again after the kinds
+    /// turned on or the parent ages changed. The statistics follow when
+    /// they are shown.
+    fn warning_checks_changed(&mut self) {
+        if let TreeState::Open(workspace) = &mut self.tree {
+            workspace
+                .view
+                .set_warning_checks(workspace.document.tree(), self.settings.warning_checks());
+        }
+    }
+
     fn save_settings(&mut self) -> Task<Message> {
         let Ok(library) = &self.library else {
             return Task::none();
@@ -1498,8 +1536,8 @@ mod tests {
 
     use geneiced_core::families::parent_link_operations;
     use geneiced_core::{
-        Command, CommandKind, Date, Event, EventKind, Operation, ParentSlot, Participants, Person,
-        PersonId, Sex,
+        Change, Command, CommandKind, Date, Event, EventKind, EventRef, Operation, ParentSlot,
+        PartialDate, Participants, Person, PersonId, Sex,
     };
     use iced_test::simulator;
 
@@ -1682,6 +1720,85 @@ mod tests {
         assert_eq!(app.settings().parent_ages, ParentAges::new(10, 95).unwrap());
         age(&mut app, true, "60");
         assert_eq!(app.settings().parent_ages, ParentAges::new(16, 60).unwrap());
+    }
+
+    #[test]
+    fn warning_kinds_are_turned_off_in_the_settings() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut app, library) = start(dir.path());
+        open_new_tree(&mut app, &library);
+        let TreeState::Open(workspace) = &mut app.tree else {
+            panic!("the tree should be open");
+        };
+        // The root person died before their birth.
+        let root = workspace.document.tree().root();
+        for (target, year) in [(EventRef::Birth, 1900), (EventRef::Death, 1850)] {
+            let date = Date::On(PartialDate::year_only(year).unwrap());
+            let (applied, _) = workspace
+                .document
+                .edit(root, Change::Date(target, date))
+                .unwrap()
+                .unwrap();
+            workspace.view.tree_changed(
+                workspace.document.tree(),
+                &applied.operations,
+                &app.localizer,
+            );
+        }
+        // Whether the card is flagged, and the statistics count.
+        let flagged = |app: &mut App| {
+            let _ = app.update(Message::Navigate(Page::Statistics));
+            let TreeState::Open(workspace) = app.tree() else {
+                panic!("the tree should be open");
+            };
+            let statistics = workspace.statistics.statistics().unwrap();
+            (
+                workspace.view.has_warnings(root),
+                statistics.quality.with_warnings,
+            )
+        };
+        assert_eq!(flagged(&mut app), (true, 1));
+
+        let _ = app.update(Message::Navigate(Page::Settings));
+        assert!(shows(&app, "Warnings"));
+        assert!(shows(&app, "Parent too old at the birth of their child"));
+        let messages = click(&app, "Death before birth");
+        assert!(matches!(
+            messages.as_slice(),
+            [Message::WarningToggled(
+                WarningKind::DeathBeforeBirth,
+                false
+            )]
+        ));
+        let _ = app.update(Message::WarningToggled(
+            WarningKind::DeathBeforeBirth,
+            false,
+        ));
+        assert!(
+            !app.settings()
+                .warning_kinds
+                .contains(WarningKind::DeathBeforeBirth)
+        );
+        assert_eq!(flagged(&mut app), (false, 0));
+
+        let _ = app.update(Message::WarningToggled(WarningKind::DeathBeforeBirth, true));
+        assert_eq!(flagged(&mut app), (true, 1));
+
+        // Every kind at once; a button doing nothing is disabled.
+        let _ = app.update(Message::Navigate(Page::Settings));
+        assert!(click(&app, "Tick all").is_empty());
+        let messages = click(&app, "Untick all");
+        assert!(matches!(
+            messages.as_slice(),
+            [Message::AllWarningsToggled(false)]
+        ));
+        let _ = app.update(Message::AllWarningsToggled(false));
+        assert_eq!(app.settings().warning_kinds, WarningKinds::NONE);
+        assert!(click(&app, "Untick all").is_empty());
+        assert_eq!(flagged(&mut app), (false, 0));
+        let _ = app.update(Message::AllWarningsToggled(true));
+        assert_eq!(app.settings().warning_kinds, WarningKinds::ALL);
+        assert_eq!(flagged(&mut app), (true, 1));
     }
 
     #[test]
@@ -2002,6 +2119,56 @@ mod tests {
             panic!("the tree should be open");
         };
         assert_eq!(workspace.view.selected_person(), father);
+    }
+
+    #[test]
+    fn import_warnings_are_dismissed_from_the_statistics_page() {
+        use geneiced_core::{ImportIssue, ImportSubject, ImportWarning, ImportWarningId};
+
+        let dir = tempfile::tempdir().unwrap();
+        let (mut app, library) = start(dir.path());
+        open_new_tree(&mut app, &library);
+        let TreeState::Open(workspace) = &mut app.tree else {
+            panic!("the tree should be open");
+        };
+        let warning = ImportWarning {
+            id: ImportWarningId::from_raw(1),
+            subject: ImportSubject::Picture(workspace.document.tree().root()),
+            issue: ImportIssue::PictureNotImported,
+            original: "C:/Photos/root.jpg".into(),
+        };
+        let applied = workspace
+            .document
+            .execute(Command::new(
+                CommandKind::EditPerson,
+                vec![Operation::InsertImportWarning(warning.clone())],
+            ))
+            .unwrap();
+        let _ = workspace.persist(&applied);
+        workspace.view.tree_changed(
+            workspace.document.tree(),
+            &applied.operations,
+            &app.localizer,
+        );
+        let _ = app.update(Message::Navigate(Page::Statistics));
+        let _ = app.update(Message::Statistics(
+            statistics_page::Message::ToggleImportWarnings,
+        ));
+        let text = "The picture could not be imported: C:/Photos/root.jpg";
+        assert!(shows(&app, text));
+
+        let _ = app.update(Message::Statistics(
+            statistics_page::Message::DismissImportWarning(warning.id),
+        ));
+        let TreeState::Open(workspace) = app.tree() else {
+            panic!("the tree should be open");
+        };
+        assert_eq!(workspace.document.tree().import_warning_count(), 0);
+        assert!(!shows(&app, "Import warnings"));
+
+        // Undoable like the Dismiss button of the full card.
+        let _ = app.update(Message::Shortcut(Shortcut::Undo));
+        assert!(shows(&app, text));
     }
 
     #[test]
