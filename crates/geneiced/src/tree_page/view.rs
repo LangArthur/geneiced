@@ -224,6 +224,12 @@ fn toolbar<'a>(page: &'a TreeView, l: &'a Localizer) -> Element<'a, Message> {
                 .padding([6, 12])
                 .style(button::secondary)
                 .on_press(Message::ShowRoot),
+        )
+        .push(
+            button(text(l.text(msg::TREE_SHOW_PREVIOUS)).size(14))
+                .padding([6, 12])
+                .style(button::secondary)
+                .on_press_maybe(page.has_previous().then_some(Message::ShowPrevious)),
         );
     container(bar)
         .padding([0, 12])

@@ -93,6 +93,9 @@ const HOVER_DELAY: Duration = Duration::from_millis(450);
 /// Delay before the full card closes once the pointer left it and its
 /// summary card, so that moving from one to the other keeps it open.
 const CLOSE_DELAY: Duration = Duration::from_millis(300);
+/// How many previously selected persons the Previous person button goes
+/// back through.
+const HISTORY_SIZE: usize = 100;
 const MOVE_DURATION: Duration = Duration::from_millis(450);
 const ZOOM_DURATION: Duration = Duration::from_millis(180);
 const STEP_DURATION: Duration = Duration::from_millis(150);
@@ -155,6 +158,8 @@ pub enum Message {
     /// A link or a search result: the person becomes the selected person.
     Select(PersonId),
     ShowRoot,
+    /// Selects again the person selected before the current one.
+    ShowPrevious,
     /// Moves to the next occurrence of a repeated person.
     NextOccurrence(NodeId),
     Fit,
@@ -356,6 +361,16 @@ impl FormPurpose {
     }
 }
 
+/// The last name a new child of `parent` and `other` takes by default: their
+/// father's (the one of the two who is a man), empty when there is none.
+fn father_last_name(tree: &FamilyTree, parent: PersonId, other: Option<PersonId>) -> &str {
+    std::iter::once(parent)
+        .chain(other)
+        .filter_map(|id| tree.person(id))
+        .find(|person| person.sex == Sex::Male)
+        .map_or("", |person| person.last_name.as_str())
+}
+
 /// The form adding a parent, a child, an outside person or a spouse,
 /// floating over the page.
 #[derive(Debug)]
@@ -495,6 +510,9 @@ impl<'a> Chart<'a> {
 pub struct TreeView {
     settings: TreeViewSettings,
     selection: Selection,
+    /// The persons selected before, the latest last (at most
+    /// [`HISTORY_SIZE`]), for the Previous person button.
+    history: Vec<Selection>,
     mode: ViewMode,
     /// Layout of the tree view, when it is the active view.
     layout: Option<TreeLayout>,
@@ -549,6 +567,7 @@ impl TreeView {
                 person: tree.root(),
                 sosa: Some(Sosa::ROOT),
             },
+            history: Vec::new(),
             mode: ViewMode::Tree,
             layout: None,
             fan: None,
@@ -595,6 +614,11 @@ impl TreeView {
 
     pub fn selected_person(&self) -> PersonId {
         self.selection.person
+    }
+
+    /// Whether the Previous person button has a person to select again.
+    pub fn has_previous(&self) -> bool {
+        !self.history.is_empty()
     }
 
     /// Shows a section; the full card and menus of the other one close.
@@ -792,6 +816,12 @@ impl TreeView {
                 };
                 self.select(selection, document, localizer, &mut outcome, now);
             }
+            Message::ShowPrevious => {
+                if let Some(selection) = self.history.pop() {
+                    self.search.open = false;
+                    self.show(selection, document, localizer, &mut outcome, now);
+                }
+            }
             Message::NextOccurrence(node) => {
                 let target = self
                     .chart()
@@ -919,8 +949,18 @@ impl TreeView {
             }
             Message::OtherParent(other) => {
                 if let Some(form) = &mut self.form
-                    && matches!(form.purpose, FormPurpose::Child(_))
+                    && let FormPurpose::Child(parent) = form.purpose
                 {
+                    let tree = document.tree();
+                    let before = father_last_name(tree, parent, form.other_parent);
+                    // The last name follows the father while it is the one
+                    // given by default, not one typed by the user.
+                    if form.editor.editing() != Some(Field::LastName)
+                        && form.draft.record().person.last_name == before
+                    {
+                        let after = father_last_name(tree, parent, other);
+                        form.draft.set_last_name(after.to_owned());
+                    }
                     form.other_parent = other;
                     form.error = None;
                 }
@@ -1281,6 +1321,7 @@ impl TreeView {
                 // The line used to reach the person changed.
                 self.selection.sosa = smallest_number(tree, person);
             }
+            self.update_history(tree);
             let card_sosa = self.card.as_ref().and_then(|card| {
                 self.chart()
                     .and_then(|chart| chart.sosa(card.node?))
@@ -1327,7 +1368,27 @@ impl TreeView {
         self.prepare_labels(tree, localizer);
     }
 
+    /// Selects a person, remembering the person selected until then for the
+    /// Previous person button.
     fn select(
+        &mut self,
+        selection: Selection,
+        document: &mut Document,
+        localizer: &Localizer,
+        outcome: &mut Outcome,
+        now: Instant,
+    ) {
+        if selection.person != self.selection.person {
+            if self.history.len() == HISTORY_SIZE {
+                self.history.remove(0);
+            }
+            self.history.push(self.selection.clone());
+        }
+        self.show(selection, document, localizer, outcome, now);
+    }
+
+    /// Makes `selection` the selected person, leaving the history as it is.
+    fn show(
         &mut self,
         selection: Selection,
         document: &mut Document,
@@ -1357,6 +1418,32 @@ impl TreeView {
                 self.animation = None;
                 self.camera = Camera::new(target, self.camera.zoom());
             }
+        }
+    }
+
+    /// Keeps in the history the persons still in the family tree, with the
+    /// line used to reach them when it still leads to them, never the same
+    /// person twice in a row nor the selected person last.
+    fn update_history(&mut self, tree: &FamilyTree) {
+        let membership = &self.membership;
+        self.history
+            .retain(|selection| membership.in_tree(selection.person));
+        for selection in &mut self.history {
+            if selection
+                .sosa
+                .as_ref()
+                .is_none_or(|sosa| sosa.resolve(tree) != Some(selection.person))
+            {
+                selection.sosa = smallest_number(tree, selection.person);
+            }
+        }
+        self.history.dedup_by_key(|selection| selection.person);
+        if self
+            .history
+            .last()
+            .is_some_and(|last| last.person == self.selection.person)
+        {
+            self.history.pop();
         }
     }
 
@@ -1685,7 +1772,11 @@ impl TreeView {
         outcome: &mut Outcome,
     ) {
         let partners = purpose.partners(document.tree());
-        let draft = PersonDraft::new(document.new_person_id(), sex).with_partners(partners);
+        let mut draft = PersonDraft::new(document.new_person_id(), sex).with_partners(partners);
+        if let FormPurpose::Child(parent) = purpose {
+            // A child takes their father's last name by default.
+            draft.set_last_name(father_last_name(document.tree(), parent, other_parent).to_owned());
+        }
         self.form = Some(PersonForm {
             purpose,
             other_parent,

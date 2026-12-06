@@ -366,12 +366,16 @@ fn combined_event(priority: &Event, fallback: &Event) -> Event {
 /// The merged person: `priority`'s fields, empty ones filled from
 /// `fallback`, under the identifier `id`.
 fn merged_person(id: PersonId, priority: &Person, fallback: &Person) -> Person {
-    let mut nicknames = priority.nicknames.clone();
-    for nickname in &fallback.nicknames {
-        if !nicknames.contains(nickname) {
-            nicknames.push(nickname.clone());
+    // Nicknames and professions are joined.
+    let united = |priority: &[String], fallback: &[String]| {
+        let mut list = priority.to_vec();
+        for item in fallback {
+            if !list.contains(item) {
+                list.push(item.clone());
+            }
         }
-    }
+        list
+    };
     Person {
         id,
         first_names: if priority.first_names.is_empty() {
@@ -388,17 +392,13 @@ fn merged_person(id: PersonId, priority: &Person, fallback: &Person) -> Person {
             .married_name
             .clone()
             .or_else(|| fallback.married_name.clone()),
-        nicknames,
+        nicknames: united(&priority.nicknames, &fallback.nicknames),
         sex: if priority.sex == Sex::Unknown {
             fallback.sex
         } else {
             priority.sex
         },
-        profession: if priority.profession.is_empty() {
-            fallback.profession.clone()
-        } else {
-            priority.profession.clone()
-        },
+        professions: united(&priority.professions, &fallback.professions),
         // Noble when either record is, with the first known title.
         noble_title: match (&priority.noble_title, &fallback.noble_title) {
             (Some(title), Some(other)) if title.is_empty() => Some(other.clone()),

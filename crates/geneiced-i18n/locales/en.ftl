@@ -123,6 +123,7 @@ tree-generations-all = All
 tree-close-relatives = Close relatives
 tree-fit = Fit to screen
 tree-show-root = Root person
+tree-show-previous = Previous person
 tree-view-tree = Tree view
 tree-view-fan = Fan chart
 # Birth and death years in a fan chart cell, for example "1850 – 1921".
@@ -525,7 +526,8 @@ kin-step-child = { $generations ->
 card-sosa = Sosa { $number }
 card-birth = b. { $date }
 card-death = d. { $date }
-full-card-profession = Profession
+full-card-professions = Professions
+full-card-professions-placeholder = Separated by commas
 full-card-parents = Parents
 full-card-partners = { $count ->
     [one] Partner

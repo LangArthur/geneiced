@@ -605,8 +605,9 @@ fn label_lines(scene: &FanScene<'_>, node: &FanNode, plan: &LabelPlan) -> Option
         Tier::Name(size) => texts.push((last_name, size, BOLD)),
         Tier::Full | Tier::Names => {
             texts.push((last_name, metrics::NAME_SIZE, BOLD));
+            // Like the summary cards, the first of the first names only.
             texts.push((
-                person.given_names().unwrap_or_else(unknown),
+                person.first_name().map_or_else(unknown, str::to_owned),
                 metrics::FIRST_NAMES_SIZE,
                 Font::DEFAULT,
             ));
