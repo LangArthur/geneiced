@@ -502,11 +502,11 @@ fn the_typing_of_a_form_is_undone_in_its_field() {
 fn the_typing_of_a_full_card_is_undone_before_it_is_saved() {
     let mut fixture = Fixture::new();
     fixture.open_card(2);
-    fixture.send(input(Field::Profession, "Miller"));
+    fixture.send(input(Field::Professions, "Miller"));
     let (step, _) = fixture.view.step_typing(true, &fixture.document);
     assert_eq!(step, TypingStep::Exhausted);
     let (step, _) = fixture.view.step_typing(false, &fixture.document);
-    assert_eq!(step, TypingStep::Done(Some((Field::Profession.id(), 0))));
+    assert_eq!(step, TypingStep::Done(Some((Field::Professions.id(), 0))));
     let (step, _) = fixture.view.step_typing(false, &fixture.document);
     assert_eq!(step, TypingStep::Tree);
     // Nothing was saved, and leaving the card saves nothing.

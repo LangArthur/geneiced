@@ -1990,7 +1990,7 @@ mod tests {
         clear_notifications(&mut app);
 
         let _ = app.update(Message::Tree(tree_page::Message::Editor(
-            tree_page::EditorMessage::Input(tree_page::Field::Profession, "Miller".into()),
+            tree_page::EditorMessage::Input(tree_page::Field::Professions, "Miller".into()),
         )));
         let _ = app.update(Message::Shortcut(Shortcut::Redo));
         assert!(shows(&app, "Nothing to redo."));
@@ -2006,7 +2006,7 @@ mod tests {
                 .document
                 .tree()
                 .person(rozenn)
-                .map(|person| person.profession.clone())
+                .map(|person| person.professions.join(", "))
         };
         assert_eq!(profession(&app).as_deref(), Some(""));
         // With nothing left in the field, the undo is for the tree.
