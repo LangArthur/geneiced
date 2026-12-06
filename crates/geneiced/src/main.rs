@@ -25,6 +25,7 @@ mod select;
 mod selectable;
 mod shortcuts;
 mod statistics_page;
+mod text_history;
 mod theme;
 mod timeline_page;
 mod toast;

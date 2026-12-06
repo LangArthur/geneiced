@@ -25,7 +25,7 @@ use crate::statistics_page::{self, StatisticsView};
 use crate::theme;
 use crate::timeline_page::{self, TimelineView};
 use crate::toast::{ToastKind, Toasts};
-use crate::tree_page::{self, Notice, TreeView};
+use crate::tree_page::{self, Notice, TreeView, TypingStep};
 
 /// Pages of the navigation bar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1296,10 +1296,28 @@ impl App {
                 let TreeState::Open(workspace) = &mut self.tree else {
                     return Task::none();
                 };
+                let undo = shortcut == Shortcut::Undo;
+                let nothing = if undo {
+                    msg::NOTIFY_NOTHING_TO_UNDO
+                } else {
+                    msg::NOTIFY_NOTHING_TO_REDO
+                };
+                // The typing in the field being typed is the newest part of
+                // the history: it becomes one action when the field is saved.
+                if self.page.shows_tree_view() {
+                    let (step, task) = workspace.view.step_typing(!undo, &workspace.document);
+                    match step {
+                        TypingStep::Done(_) => return task.map(Message::Tree),
+                        TypingStep::Exhausted => {
+                            self.notify(ToastKind::Info, self.localizer.text(nothing));
+                            return Task::none();
+                        }
+                        TypingStep::Tree => {}
+                    }
+                }
                 if workspace.view.has_dialog() {
                     return Task::none();
                 }
-                let undo = shortcut == Shortcut::Undo;
                 let result = if undo {
                     workspace.document.undo()
                 } else {
@@ -1324,12 +1342,7 @@ impl App {
                         task
                     }
                     Ok(None) => {
-                        let id = if undo {
-                            msg::NOTIFY_NOTHING_TO_UNDO
-                        } else {
-                            msg::NOTIFY_NOTHING_TO_REDO
-                        };
-                        self.notify(ToastKind::Info, self.localizer.text(id));
+                        self.notify(ToastKind::Info, self.localizer.text(nothing));
                         Task::none()
                     }
                     Err(error) => {
@@ -1829,6 +1842,62 @@ mod tests {
         let _ = app.update(Message::Shortcut(Shortcut::Redo));
         assert_eq!(app.title(), "Valbrume and Corbel — Geneiced");
         assert!(shows(&app, "Redo: tree rename"));
+    }
+
+    #[test]
+    fn ctrl_z_undoes_the_typing_before_the_tree() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut app, library) = start(dir.path());
+        open_new_tree(&mut app, &library);
+        let _ = app.update(Message::Navigate(Page::OutsidePersons));
+        let _ = app.update(Message::Tree(tree_page::Message::NewOutsidePerson));
+        let _ = app.update(Message::Tree(tree_page::Message::Editor(
+            tree_page::EditorMessage::Input(tree_page::Field::FirstNames, "Rozenn".into()),
+        )));
+        let _ = app.update(Message::Tree(tree_page::Message::SaveForm));
+        let TreeState::Open(workspace) = &app.tree else {
+            panic!("the tree should be open");
+        };
+        let rozenn = workspace
+            .document
+            .tree()
+            .persons()
+            .find(|person| person.first_names == ["Rozenn"])
+            .unwrap()
+            .id;
+        let _ = app.update(Message::Kinship(kinship_page::Message::ShowPerson(rozenn)));
+        assert_eq!(app.page(), Page::OutsidePersons);
+        let clear_notifications = |app: &mut App| {
+            let _ = app.update(Message::Tick(Instant::now() + Duration::from_secs(3600)));
+        };
+        clear_notifications(&mut app);
+
+        let _ = app.update(Message::Tree(tree_page::Message::Editor(
+            tree_page::EditorMessage::Input(tree_page::Field::Profession, "Miller".into()),
+        )));
+        let _ = app.update(Message::Shortcut(Shortcut::Redo));
+        assert!(shows(&app, "Nothing to redo."));
+        clear_notifications(&mut app);
+        // The typing is undone, not the addition of Rozenn.
+        let _ = app.update(Message::Shortcut(Shortcut::Undo));
+        assert!(app.toasts().is_empty());
+        let profession = |app: &App| {
+            let TreeState::Open(workspace) = &app.tree else {
+                panic!("the tree should be open");
+            };
+            workspace
+                .document
+                .tree()
+                .person(rozenn)
+                .map(|person| person.profession.clone())
+        };
+        assert_eq!(profession(&app).as_deref(), Some(""));
+        // With nothing left in the field, the undo is for the tree.
+        let _ = app.update(Message::Shortcut(Shortcut::Undo));
+        assert!(shows(&app, "Undo: outside person addition"));
+        assert_eq!(profession(&app), None);
+        let _ = app.update(Message::Shortcut(Shortcut::Redo));
+        assert_eq!(profession(&app).as_deref(), Some(""), "never saved");
     }
 
     #[test]
