@@ -241,7 +241,7 @@ Each person in the tree is shown as a summary card with:
 
 - Hovering a summary card opens the person's full card after a short delay; clicking it opens the full card at once. The full card stays open while the pointer is over it, so its links can be clicked. Escape closes it.
 - The full card is also where a person is edited: its fields can be modified directly, with no separate edit mode. Once the user starts editing, the card stays open until Escape or a click outside it, even if the pointer leaves it.
-- A change is saved when the field loses focus or Enter is pressed. Each saved change is one undoable action.
+- A change is saved when the field loses focus or Enter is pressed. Each saved change is one undoable action. Until then, Ctrl+Z and Ctrl+Y undo and redo the typing in the field (see [Undo and redo](#undo-and-redo)).
 - Contents:
   - the name, the title of nobility and the sex in the header, with the profile picture (the person's own or the default);
   - data warnings, if any;
@@ -349,6 +349,8 @@ Each person in the tree is shown as a summary card with:
 
 - Every change goes through a single command layer, so that every edit can be undone (except the actions on the whole tree below).
 - One edit is one action (for example, saving the add-parent form, changing a field in a full card, or deleting a person with their ancestors).
+- Before a field of a full card or of the person form is saved, Ctrl+Z and Ctrl+Y undo and redo the typing in it, step by step, in memory only (nothing is saved, no notification). A step is the typing done without a pause of one second, so a line typed quickly is undone at once; deleting after typing (or typing after deleting), editing elsewhere in the text, a new line, a paste, a cut or a change of a date's qualifier also start a step. The cursor goes back to where the step was made.
+- The typing in progress is the newest part of the history: once the field shows its saved text again, Ctrl+Z undoes the changes of the tree (still not while the person form is open). While the field holds typing with nothing left to redo, Ctrl+Y does nothing.
 - Each undo or redo shows a notification summarising what changed, for example "Undo: description update".
 - The history size defaults to 20 actions and can be changed in Settings.
 - The history is kept in memory only. It is cleared when the application closes or when another tree is opened.
@@ -359,8 +361,8 @@ Each person in the tree is shown as a summary card with:
 
 | Shortcut | Action |
 | --- | --- |
-| Ctrl+Z | Undo |
-| Ctrl+Y | Redo |
+| Ctrl+Z | Undo (in a field being typed, its typing first) |
+| Ctrl+Y | Redo (in a field being typed, its typing first) |
 | Ctrl+N | Add a parent to the selected person |
 | Arrow keys | Move the tree |
 | Ctrl+S | Force a save |

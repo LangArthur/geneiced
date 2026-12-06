@@ -3,6 +3,14 @@
 The changes of each version of Geneiced. A release is made from the section
 of its version: its text becomes the notes of the GitHub release.
 
+## Unreleased
+
+- **Undo while typing**: in a full card or a person form, Ctrl+Z and Ctrl+Y
+  undo and redo what was typed in a field before it is saved, in steps
+  separated by pauses. Once the field shows its saved text again, they undo
+  and redo the changes of the tree as before. Ctrl+Z no longer undoes an
+  earlier change while a field is being typed.
+
 ## 0.1.0
 
 The first beta of Geneiced, for Windows 10 and 11 (64-bit), in English and

@@ -49,6 +49,8 @@ tracing = "0.1"
 tracing-appender = "0.2"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 unicode-normalization = "0.1"
+# Graphemes, counted like the cursor of iced's text input (undo of the typing).
+unicode-segmentation = "1.12"
 unic-langid = { version = "0.9", features = ["macros"] }
 # The update check: HTTPS with rustls, certificates checked by the operating
 # system (its root store, with the roots added by antivirus software or
