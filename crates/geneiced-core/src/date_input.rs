@@ -6,6 +6,8 @@
 //! and hyphens are accepted as separators too, and days and months may have
 //! a single digit.
 
+use std::ops::RangeInclusive;
+
 use thiserror::Error;
 
 use crate::date::{Date, DateError, PartialDate, Qualifier};
@@ -108,6 +110,30 @@ pub fn parse_partial(text: &str) -> Result<Option<PartialDate>, DateInputError> 
     Ok(Some(date))
 }
 
+/// Why a numeric date written in full does not exist, such as `36/18/1998`:
+/// its parts are a day, a month and a year of four digits, or a month and
+/// such a year, or such a year alone. `None` for a date that exists, and for
+/// a text that is not written in full (still being typed, or in another
+/// format), whose errors wait until the date is saved.
+pub fn impossible(text: &str) -> Option<DateInputError> {
+    let digits = |part: &str, lengths: RangeInclusive<usize>| {
+        lengths.contains(&part.len()) && part.bytes().all(|byte| byte.is_ascii_digit())
+    };
+    let parts: Vec<&str> = text.trim().split(['/', '.', '-']).map(str::trim).collect();
+    let (year, others) = parts.split_last()?;
+    let in_full =
+        digits(year, 4..=4) && others.len() <= 2 && others.iter().all(|part| digits(part, 1..=2));
+    if !in_full {
+        return None;
+    }
+    match parse_partial(text) {
+        Err(error @ (DateInputError::Year | DateInputError::Month | DateInputError::Day)) => {
+            Some(error)
+        }
+        _ => None,
+    }
+}
+
 /// Writes a date the way it is typed: `14/11/1850`, `11/1850` or `1850`.
 pub fn format_partial(date: &PartialDate) -> String {
     match (date.day(), date.month()) {
@@ -195,6 +221,38 @@ mod tests {
             "18500",
         ] {
             assert_eq!(parse_partial(text), Err(DateInputError::Format), "{text}");
+        }
+    }
+
+    #[test]
+    fn impossible_dates_written_in_full_are_found() {
+        assert_eq!(impossible("36/18/1998"), Some(DateInputError::Month));
+        assert_eq!(impossible("31/04/1850"), Some(DateInputError::Day));
+        assert_eq!(impossible(" 29.2.1900 "), Some(DateInputError::Day));
+        assert_eq!(impossible("13-1850"), Some(DateInputError::Month));
+        assert_eq!(impossible("0000"), Some(DateInputError::Year));
+        assert_eq!(impossible("00/1850"), Some(DateInputError::Month));
+        for text in [
+            // Dates that exist.
+            "14/11/1850",
+            "29/02/1904",
+            "11/1850",
+            "1850",
+            // Still being typed: the year may get more digits, and 29
+            // February exists in 1904.
+            "",
+            "36/18/",
+            "29/02/190",
+            "36/18/199",
+            // Another format, told when the date is saved.
+            "1850/11/14",
+            "123/11/1850",
+            "14//1850",
+            "1/2/3/1850",
+            "18500",
+            "abc",
+        ] {
+            assert_eq!(impossible(text), None, "{text:?}");
         }
     }
 

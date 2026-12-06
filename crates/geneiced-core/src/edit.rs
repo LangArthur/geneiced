@@ -109,7 +109,8 @@ pub enum Change {
     /// Nicknames, separated by commas.
     Nicknames(String),
     Sex(Sex),
-    Profession(String),
+    /// Professions, separated by commas.
+    Professions(String),
     /// Whether the person is noble. Leaving the nobility clears the title.
     Noble(bool),
     /// The title of nobility; it makes the person noble.
@@ -327,7 +328,7 @@ fn command_kind(change: &Change) -> CommandKind {
         | Change::MarriedName(_)
         | Change::Nicknames(_)
         | Change::Sex(_)
-        | Change::Profession(_)
+        | Change::Professions(_)
         | Change::Noble(_)
         | Change::Title(_)
         | Change::Notes(_)
@@ -491,6 +492,12 @@ impl PersonDraft {
 
     pub fn record(&self) -> &PersonRecord {
         &self.record
+    }
+
+    /// Gives the new person a last name without making it a change of the
+    /// form, for example the one a child takes from their father.
+    pub fn set_last_name(&mut self, last_name: String) {
+        self.record.person.last_name = last_name;
     }
 
     /// The persons of the tree the new person will be a partner of, the
@@ -901,7 +908,9 @@ fn apply_change(
             person.nicknames = text.split(',').map(str::to_owned).collect();
         }
         Change::Sex(sex) => person.sex = sex,
-        Change::Profession(text) => person.profession = text,
+        Change::Professions(text) => {
+            person.professions = text.split(',').map(str::to_owned).collect();
+        }
         Change::Noble(noble) => {
             person.noble_title = match (noble, person.noble_title.take()) {
                 (false, _) => None,

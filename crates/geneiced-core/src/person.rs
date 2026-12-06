@@ -72,7 +72,8 @@ pub struct Person {
     pub married_name: Option<String>,
     pub nicknames: Vec<String>,
     pub sex: Sex,
-    pub profession: String,
+    /// Professions, typed separated by commas.
+    pub professions: Vec<String>,
     /// `Some` for a noble person, with their title of nobility as free text
     /// (empty when unknown).
     pub noble_title: Option<String>,
@@ -90,7 +91,7 @@ impl Person {
             married_name: None,
             nicknames: Vec::new(),
             sex: Sex::Unknown,
-            profession: String::new(),
+            professions: Vec::new(),
             noble_title: None,
             picture: None,
             notes: String::new(),
@@ -126,7 +127,7 @@ impl Person {
             .married_name
             .map(|name| name.trim().to_owned())
             .filter(|name| !name.is_empty());
-        self.profession = self.profession.trim().to_owned();
+        self.professions = clean_list(self.professions);
         // A noble person keeps their status when their title is unknown.
         self.noble_title = self.noble_title.map(|title| title.trim().to_owned());
         self.notes = self.notes.trim_end().to_owned();
@@ -136,6 +137,12 @@ impl Person {
     /// First names joined by spaces, or `None` when unknown.
     pub fn given_names(&self) -> Option<String> {
         (!self.first_names.is_empty()).then(|| self.first_names.join(" "))
+    }
+
+    /// The first of the first names, the one summary cards show, or `None`
+    /// when unknown.
+    pub fn first_name(&self) -> Option<&str> {
+        self.first_names.first().map(String::as_str)
     }
 
     /// Last name, or `None` when unknown.
@@ -155,7 +162,7 @@ mod tests {
             last_name: "  Dupont ".into(),
             married_name: Some("   ".into()),
             nicknames: vec![" ".into()],
-            profession: " baker ".into(),
+            professions: vec![" baker ".into(), " ".into()],
             noble_title: Some("  ".into()),
             notes: "line one\n  line two  \n\n".into(),
             ..Person::new(PersonId::from_raw(1))
@@ -163,10 +170,11 @@ mod tests {
         .normalized();
 
         assert_eq!(person.first_names, ["Jeanne", "Marie"]);
+        assert_eq!(person.first_name(), Some("Jeanne"));
         assert_eq!(person.last_name, "Dupont");
         assert_eq!(person.married_name, None);
         assert!(person.nicknames.is_empty());
-        assert_eq!(person.profession, "baker");
+        assert_eq!(person.professions, ["baker"]);
         // Still noble, with an unknown title.
         assert_eq!(person.noble_title.as_deref(), Some(""));
         assert!(person.is_noble());

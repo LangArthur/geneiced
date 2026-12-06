@@ -128,7 +128,7 @@ fn person_card<'a>(
             text(label.last_name.clone())
                 .size(metrics::NAME_SIZE)
                 .font(BOLD),
-            text(label.first_names.clone()).size(metrics::FIRST_NAMES_SIZE),
+            text(label.first_name.clone()).size(metrics::FIRST_NAMES_SIZE),
             space::vertical().height(Length::Fixed(DATES_GAP)),
             text(label.birth.clone())
                 .size(metrics::DATE_SIZE)
@@ -190,7 +190,7 @@ fn card_panel<'a>(
     .align_y(Alignment::Center);
     let info = CardInfo {
         sosa: None,
-        warnings: geneiced_core::warnings::warnings_of(tree, person, page.warnings.ages()),
+        warnings: geneiced_core::warnings::warnings_of(tree, person, page.warnings.checks()),
         suspects: page.duplicates.suspects(tree, person),
     };
     // The column gives the card the height left under the actions.

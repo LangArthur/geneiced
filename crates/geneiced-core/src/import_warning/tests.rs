@@ -4,7 +4,7 @@ use crate::event::{Event, EventKind, Participants};
 use crate::history::History;
 use crate::person::{Person, PictureFile};
 use crate::tree::{ModelError, TreeParts};
-use crate::warnings::{ParentAges, Warning, WarningIndex};
+use crate::warnings::{Warning, WarningChecks, WarningIndex};
 
 fn person(raw: i64) -> PersonId {
     PersonId::from_raw(raw)
@@ -200,7 +200,7 @@ fn other_changes_keep_the_warning() {
 
     let old = document.tree().person(person(2)).unwrap().clone();
     let new = Person {
-        profession: "Weaver".into(),
+        professions: vec!["Weaver".into()],
         ..old.clone()
     };
     document
@@ -289,12 +289,12 @@ fn a_command_removing_a_warning_itself_gets_no_second_removal() {
 #[test]
 fn warnings_flag_the_cards() {
     let mut tree = tree();
-    let ages = ParentAges::default();
+    let checks = WarningChecks::default();
     assert_eq!(
-        crate::warnings::warnings_of(&tree, person(1), ages),
+        crate::warnings::warnings_of(&tree, person(1), checks),
         [Warning::Import(ImportWarningId::from_raw(1))]
     );
-    let mut index = WarningIndex::new(&tree, ages);
+    let mut index = WarningIndex::new(&tree, checks);
     assert!(index.has_warnings(person(1)));
     assert!(index.has_warnings(person(2)));
 

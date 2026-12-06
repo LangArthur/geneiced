@@ -29,7 +29,7 @@ fn tree() -> FamilyTree {
         named(3, "Ilda", "Martin"),
         Person {
             sex: Sex::Male,
-            profession: "Baker".into(),
+            professions: vec!["Baker".into()],
             noble_title: Some(String::new()),
             ..named(4, "Jean", "Martin")
         },
@@ -93,7 +93,7 @@ fn merging_moves_children_parents_and_events() {
 
     assert!(tree.person(id(5)).is_none());
     let merged = tree.person(id(4)).unwrap();
-    assert_eq!(merged.profession, "Baker");
+    assert_eq!(merged.professions, ["Baker"]);
     assert_eq!(merged.married_name.as_deref(), Some("Unused"));
     assert_eq!(merged.notes, "From the census.");
     assert_eq!(merged.sex, Sex::Male);
@@ -261,7 +261,7 @@ fn ancestors_shared_children_and_self_merges_are_refused() {
 fn the_root_person_keeps_their_record() {
     let mut tree = FamilyTree::new("Test", named(0, "Jean", "Martin"));
     let duplicate = Person {
-        profession: "Weaver".into(),
+        professions: vec!["Weaver".into()],
         sex: Sex::Male,
         ..named(2, "Jean", "Martin")
     };
@@ -271,7 +271,7 @@ fn the_root_person_keeps_their_record() {
     assert_eq!(tree.person_count(), 1);
     let root = tree.person(tree.root()).unwrap();
     assert_eq!(root.id, id(1));
-    assert_eq!(root.profession, "Weaver");
+    assert_eq!(root.professions, ["Weaver"]);
     assert_eq!(root.sex, Sex::Male);
 }
 

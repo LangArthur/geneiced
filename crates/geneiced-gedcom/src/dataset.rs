@@ -6,7 +6,7 @@
 //! | first names, last name, nicknames | `NAME Given /Last/` with `GIVN`, `SURN` and `NICK` |
 //! | married name | a second `NAME` of `TYPE MARRIED` |
 //! | sex | `SEX M`, `F` or `U` |
-//! | profession | `OCCU` |
+//! | professions | one `OCCU` each |
 //! | title of nobility | `TITL` (a noble person with an unknown title has none) |
 //! | notes | `NOTE` |
 //! | profile picture | `OBJE` record (GEDZIP only) |
@@ -126,8 +126,10 @@ impl<'t> Writer<'_, 't> {
                 Sex::Unknown => "U",
             },
         );
-        if !person.profession.trim().is_empty() {
-            self.lines.line(1, "OCCU", person.profession.trim());
+        for profession in person.professions.iter().map(|p| p.trim()) {
+            if !profession.is_empty() {
+                self.lines.line(1, "OCCU", profession);
+            }
         }
         if let Some(title) = person.title().map(str::trim).filter(|t| !t.is_empty()) {
             self.lines.line(1, "TITL", title);

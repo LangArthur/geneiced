@@ -428,7 +428,7 @@ impl TreeCanvas<'_> {
                 colors.text,
             ),
             (
-                &texts.first_names,
+                &texts.first_name,
                 metrics::FIRST_NAMES_Y,
                 metrics::FIRST_NAMES_SIZE,
                 Font::DEFAULT,

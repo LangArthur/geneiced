@@ -56,7 +56,7 @@ pub enum Field {
     LastName,
     MarriedName,
     Nicknames,
-    Profession,
+    Professions,
     /// The title of nobility, shown for noble persons.
     Title,
     Notes,
@@ -87,7 +87,7 @@ impl Field {
             Field::LastName => "last-name".to_owned(),
             Field::MarriedName => "married-name".to_owned(),
             Field::Nicknames => "nicknames".to_owned(),
-            Field::Profession => "profession".to_owned(),
+            Field::Professions => "professions".to_owned(),
             Field::Title => "title".to_owned(),
             Field::Notes => "notes".to_owned(),
             Field::Date(target) => format!("date-{}", event(target)),
@@ -520,6 +520,26 @@ impl Draft {
     }
 }
 
+/// A date that could not be saved: what was typed, and why.
+#[derive(Debug, Clone)]
+struct Rejected {
+    draft: Draft,
+    error: DateInputError,
+}
+
+/// Why the date being typed cannot exist, as soon as one of its fields is
+/// written in full (see [`date_input::impossible`]): told while it is typed,
+/// before it is saved.
+fn impossible_draft(draft: &Draft) -> Option<DateInputError> {
+    date_input::impossible(&draft.text).or_else(|| {
+        if draft.mode.is_range() {
+            date_input::impossible(&draft.end)
+        } else {
+            None
+        }
+    })
+}
+
 /// What the editor asks its owner to do.
 #[derive(Debug, Default)]
 pub struct EditorOutput {
@@ -541,12 +561,16 @@ impl EditorOutput {
     }
 }
 
-/// The state of an editor: the field being typed and its error.
+/// The state of an editor: the field being typed and the dates that could
+/// not be saved.
 #[derive(Debug)]
 pub struct Editor {
     draft: Option<Draft>,
-    /// Why the date being typed cannot be saved.
-    error: Option<(Field, DateInputError)>,
+    /// The dates that could not be saved, in the order they were refused.
+    /// Each stays in its field with its error, typed or not, until it is
+    /// typed again, its event is removed or the editor closes: typing in
+    /// another field never loses it.
+    rejected: Vec<Rejected>,
     /// The place suggestion chosen with the arrow keys.
     highlighted: usize,
     /// The type list whose "Other…" entry was chosen.
@@ -570,7 +594,7 @@ impl Editor {
     pub fn new(record: &PersonRecord) -> Self {
         let mut editor = Self {
             draft: None,
-            error: None,
+            rejected: Vec::new(),
             highlighted: 0,
             naming_type: None,
             person_search: None,
@@ -603,6 +627,11 @@ impl Editor {
         if stale {
             self.close_person_search();
         }
+        // The refused date of an event that is gone goes with it.
+        self.rejected.retain(|rejected| match rejected.draft.field {
+            Field::Date(target @ EventRef::Event(_)) => record.event(target).is_some(),
+            _ => true,
+        });
     }
 
     /// Prepares the texts of the fields of several lines shown for `record`
@@ -739,7 +768,7 @@ impl Editor {
                     self.pointer_on_suggestions = None;
                 }
                 self.highlighted = 0;
-                self.clear_error(field);
+                self.forget_rejected(field);
             }
             EditorMessage::RangeEnd(target, text) => {
                 let field = Field::Date(target);
@@ -747,7 +776,7 @@ impl Editor {
                 if let Some(draft) = &mut self.draft {
                     draft.type_line(true, text, now);
                 }
-                self.clear_error(field);
+                self.forget_rejected(field);
             }
             EditorMessage::Submit(Field::Person(target)) => {
                 // Enter adds the highlighted person, and an empty search
@@ -791,7 +820,7 @@ impl Editor {
             EditorMessage::Mode(target, mode) => {
                 let field = Field::Date(target);
                 self.switch_to(field, record, lookup, &mut output);
-                self.clear_error(field);
+                self.forget_rejected(field);
                 let waiting_for_end = if let Some(draft) = &mut self.draft {
                     draft.choose_mode(mode, now);
                     mode.is_range() && draft.end.trim().is_empty() && !draft.text.trim().is_empty()
@@ -912,10 +941,10 @@ impl Editor {
                 });
                 if about_it {
                     self.draft = None;
-                    self.error = None;
                 } else {
                     output.changes.extend(self.commit(record, lookup));
                 }
+                self.forget_rejected(Field::Date(target));
                 self.close_search_of(Field::Person(target));
                 if let Some(id) = id {
                     self.close_search_of(Field::Partner(id));
@@ -1002,7 +1031,14 @@ impl Editor {
             _ if field.is_multiline() => Texts::plain(self.text_of(field)),
             _ => Texts::plain(shown_text(record, lookup, field)),
         };
-        self.draft = Some(Draft::new(field, saved));
+        self.draft = Some(match self.rejected_of(field) {
+            // A refused date comes back as it was typed, with its steps.
+            Some(Rejected { draft, .. }) => Draft {
+                saved,
+                ..draft.clone()
+            },
+            None => Draft::new(field, saved),
+        });
         self.highlighted = 0;
         self.pointer_on_suggestions = None;
     }
@@ -1037,7 +1073,8 @@ impl Editor {
             }
             if !field.closes_when_left() {
                 self.draft = None;
-                self.clear_error(field);
+                // The field shows its saved date again.
+                self.forget_rejected(field);
             }
             return TypingStep::Tree;
         };
@@ -1055,7 +1092,8 @@ impl Editor {
             }
         };
         self.highlighted = 0;
-        self.clear_error(field);
+        // Like typing, a step undone or redone replaces a refused date.
+        self.forget_rejected(field);
         // A list that disappears under the pointer reports no exit.
         if self
             .draft
@@ -1093,14 +1131,27 @@ impl Editor {
         self.draft.as_ref().filter(|draft| draft.field == field)
     }
 
-    fn clear_error(&mut self, field: Field) {
-        if self.error.is_some_and(|(failed, _)| failed == field) {
-            self.error = None;
-        }
+    /// The date of `field` that could not be saved, if any.
+    fn rejected_of(&self, field: Field) -> Option<&Rejected> {
+        self.rejected
+            .iter()
+            .find(|rejected| rejected.draft.field == field)
+    }
+
+    /// Forgets the refused date of `field`, typed again or gone.
+    fn forget_rejected(&mut self, field: Field) {
+        self.rejected
+            .retain(|rejected| rejected.draft.field != field);
+    }
+
+    /// Whether a date could not be saved: it is still in its field.
+    pub fn has_rejected_dates(&self) -> bool {
+        !self.rejected.is_empty()
     }
 
     /// Saves the field being typed: the change to apply, if any. An invalid
-    /// date stays in its field with its error.
+    /// date stays in its field with its error, and stays there when another
+    /// field is typed.
     pub fn commit(&mut self, record: &PersonRecord, lookup: Lookup<'_>) -> Option<Change> {
         let draft = self.draft.take()?;
         let text = if draft.field.is_multiline() {
@@ -1113,22 +1164,25 @@ impl Editor {
             Field::LastName => Change::LastName(text),
             Field::MarriedName => Change::MarriedName(text),
             Field::Nicknames => Change::Nicknames(text),
-            Field::Profession => Change::Profession(text),
+            Field::Professions => Change::Professions(text),
             Field::Title => Change::Title(text),
             Field::Notes => Change::Notes(text),
             Field::Description(target) => Change::Description(target, text),
             Field::Source(target) => Change::Source(target, text),
-            Field::Date(target) => match date_input::build(draft.mode, &draft.text, &draft.end) {
-                Ok(date) => {
-                    self.error = None;
-                    Change::Date(target, date)
+            Field::Date(target) => {
+                self.forget_rejected(draft.field);
+                match date_input::build(draft.mode, &draft.text, &draft.end) {
+                    Ok(date) => Change::Date(target, date),
+                    Err(error) => {
+                        self.rejected.push(Rejected {
+                            draft: draft.clone(),
+                            error,
+                        });
+                        self.draft = Some(draft);
+                        return None;
+                    }
                 }
-                Err(error) => {
-                    self.error = Some((draft.field, error));
-                    self.draft = Some(draft);
-                    return None;
-                }
-            },
+            }
             Field::Place(target) => {
                 let current = shown_text(record, lookup, draft.field);
                 if text.trim() == current.trim() {
@@ -1162,19 +1216,22 @@ impl Editor {
         Some(change)
     }
 
-    /// Saves the field being typed before the editor closes. An invalid date
-    /// is dropped: its error is returned so that the user can be told.
+    /// Saves the field being typed before the editor closes. The dates that
+    /// could not be saved are dropped: their errors are returned, in the
+    /// order they were refused, so that the user can be told.
     pub fn finish(
         &mut self,
         record: &PersonRecord,
         lookup: Lookup<'_>,
-    ) -> (Option<Change>, Option<DateInputError>) {
+    ) -> (Option<Change>, Vec<DateInputError>) {
         let change = self.commit(record, lookup);
-        let error = self
-            .draft
-            .take()
-            .and(self.error.take().map(|(_, error)| error));
-        (change, error)
+        self.draft = None;
+        let errors = self
+            .rejected
+            .drain(..)
+            .map(|rejected| rejected.error)
+            .collect();
+        (change, errors)
     }
 }
 
@@ -1240,7 +1297,7 @@ fn shown_text(record: &PersonRecord, lookup: Lookup<'_>, field: Field) -> String
         Field::LastName => person.last_name.clone(),
         Field::MarriedName => person.married_name.clone().unwrap_or_default(),
         Field::Nicknames => person.nicknames.join(", "),
-        Field::Profession => person.profession.clone(),
+        Field::Professions => person.professions.join(", "),
         Field::Title => person.noble_title.clone().unwrap_or_default(),
         Field::Date(target) => date_input::texts(&event_date(record, target)).1,
         Field::Place(target) => record
@@ -1406,9 +1463,9 @@ impl<'a> Fields<'a> {
                 l.text(msg::PERSON_NICKNAMES_PLACEHOLDER),
             ),
             self.text_field(
-                l.text(msg::FULL_CARD_PROFESSION),
-                Field::Profession,
-                String::new(),
+                l.text(msg::FULL_CARD_PROFESSIONS),
+                Field::Professions,
+                l.text(msg::FULL_CARD_PROFESSIONS_PLACEHOLDER),
             ),
             check(
                 l.text(msg::PERSON_NOBLE),
@@ -1434,7 +1491,9 @@ impl<'a> Fields<'a> {
     pub fn date(&self, target: EventRef) -> Element<'a, EditorMessage> {
         let l = self.l;
         let field = Field::Date(target);
-        let (mode, first, second) = match self.draft_for(field) {
+        let draft = self.draft_for(field);
+        let rejected = self.editor.rejected_of(field);
+        let (mode, first, second) = match draft.or(rejected.map(|rejected| &rejected.draft)) {
             Some(draft) => (draft.mode, draft.text.clone(), draft.end.clone()),
             None => date_input::texts(&event_date(self.record, target)),
         };
@@ -1480,8 +1539,20 @@ impl<'a> Fields<'a> {
                 .push(end);
         }
         let mut content = column![label(l.text(msg::EVENT_FIELD_DATE)), inputs].spacing(2);
-        if let Some((_, error)) = self.editor.error.filter(|(failed, _)| *failed == field) {
-            content = content.push(text(date_error(l, error)).size(12).style(theme::error_text));
+        // The error of a date refused, else the warning of a date being
+        // typed that cannot exist.
+        if let Some(rejected) = rejected {
+            content = content.push(
+                text(date_error(l, rejected.error))
+                    .size(12)
+                    .style(theme::error_text),
+            );
+        } else if let Some(error) = draft.and_then(impossible_draft) {
+            content = content.push(
+                text(date_error(l, error))
+                    .size(12)
+                    .style(theme::warning_text),
+            );
         }
         content.into()
     }
@@ -2070,13 +2141,13 @@ mod tests {
         assert!(output.changes.is_empty());
         assert_eq!(editor.editing(), Some(Field::LastName));
         let output = editor.update(
-            EditorMessage::Input(Field::Profession, "Baker".into()),
+            EditorMessage::Input(Field::Professions, "Baker".into()),
             &record,
             lookup,
         );
         assert_eq!(output.changes, [Change::LastName("Corbel".into())]);
-        let output = editor.update(EditorMessage::Submit(Field::Profession), &record, lookup);
-        assert_eq!(output.changes, [Change::Profession("Baker".into())]);
+        let output = editor.update(EditorMessage::Submit(Field::Professions), &record, lookup);
+        assert_eq!(output.changes, [Change::Professions("Baker".into())]);
         assert_eq!(editor.editing(), None);
     }
 
@@ -2100,7 +2171,10 @@ mod tests {
         let output = editor.update(EditorMessage::Submit(field), &record, lookup);
         assert!(output.changes.is_empty());
         assert_eq!(editor.editing(), Some(field));
-        assert_eq!(editor.error, Some((field, DateInputError::Day)));
+        assert_eq!(
+            editor.rejected_of(field).map(|rejected| rejected.error),
+            Some(DateInputError::Day)
+        );
 
         // Choosing "between" waits for the end of the range.
         editor.update(EditorMessage::Input(field, "1850".into()), &record, lookup);
@@ -2127,9 +2201,184 @@ mod tests {
         );
 
         editor.update(EditorMessage::Input(field, "1850/".into()), &record, lookup);
-        let (change, error) = editor.finish(&record, lookup);
-        assert_eq!((change, error), (None, Some(DateInputError::Format)));
+        let (change, errors) = editor.finish(&record, lookup);
+        assert_eq!((change, errors), (None, vec![DateInputError::Format]));
         assert_eq!(editor.editing(), None);
+        assert!(!editor.has_rejected_dates());
+    }
+
+    #[test]
+    fn a_refused_date_stays_when_another_field_is_typed() {
+        let tree = FamilyTree::new("Test", Person::new(PersonId::from_raw(1)));
+        let names = NameIndex::new(&tree);
+        let lookup = Lookup {
+            tree: &tree,
+            draft: None,
+            names: &names,
+        };
+        let record = record();
+        let mut editor = Editor::new(&record);
+        let (birth, death) = (Field::Date(EventRef::Birth), Field::Date(EventRef::Death));
+        let refused = |editor: &Editor, field| {
+            editor.rejected_of(field).map(|rejected| {
+                (
+                    rejected.draft.mode,
+                    rejected.draft.text.clone(),
+                    rejected.error,
+                )
+            })
+        };
+        editor.update(
+            EditorMessage::Input(birth, "36/18/1998".into()),
+            &record,
+            lookup,
+        );
+        assert!(!editor.has_rejected_dates(), "not refused while typed");
+
+        // Typing in another field refuses the date, which stays.
+        let output = editor.update(
+            EditorMessage::Input(Field::LastName, "Corbel".into()),
+            &record,
+            lookup,
+        );
+        assert!(output.changes.is_empty());
+        assert_eq!(editor.editing(), Some(Field::LastName));
+        assert_eq!(
+            refused(&editor, birth),
+            Some((DateMode::Exact, "36/18/1998".into(), DateInputError::Month))
+        );
+        let output = editor.update(EditorMessage::Submit(Field::LastName), &record, lookup);
+        assert_eq!(output.changes, [Change::LastName("Corbel".into())]);
+        assert!(editor.has_rejected_dates());
+
+        // A second refused date.
+        editor.update(
+            EditorMessage::Input(death, "31/04/1990".into()),
+            &record,
+            lookup,
+        );
+        editor.update(EditorMessage::Submit(death), &record, lookup);
+        assert_eq!(editor.rejected.len(), 2);
+
+        // Back to the first one: it goes on from what was typed.
+        let output = editor.update(
+            EditorMessage::Mode(EventRef::Birth, DateMode::About),
+            &record,
+            lookup,
+        );
+        assert!(output.changes.is_empty());
+        assert_eq!(
+            refused(&editor, birth),
+            Some((DateMode::About, "36/18/1998".into(), DateInputError::Month))
+        );
+        editor.update(
+            EditorMessage::Input(birth, "16/08/1998".into()),
+            &record,
+            lookup,
+        );
+        assert!(editor.rejected_of(birth).is_none(), "typed again");
+        let output = editor.update(EditorMessage::Submit(birth), &record, lookup);
+        assert_eq!(
+            output.changes,
+            [Change::Date(
+                EventRef::Birth,
+                "ABT 1998-08-16".parse().unwrap()
+            )]
+        );
+
+        // The editor closes: the date still refused is reported.
+        let (change, errors) = editor.finish(&record, lookup);
+        assert_eq!((change, errors), (None, vec![DateInputError::Day]));
+        assert!(!editor.has_rejected_dates());
+    }
+
+    #[test]
+    fn a_refused_date_goes_with_its_event() {
+        let tree = FamilyTree::new("Test", Person::new(PersonId::from_raw(1)));
+        let names = NameIndex::new(&tree);
+        let lookup = Lookup {
+            tree: &tree,
+            draft: None,
+            names: &names,
+        };
+        let mut record = record();
+        let event = Event::new(
+            EventId::from_raw(7),
+            EventKind::Baptism,
+            geneiced_core::Participants::single(record.person.id),
+        );
+        record.events.push(event.clone());
+        let target = EventRef::Event(event.id);
+        let mut editor = Editor::new(&record);
+        editor.update(
+            EditorMessage::Input(Field::Date(target), "30/02/1850".into()),
+            &record,
+            lookup,
+        );
+        editor.update(EditorMessage::Submit(Field::Date(target)), &record, lookup);
+        editor.update(
+            EditorMessage::Input(Field::Professions, "Baker".into()),
+            &record,
+            lookup,
+        );
+        assert!(editor.has_rejected_dates());
+        // Removed elsewhere (undo...), then with the bin.
+        record.events.clear();
+        editor.refresh(&record);
+        assert!(!editor.has_rejected_dates());
+
+        record.events.push(event);
+        editor.update(
+            EditorMessage::Input(Field::Date(target), "30/02/1850".into()),
+            &record,
+            lookup,
+        );
+        editor.update(EditorMessage::Submit(Field::Date(target)), &record, lookup);
+        editor.update(
+            EditorMessage::Input(Field::Professions, "Baker".into()),
+            &record,
+            lookup,
+        );
+        let output = editor.update(EditorMessage::RemoveEvent(target), &record, lookup);
+        assert_eq!(
+            output.changes,
+            [
+                Change::Professions("Baker".into()),
+                Change::RemoveEvent(target)
+            ]
+        );
+        assert!(!editor.has_rejected_dates());
+    }
+
+    #[test]
+    fn impossible_dates_are_told_while_typed() {
+        let draft = |mode, text: &str, end: &str| {
+            let texts = Texts {
+                text: text.into(),
+                end: end.into(),
+                mode,
+            };
+            Draft::new(Field::Date(EventRef::Birth), texts)
+        };
+        let warned = |mode, text, end| impossible_draft(&draft(mode, text, end));
+        assert_eq!(
+            warned(DateMode::Exact, "36/18/1998", ""),
+            Some(DateInputError::Month)
+        );
+        assert_eq!(
+            warned(DateMode::Before, "29/02/1900", ""),
+            Some(DateInputError::Day)
+        );
+        // Still being typed, or another format: told when saved.
+        assert_eq!(warned(DateMode::Exact, "36/18/199", ""), None);
+        assert_eq!(warned(DateMode::Exact, "1850/", ""), None);
+        // The end of a range counts for ranges only.
+        assert_eq!(
+            warned(DateMode::Between, "1850", "31/04/1860"),
+            Some(DateInputError::Day)
+        );
+        assert_eq!(warned(DateMode::Exact, "1850", "31/04/1860"), None);
+        assert_eq!(warned(DateMode::Between, "1850", "1860"), None);
     }
 
     #[test]

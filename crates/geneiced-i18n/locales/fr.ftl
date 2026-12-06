@@ -122,6 +122,7 @@ tree-generations-all = Toutes
 tree-close-relatives = Famille proche
 tree-fit = Ajuster à l’écran
 tree-show-root = Personne racine
+tree-show-previous = Personne précédente
 tree-view-tree = Vue en arbre
 tree-view-fan = Éventail
 # Années de naissance et de décès dans une case de l’éventail, par exemple « 1850 – 1921 ».
@@ -544,7 +545,8 @@ kin-step-child = { $generations ->
 card-sosa = Sosa { $number }
 card-birth = ° { $date }
 card-death = † { $date }
-full-card-profession = Profession
+full-card-professions = Professions
+full-card-professions-placeholder = Séparées par des virgules
 full-card-parents = Parents
 full-card-partners = { $count ->
     [one] Conjoint
@@ -568,7 +570,7 @@ full-card-warnings = Alertes sur les données
 full-card-duplicates = Doublons possibles
 warning-death-before-birth = Le décès est daté avant la naissance.
 warning-event-before-birth = L’événement « { $event } » est daté avant la naissance.
-warning-event-after-death = L’événement « { $event } » est daté après le décès.
+warning-event-after-death = L’événement « { $event } » est daté de plus d’un mois après le décès.
 warning-born-after-child = Né(e) après son enfant { $name }.
 warning-parent-born-after = Son parent { $name } est né(e) après cette personne.
 warning-too-young-at-birth = Avait moins de { $age } ans à la naissance de son enfant { $name }.
@@ -707,6 +709,17 @@ settings-theme-light = Clair
 settings-theme-dark = Sombre
 settings-undo-history = Taille de l’historique d’annulation
 settings-undo-history-help = Nombre d’actions pouvant être annulées, de { $min } à { $max }.
+settings-warnings = Avertissements
+settings-warnings-help = Les avertissements signalent des dates impossibles ou peu vraisemblables, par une pastille orange sur les fiches, et sont comptés dans les statistiques. Décochez ceux dont vous ne voulez pas. Les avertissements d’import ne sont pas concernés : ignorez-les un par un.
+settings-warnings-tick-all = Tout cocher
+settings-warnings-untick-all = Tout décocher
+settings-warning-death-before-birth = Décès avant la naissance
+settings-warning-event-before-birth = Événement daté avant la naissance
+settings-warning-event-after-death = Événement daté de plus d’un mois après le décès
+settings-warning-parent-born-after-child = Parent né après son enfant
+settings-warning-parent-too-young = Parent trop jeune à la naissance de son enfant
+settings-warning-parent-too-old = Parent trop âgé à la naissance de son enfant
+settings-warning-parent-died-before-birth = Parent décédé plus d’un an avant la naissance de son enfant
 settings-parent-ages = Âge des parents
 settings-parent-youngest = Le plus jeune
 settings-parent-oldest = Le plus âgé
@@ -965,11 +978,12 @@ import-summary-open-report = Ouvrir le rapport
 notify-report-not-opened = Le rapport ne peut pas être ouvert : { $path }
 full-card-dismiss = Ignorer
 stats-import-warnings = Avertissements d’import
-stats-import-warnings-help = Valeurs que l’import a modifiées ou n’a pas pu lire, des plus proches de la personne racine aux plus éloignées. Cliquez sur un nom pour afficher la personne, puis vérifiez la valeur et ignorez l’avertissement depuis sa fiche.
+stats-import-warnings-help = Valeurs que l’import a modifiées ou n’a pas pu lire, des plus proches de la personne racine aux plus éloignées. Cliquez sur un nom pour afficher la personne et vérifier la valeur, puis ignorez l’avertissement avec sa croix ×.
 stats-import-warnings-count = { $count ->
     [one] { $value } avertissement d’import à vérifier
    *[other] { $value } avertissements d’import à vérifier
 }
+stats-import-warning-dismiss = Ignorer cet avertissement
 
 ## Échecs au démarrage, dans une boîte de message
 

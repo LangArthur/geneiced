@@ -261,7 +261,7 @@ impl<'a> Builder<'a> {
             married_name,
             nicknames,
             sex: sex(individual.sex),
-            profession: individual.profession.trim().to_owned(),
+            professions: split_list(&individual.profession),
             noble_title: (!title.is_empty()).then(|| title.to_owned()),
             picture: None,
             notes: notes.join("\n"),

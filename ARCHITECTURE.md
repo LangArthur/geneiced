@@ -68,7 +68,7 @@ After v1: **Heredis import** of `.heredis` databases of schema 713 (Heredis PC 2
 - Married name: optional, at most one.
 - Nicknames: zero or more.
 - Sex: male, female or unknown. Displayed as H / F / Inconnu in French and M / F / Unknown in English.
-- Profession: a single free-text field.
+- Professions: free texts, typed in one field separated by commas.
 - Nobility: whether the person is noble, and then their title of nobility (free text, possibly unknown).
 - Profile picture: optional. See [Pictures](#pictures).
 - Notes: plain text.
@@ -108,6 +108,7 @@ After v1: **Heredis import** of `.heredis` databases of schema 713 (Heredis PC 2
 - Unknown dates are displayed as "Unknown" ("Inconnu" in French).
 - Dates are displayed in the format of the selected language.
 - Vague dates must still be sortable in event lists.
+- A date typed in full that does not exist (for example 36/18/1998) is pointed out while it is typed. A date that cannot be saved stays in its field with its error until it is corrected, even when other fields are edited; if the card closes first, the user is told it was not saved.
 
 ## Places
 
@@ -129,11 +130,12 @@ After v1: **Heredis import** of `.heredis` databases of schema 713 (Heredis PC 2
 
 - Impossible or suspicious data is flagged with a warning but never blocked (except cycles, see [Relationships](#relationships)). Initial checks:
   - death before birth;
-  - an event dated before birth or after death;
+  - an event dated before birth, or more than a month after death (events close to the death, such as a burial, are expected);
   - a parent born after their child;
   - a parent younger than 10 or older than 80 at the birth of their child (both ages can be changed in the settings);
   - a parent who died more than a year before the birth of their child.
 - The checks between a parent and a child flag both of them. Vague dates are flagged only when the data cannot be right.
+- Each of these checks can be turned off in the settings; all are on by default. Import warnings cannot be turned off: each is dismissed on its own.
 - Warnings show as an icon on the summary card, with details in the full card.
 - Suspected duplicates are highlighted, and the user decides what to do with them (for example merge them, or mark them as distinct persons).
 - Two persons are suspected duplicates when they have the same first names, the same last name, the same birth date and the same death date.
@@ -199,7 +201,7 @@ Import and Settings are available even when no tree is open.
 - Language: English or French.
 - Theme: light or dark. Defaults to the operating system's theme when it can be detected, otherwise light.
 - Undo history size (default 20).
-- Ages of parents: the youngest (default 10) and oldest (default 80) ages a parent is expected to have at the birth of their child.
+- Warnings: a tick per kind of data warning (see [Data quality](#data-quality)), all ticked by default, with buttons ticking or unticking them all, then the ages of parents: the youngest (default 10) and oldest (default 80) ages a parent is expected to have at the birth of their child.
 - Updates: check for a new version when Geneiced starts (on by default; see [Update check](#update-check)).
 
 ## Notifications
@@ -341,7 +343,7 @@ Each person in the tree is shown as a summary card with:
 - "Choose a file…" opens the system's open dialog; the chosen file is checked, then the name of the new tree is proposed (the file's name without its extension) and can be changed before Import.
 - The root person is Heredis' root person (de cujus). Heredis types other than births, baptisms, deaths and marriages become custom types with their French names; the fields Geneiced has no place for, and the roles of the persons linked to an event, become labelled lines of the event's description, in the language of the application.
 - Dates are converted to the Gregorian calendar (Julian dates with a day, French republican dates) or to the closest kind of date (calculated, estimated and interpreted dates, periods). A date that cannot be read is left unknown.
-- Every value the import could not read or had to change gets an **import warning**, kept with the tree with the original value: it shows like the data warnings (the orange badge on the card, a line in the warning box of the full card) and goes away when the value is changed, when its record is deleted, or with its Dismiss button (undoable). The statistics page lists all of them, closest to the root person first, each name opening the person.
+- Every value the import could not read or had to change gets an **import warning**, kept with the tree with the original value: it shows like the data warnings (the orange badge on the card, a line in the warning box of the full card) and goes away when the value is changed, when its record is deleted, or with its Dismiss button (undoable). The statistics page lists all of them, closest to the root person first, each name opening the person and each warning ending with a "×" that dismisses it (undoable).
 - Nothing is lost: a copy of the Heredis file and a plain-text report are kept in the tree's folder. The report, written in the language of the application, lists the values changed or not understood and everything not imported, by person, then the details of places and the rest. It is a snapshot: it does not follow later edits.
 - After the import, a summary dialog gives the number of persons of the family tree and of outside persons, events, places, pictures, import warnings and things not imported, with "Open the report", which opens the report with the system's default application.
 
@@ -421,10 +423,11 @@ Use of each colour:
 ## Versions and releases
 
 - The version is the workspace's, in `Cargo.toml`, following semantic versioning. Versions 0.x are betas; 0.1.0 is the first one.
-- A release is made by pushing a tag `vX.Y.Z` on `master`, matching the version. A GitHub Actions workflow then runs the tests, builds the program and its installer, and publishes a GitHub release with the installer and the release notes. The workflow refuses a tag that does not match the version.
-- The release notes are the version's section of `CHANGELOG.md`; a version without its section is refused.
+- A release is made by merging into `master` a pull request that raises the version. The CI of a pull request into `master` refuses a version that is not above the one of `master`, has no section in `CHANGELOG.md` or is already released.
+- Once merged, a GitHub Actions workflow runs the tests, builds the program and its installer, and publishes a GitHub release with the installer and the release notes. Publishing the release creates the tag `vX.Y.Z` on the commit built, so the tag only exists for a published release: a failed release is retried by running the workflow again. A push to `master` whose version is already released publishes nothing.
+- The release notes are the version's section of `CHANGELOG.md`.
 - Releases are normal GitHub releases, not pre-releases, so that the update check sees them.
-- When the packaging files change, or when it is started by hand, the workflow builds and tests the installer without publishing anything, so that packaging is checked before a release.
+- When the packaging files change on `dev`, or when it is started by hand, the workflow builds and tests the installer without publishing anything, so that packaging is checked before a release. These checks leave the tests to the CI of the pull requests.
 - The program and the installer are not code-signed for now: Windows SmartScreen warns on the first run of each new version ("More info", then "Run anyway"), and the release notes and the README say so.
 - No checksums file: GitHub shows the SHA-256 of every release file.
 
@@ -451,7 +454,7 @@ Use of each colour:
 ## Third-party licences
 
 - The third-party licences file lists every crate of the shipped program with its licence text. It is generated when a release is built and installed with the program.
-- CI checks the licences of every dependency against an allow list, and the dependencies against the RustSec advisories.
+- CI checks the licences of every dependency against an allow list, and the dependencies against the RustSec advisories. It also writes the third-party licences file, so that a dependency whose licence cannot be read is found before a release.
 
 ## Start-up failures
 
@@ -496,7 +499,7 @@ Use of each colour:
 
 ## Continuous integration
 
-- GitHub Actions run the build, `rustfmt`, `clippy`, the tests and the dependency checks (licences, advisories, sources) on every push to `master` and `dev` and on pull requests.
+- GitHub Actions run the build, `rustfmt`, `clippy`, the tests and the dependency checks (licences, advisories, sources) on pull requests, once per pull request: a newer push cancels the run of the previous one. A pull request that changes only Markdown files skips them.
 - The release workflow is described in [Versions and releases](#versions-and-releases).
 
 # Open questions

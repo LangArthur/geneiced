@@ -224,6 +224,12 @@ fn toolbar<'a>(page: &'a TreeView, l: &'a Localizer) -> Element<'a, Message> {
                 .padding([6, 12])
                 .style(button::secondary)
                 .on_press(Message::ShowRoot),
+        )
+        .push(
+            button(text(l.text(msg::TREE_SHOW_PREVIOUS)).size(14))
+                .padding([6, 12])
+                .style(button::secondary)
+                .on_press_maybe(page.has_previous().then_some(Message::ShowPrevious)),
         );
     container(bar)
         .padding([0, 12])
@@ -320,7 +326,7 @@ fn full_card<'a>(
 
     let info = card::CardInfo {
         sosa: open.node.and_then(|node| chart.sosa(node)),
-        warnings: geneiced_core::warnings::warnings_of(tree, open.person, page.warnings.ages()),
+        warnings: geneiced_core::warnings::warnings_of(tree, open.person, page.warnings.checks()),
         suspects: page.duplicates.suspects(tree, open.person),
     };
     let content = card::view(

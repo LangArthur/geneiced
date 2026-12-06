@@ -123,6 +123,7 @@ tree-generations-all = All
 tree-close-relatives = Close relatives
 tree-fit = Fit to screen
 tree-show-root = Root person
+tree-show-previous = Previous person
 tree-view-tree = Tree view
 tree-view-fan = Fan chart
 # Birth and death years in a fan chart cell, for example "1850 – 1921".
@@ -525,7 +526,8 @@ kin-step-child = { $generations ->
 card-sosa = Sosa { $number }
 card-birth = b. { $date }
 card-death = d. { $date }
-full-card-profession = Profession
+full-card-professions = Professions
+full-card-professions-placeholder = Separated by commas
 full-card-parents = Parents
 full-card-partners = { $count ->
     [one] Partner
@@ -549,7 +551,7 @@ full-card-warnings = Data warnings
 full-card-duplicates = Possible duplicates
 warning-death-before-birth = The death is dated before the birth.
 warning-event-before-birth = The event “{ $event }” is dated before the birth.
-warning-event-after-death = The event “{ $event }” is dated after the death.
+warning-event-after-death = The event “{ $event }” is dated more than a month after the death.
 warning-born-after-child = Born after their child { $name }.
 warning-parent-born-after = Their parent { $name } was born after them.
 warning-too-young-at-birth = Younger than { $age } at the birth of their child { $name }.
@@ -688,6 +690,17 @@ settings-theme-light = Light
 settings-theme-dark = Dark
 settings-undo-history = Undo history size
 settings-undo-history-help = Number of actions that can be undone, from { $min } to { $max }.
+settings-warnings = Warnings
+settings-warnings-help = Data warnings point out impossible or unlikely dates, with an orange badge on the cards, and are counted in the statistics. Untick those you do not want. Import warnings are not concerned: dismiss them one by one.
+settings-warnings-tick-all = Tick all
+settings-warnings-untick-all = Untick all
+settings-warning-death-before-birth = Death before birth
+settings-warning-event-before-birth = Event dated before birth
+settings-warning-event-after-death = Event dated more than a month after death
+settings-warning-parent-born-after-child = Parent born after their child
+settings-warning-parent-too-young = Parent too young at the birth of their child
+settings-warning-parent-too-old = Parent too old at the birth of their child
+settings-warning-parent-died-before-birth = Parent dead more than a year before the birth of their child
 settings-parent-ages = Ages of parents
 settings-parent-youngest = Youngest
 settings-parent-oldest = Oldest
@@ -940,11 +953,12 @@ import-summary-open-report = Open the report
 notify-report-not-opened = The report cannot be opened: { $path }
 full-card-dismiss = Dismiss
 stats-import-warnings = Import warnings
-stats-import-warnings-help = Values the import changed or could not read, closest to the root person first. Click a name to show the person, then check the value and dismiss the warning from their card.
+stats-import-warnings-help = Values the import changed or could not read, closest to the root person first. Click a name to show the person and check the value, then dismiss the warning with its ×.
 stats-import-warnings-count = { $count ->
     [one] { $value } import warning to check
    *[other] { $value } import warnings to check
 }
+stats-import-warning-dismiss = Dismiss this warning
 
 ## Start-up failures, in a message box
 
