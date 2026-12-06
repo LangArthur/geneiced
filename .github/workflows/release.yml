@@ -1,27 +1,20 @@
 name: Release
 
-# A tag vX.Y.Z on master publishes the release of that version: the tests,
-# the program, its third-party licences and the Windows installer, then a
-# GitHub release with the installer and the notes of CHANGELOG.md.
+# Merging into master a pull request that raises the version (the CI checks
+# it) publishes the release of that version: the tests, the program, its
+# third-party licences and the Windows installer, then a GitHub release
+# with the installer and the notes of CHANGELOG.md, which creates the tag
+# vX.Y.Z on the commit built. A failed release is retried by re-running it:
+# the tag only exists once the release is published.
 #
 # The same build, without the tests (the CI of the pull requests runs them)
 # and without publishing anything, checks the packaging when its files
-# change on master or dev, and can be started by hand. Dependency changes
-# do not start it: the CI writes the third-party licences on its own.
+# change on dev, and can be started by hand. Dependency changes do not
+# start it: the CI writes the third-party licences on its own.
 
 on:
   push:
-    tags: ["v*"]
     branches: [master, dev]
-    # Not evaluated for tags.
-    paths:
-      - .cargo/config.toml
-      - .github/release-notes.md
-      - .github/workflows/release.yml
-      - about.hbs
-      - about.toml
-      - crates/geneiced/build.rs
-      - installer/**
   workflow_dispatch:
 
 permissions:
@@ -35,69 +28,77 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  plan:
+    name: Release or packaging check
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+      # release: master has a version not released yet; check: packaging
+      # files changed on dev, or a manual run; none: nothing to do.
+      mode: ${{ steps.plan.outputs.mode }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The commits of the push, to list the files it changed.
+          fetch-depth: 0
+      - id: plan
+        env:
+          EVENT: ${{ github.event_name }}
+          BRANCH: ${{ github.ref_name }}
+          BEFORE: ${{ github.event.before }}
+          PACKAGING: '^(\.cargo/config\.toml|\.github/release-notes\.md|\.github/scripts/release\.py|\.github/workflows/release\.yml|about\.hbs|about\.toml|crates/geneiced/build\.rs)$|^installer/'
+        run: |
+          version=$(python3 .github/scripts/release.py version)
+          mode=none
+          if [ "$EVENT" = workflow_dispatch ]; then
+            mode=check
+          elif [ "$BRANCH" = master ]; then
+            if [ "$(python3 .github/scripts/release.py tag-exists "$version")" = false ]; then
+              mode=release
+            fi
+          elif ! git cat-file -e "$BEFORE^{commit}" 2>/dev/null \
+            || git diff --name-only "$BEFORE" "$GITHUB_SHA" | grep -qE "$PACKAGING"; then
+            mode=check
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "mode=$mode" >> "$GITHUB_OUTPUT"
+          echo "Version $version: $mode"
+
   windows:
     name: Windows program and installer
+    needs: plan
+    if: needs.plan.outputs.mode != 'none'
     runs-on: windows-latest
     defaults:
       run:
         shell: pwsh
-    outputs:
-      version: ${{ steps.version.outputs.version }}
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
     steps:
       - uses: actions/checkout@v4
-        with:
-          # The whole history, to check that a tag is on master.
-          fetch-depth: 0
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-
-      - name: Version
-        id: version
-        env:
-          REF_TYPE: ${{ github.ref_type }}
-          REF_NAME: ${{ github.ref_name }}
-        run: |
-          $metadata = cargo metadata --format-version 1 --no-deps --locked | ConvertFrom-Json
-          $version = ($metadata.packages | Where-Object name -eq 'geneiced').version
-          if ($version -notmatch '^\d+\.\d+\.\d+$') {
-            throw "The version $version is not of the form X.Y.Z."
-          }
-          if ($env:REF_TYPE -eq 'tag') {
-            if ($env:REF_NAME -ne "v$version") {
-              throw "The tag $env:REF_NAME does not match the version $version of Cargo.toml."
-            }
-            git merge-base --is-ancestor $env:GITHUB_SHA origin/master
-            if ($LASTEXITCODE -ne 0) { throw "The tag $env:REF_NAME is not on master." }
-          }
-          "version=$version" >> $env:GITHUB_OUTPUT
-          Write-Host "Version $version"
+      # release.py needs Python 3.11 or later (tomllib).
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
 
       - name: Release notes
-        env:
-          VERSION: ${{ steps.version.outputs.version }}
         run: |
-          $changelog = Get-Content CHANGELOG.md -Raw -Encoding utf8
-          $pattern = "(?ms)^## $([regex]::Escape($env:VERSION))[ \t]*\r?\n(.*?)(?=^## |\z)"
-          $section = [regex]::Match($changelog, $pattern)
-          if (-not $section.Success -or -not $section.Groups[1].Value.Trim()) {
-            throw "CHANGELOG.md has no section for $env:VERSION."
-          }
-          $installing = (Get-Content .github/release-notes.md -Raw -Encoding utf8).Replace('{version}', $env:VERSION)
           New-Item -ItemType Directory -Force target/dist | Out-Null
-          Set-Content target/dist/release-notes.md -Encoding utf8 -Value ($section.Groups[1].Value.Trim() + "`n`n" + $installing.Trim())
+          python .github/scripts/release.py notes $env:VERSION target/dist/release-notes.md
+          if ($LASTEXITCODE -ne 0) { throw "The release notes cannot be written." }
 
       # RUSTFLAGS stays unset: .cargo/config.toml links the C runtime
       # statically. A release runs the tests once more on what it ships.
       - name: Test
-        if: github.ref_type == 'tag'
+        if: needs.plan.outputs.mode == 'release'
         run: cargo test --workspace --locked
 
       - name: Build
         run: cargo build --release --locked -p geneiced
 
       - name: Check the executable
-        env:
-          VERSION: ${{ steps.version.outputs.version }}
         run: |
           $exe = Get-Item target/release/geneiced.exe
           if ($exe.VersionInfo.ProductVersion -ne $env:VERSION) {
@@ -122,8 +123,6 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "cargo about failed." }
 
       - name: Installer
-        env:
-          VERSION: ${{ steps.version.outputs.version }}
         run: |
           $program = New-Item -ItemType Directory -Force target/program
           Copy-Item target/release/geneiced.exe $program
@@ -147,8 +146,6 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "The installer could not be built." }
 
       - name: Install and uninstall
-        env:
-          VERSION: ${{ steps.version.outputs.version }}
         run: |
           $setup = "target/dist/geneiced-$env:VERSION-setup.exe"
           $dir = Join-Path $env:RUNNER_TEMP 'Geneiced'
@@ -184,8 +181,8 @@ jobs:
 
   publish:
     name: GitHub release
-    needs: windows
-    if: github.ref_type == 'tag'
+    needs: [plan, windows]
+    if: needs.plan.outputs.mode == 'release'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -197,14 +194,14 @@ jobs:
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
-          VERSION: ${{ needs.windows.outputs.version }}
+          VERSION: ${{ needs.plan.outputs.version }}
         # A normal release, not a pre-release, so that the update check of
-        # the installed versions sees it.
+        # the installed versions sees it. Its tag vX.Y.Z is created on the
+        # commit built.
         run: |
-          gh release create "$TAG" "dist/geneiced-$VERSION-setup.exe" \
+          gh release create "v$VERSION" "dist/geneiced-$VERSION-setup.exe" \
             --repo "$GITHUB_REPOSITORY" \
-            --verify-tag \
+            --target "$GITHUB_SHA" \
             --latest \
             --title "Geneiced $VERSION" \
             --notes-file dist/release-notes.md

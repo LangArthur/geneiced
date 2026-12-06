@@ -421,10 +421,11 @@ Use of each colour:
 ## Versions and releases
 
 - The version is the workspace's, in `Cargo.toml`, following semantic versioning. Versions 0.x are betas; 0.1.0 is the first one.
-- A release is made by pushing a tag `vX.Y.Z` on `master`, matching the version. A GitHub Actions workflow then runs the tests, builds the program and its installer, and publishes a GitHub release with the installer and the release notes. The workflow refuses a tag that does not match the version.
-- The release notes are the version's section of `CHANGELOG.md`; a version without its section is refused.
+- A release is made by merging into `master` a pull request that raises the version. The CI of a pull request into `master` refuses a version that is not above the one of `master`, has no section in `CHANGELOG.md` or is already released.
+- Once merged, a GitHub Actions workflow runs the tests, builds the program and its installer, and publishes a GitHub release with the installer and the release notes. Publishing the release creates the tag `vX.Y.Z` on the commit built, so the tag only exists for a published release: a failed release is retried by running the workflow again. A push to `master` whose version is already released publishes nothing.
+- The release notes are the version's section of `CHANGELOG.md`.
 - Releases are normal GitHub releases, not pre-releases, so that the update check sees them.
-- When the packaging files change, or when it is started by hand, the workflow builds and tests the installer without publishing anything, so that packaging is checked before a release. These checks leave the tests to the CI of the pull requests.
+- When the packaging files change on `dev`, or when it is started by hand, the workflow builds and tests the installer without publishing anything, so that packaging is checked before a release. These checks leave the tests to the CI of the pull requests.
 - The program and the installer are not code-signed for now: Windows SmartScreen warns on the first run of each new version ("More info", then "Run anyway"), and the release notes and the README say so.
 - No checksums file: GitHub shows the SHA-256 of every release file.
 

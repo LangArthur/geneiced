@@ -3,7 +3,9 @@ name: CI
 # Pull requests only: their commits are tested once, as they would be
 # merged. A newer push to a pull request cancels the run of the previous
 # one, and a pull request changing only Markdown files skips the builds
-# (skipped jobs count as passed for required checks).
+# (skipped jobs count as passed for required checks). A pull request into
+# master must raise the version, since merging it publishes a release (see
+# release.yml).
 
 on:
   pull_request:
@@ -38,6 +40,18 @@ jobs:
             echo "Only Markdown files changed: nothing to build."
           fi
 
+  version:
+    name: New version
+    if: github.base_ref == 'master'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The merge commit of the pull request and master.
+          fetch-depth: 2
+      - name: A version above master's, with its changelog
+        run: python3 .github/scripts/release.py check-new-version HEAD^1
+
   check:
     name: Build, lint and test
     needs: changes
@@ -63,6 +77,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Release script tests
+        run: python3 -m unittest discover -s .github/scripts
       - uses: EmbarkStudios/cargo-deny-action@v2
         with:
           command: check

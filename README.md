@@ -76,17 +76,21 @@ GENEICED_LIBRARY=target/demo-library cargo run --release
 
 ## Releases
 
-A release is made by pushing a tag `vX.Y.Z` on `master`, matching the version
-of `Cargo.toml`, with a section `## X.Y.Z` in [CHANGELOG.md](CHANGELOG.md).
-The [release workflow](.github/workflows/release.yml) then runs the tests,
+A release is made by merging into `master` a pull request that raises the
+version of `Cargo.toml` and adds its section `## X.Y.Z` to
+[CHANGELOG.md](CHANGELOG.md); the CI of the pull request checks both. The
+[release workflow](.github/workflows/release.yml) then runs the tests,
 builds the program (C runtime linked statically, see
 [.cargo/config.toml](.cargo/config.toml)), its third-party licences
 ([cargo-about](https://github.com/EmbarkStudios/cargo-about), configured by
 `about.toml` and `about.hbs`) and the installer
 ([Inno Setup](https://jrsoftware.org/isinfo.php), `installer/geneiced.iss`),
 installs and uninstalls it, and publishes the GitHub release with the
-changelog section as its notes. Without a tag, the same workflow checks the
-packaging when its files change, and can be started by hand.
+changelog section as its notes, which creates the tag `vX.Y.Z`. If it fails,
+run it again: nothing is tagged before the release is published. The same
+workflow checks the packaging, without publishing, when its files change on
+`dev`, and can be started by hand. The version, changelog and notes logic is
+in [.github/scripts/release.py](.github/scripts/release.py), tested by CI.
 
 CI also checks the licences of the dependencies, the RustSec advisories and
 the sources of the crates with
