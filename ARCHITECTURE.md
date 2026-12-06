@@ -424,7 +424,7 @@ Use of each colour:
 - A release is made by pushing a tag `vX.Y.Z` on `master`, matching the version. A GitHub Actions workflow then runs the tests, builds the program and its installer, and publishes a GitHub release with the installer and the release notes. The workflow refuses a tag that does not match the version.
 - The release notes are the version's section of `CHANGELOG.md`; a version without its section is refused.
 - Releases are normal GitHub releases, not pre-releases, so that the update check sees them.
-- When the packaging files change, or when it is started by hand, the workflow builds and tests the installer without publishing anything, so that packaging is checked before a release.
+- When the packaging files change, or when it is started by hand, the workflow builds and tests the installer without publishing anything, so that packaging is checked before a release. These checks leave the tests to the CI of the pull requests.
 - The program and the installer are not code-signed for now: Windows SmartScreen warns on the first run of each new version ("More info", then "Run anyway"), and the release notes and the README say so.
 - No checksums file: GitHub shows the SHA-256 of every release file.
 
@@ -451,7 +451,7 @@ Use of each colour:
 ## Third-party licences
 
 - The third-party licences file lists every crate of the shipped program with its licence text. It is generated when a release is built and installed with the program.
-- CI checks the licences of every dependency against an allow list, and the dependencies against the RustSec advisories.
+- CI checks the licences of every dependency against an allow list, and the dependencies against the RustSec advisories. It also writes the third-party licences file, so that a dependency whose licence cannot be read is found before a release.
 
 ## Start-up failures
 
@@ -496,7 +496,7 @@ Use of each colour:
 
 ## Continuous integration
 
-- GitHub Actions run the build, `rustfmt`, `clippy`, the tests and the dependency checks (licences, advisories, sources) on every push to `master` and `dev` and on pull requests.
+- GitHub Actions run the build, `rustfmt`, `clippy`, the tests and the dependency checks (licences, advisories, sources) on pull requests, once per pull request: a newer push cancels the run of the previous one. A pull request that changes only Markdown files skips them.
 - The release workflow is described in [Versions and releases](#versions-and-releases).
 
 # Open questions

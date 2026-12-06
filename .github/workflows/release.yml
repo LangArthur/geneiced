@@ -4,8 +4,10 @@ name: Release
 # the program, its third-party licences and the Windows installer, then a
 # GitHub release with the installer and the notes of CHANGELOG.md.
 #
-# The same build, without publishing anything, checks the packaging when
-# its files change on master or dev, and can be started by hand.
+# The same build, without the tests (the CI of the pull requests runs them)
+# and without publishing anything, checks the packaging when its files
+# change on master or dev, and can be started by hand. Dependency changes
+# do not start it: the CI writes the third-party licences on its own.
 
 on:
   push:
@@ -18,8 +20,6 @@ on:
       - .github/workflows/release.yml
       - about.hbs
       - about.toml
-      - Cargo.lock
-      - CHANGELOG.md
       - crates/geneiced/build.rs
       - installer/**
   workflow_dispatch:
@@ -87,8 +87,9 @@ jobs:
           Set-Content target/dist/release-notes.md -Encoding utf8 -Value ($section.Groups[1].Value.Trim() + "`n`n" + $installing.Trim())
 
       # RUSTFLAGS stays unset: .cargo/config.toml links the C runtime
-      # statically.
+      # statically. A release runs the tests once more on what it ships.
       - name: Test
+        if: github.ref_type == 'tag'
         run: cargo test --workspace --locked
 
       - name: Build
