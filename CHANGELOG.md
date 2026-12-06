@@ -5,7 +5,8 @@ of its version: its text becomes the notes of the GitHub release.
 
 ## 0.2.0
 
-Better data warnings, which can now be turned off kind by kind.
+This update contains several utilities that was missing from the first
+release.
 
 - **Dates**: a date typed in full that does not exist, such as 36/18/1998,
   is pointed out while it is typed. A date that cannot be saved now stays in
