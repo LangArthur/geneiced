@@ -12,9 +12,14 @@
 //! choosing them when the marriage has none. The other persons of a baptism
 //! or a custom event can be linked to it, which shares it with them: they
 //! are then listed above the other persons, under "Shared with".
+//!
+//! Until a field is saved, Ctrl+Z and Ctrl+Y undo and redo the steps typed
+//! in it (see [`crate::text_history`]); once it shows its saved text again,
+//! they are for the tree.
 
 use std::collections::HashMap;
 use std::fmt;
+use std::time::Instant;
 
 use geneiced_core::date_input::{self, DateInputError, DateMode};
 use geneiced_core::search::fold;
@@ -34,6 +39,7 @@ use super::labels::BOLD;
 use crate::check::check;
 use crate::icons;
 use crate::select::select;
+use crate::text_history::{self, Edit, EditKind, TextHistory};
 use crate::theme;
 
 /// Place suggestions listed under a place being typed.
@@ -99,6 +105,13 @@ impl Field {
     /// partner).
     fn is_person_search(self) -> bool {
         matches!(self, Field::Person(_) | Field::Partner(_))
+    }
+
+    /// Whether the field is typed from scratch and closes once it is left
+    /// (the name of a new type, the search of a person), even with nothing
+    /// typed: its draft keeps it open.
+    fn closes_when_left(self) -> bool {
+        matches!(self, Field::NewType(_)) || self.is_person_search()
     }
 
     /// Identifier of the field's input.
@@ -357,18 +370,158 @@ fn suggestions(places: &[&Place], query: &str) -> Vec<Suggestion> {
     list
 }
 
-/// Text typed in a field and not saved yet.
+/// The texts of a field: for a date, its qualifier and dates.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct Draft {
-    field: Field,
+struct Texts {
     text: String,
     /// The second date of a range.
     end: String,
     mode: DateMode,
 }
 
+impl Texts {
+    /// The text of a field other than a date.
+    fn plain(text: String) -> Self {
+        Self {
+            text,
+            end: String::new(),
+            mode: DateMode::Exact,
+        }
+    }
+}
+
+/// Where the cursor of the field being typed is.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Caret {
+    /// In a one-line input, counted in graphemes like the cursor of iced's
+    /// text input; `end` for the second date of a range.
+    Line { end: bool, index: usize },
+    /// In a field of several lines.
+    Lines(text_editor::Cursor),
+}
+
+/// What Ctrl+Z or Ctrl+Y did in the field being typed.
+#[derive(Debug, Clone, PartialEq)]
+pub enum TypingStep {
+    /// A step of the typing was undone or redone. The cursor of a one-line
+    /// input is to be put back at the given place of the input.
+    Done(Option<(Id, usize)>),
+    /// The typing cannot be undone or redone further: nothing changed.
+    Exhausted,
+    /// No typing is left to undo or redo: the undo or redo is for the tree.
+    Tree,
+}
+
+/// Text typed in a field and not saved yet.
+#[derive(Debug, Clone)]
+struct Draft {
+    field: Field,
+    text: String,
+    /// The second date of a range.
+    end: String,
+    mode: DateMode,
+    /// The texts of the field when the typing started: there is nothing to
+    /// save while it shows them again.
+    saved: Texts,
+    /// Where the last edit left the cursor of a one-line input.
+    caret: Option<Caret>,
+    /// The states of the field before each step typed, and where its cursor
+    /// was, to undo and redo the typing until the field is saved.
+    history: TextHistory<(Texts, Caret), Caret>,
+}
+
+impl Draft {
+    fn new(field: Field, saved: Texts) -> Self {
+        Self {
+            field,
+            text: saved.text.clone(),
+            end: saved.end.clone(),
+            mode: saved.mode,
+            saved,
+            caret: None,
+            history: TextHistory::default(),
+        }
+    }
+
+    /// The texts of a one-line field.
+    fn texts(&self) -> Texts {
+        Texts {
+            text: self.text.clone(),
+            end: self.end.clone(),
+            mode: self.mode,
+        }
+    }
+
+    fn set_texts(&mut self, texts: Texts) {
+        self.text = texts.text;
+        self.end = texts.end;
+        self.mode = texts.mode;
+    }
+
+    /// Where the cursor of a one-line input is thought to be.
+    fn line_caret(&self) -> Caret {
+        self.caret.unwrap_or(Caret::Line {
+            end: false,
+            index: text_history::grapheme_count(&self.text),
+        })
+    }
+
+    /// Records an edit of a one-line input made at `now`, after which it
+    /// shows `text` (`end`: the second date of a range).
+    fn type_line(&mut self, end: bool, text: String, now: Instant) {
+        let shown = if end { &self.end } else { &self.text };
+        let hint = match self.caret {
+            Some(Caret::Line { end: input, index }) if input == end => Some(index),
+            _ => None,
+        };
+        if let Some(edit) = text_history::line_edit(shown, &text, hint) {
+            let caret = |index| Caret::Line { end, index };
+            let (start, after) = (caret(edit.start), caret(edit.end));
+            let before = (self.texts(), start);
+            let edit = Edit {
+                kind: edit.kind,
+                start,
+                end: after,
+            };
+            self.history.record(|| before, edit, now);
+            self.caret = Some(after);
+        }
+        if end {
+            self.end = text;
+        } else {
+            self.text = text;
+        }
+    }
+
+    /// Changes the qualifier of a date, a step of its own.
+    fn choose_mode(&mut self, mode: DateMode, now: Instant) {
+        if mode == self.mode {
+            return;
+        }
+        let start = self.line_caret();
+        // A range is completed in its second input.
+        let after = Caret::Line {
+            end: mode.is_range(),
+            index: text_history::grapheme_count(if mode.is_range() {
+                &self.end
+            } else {
+                &self.text
+            }),
+        };
+        let before = (self.texts(), start);
+        let edit = Edit {
+            kind: EditKind::Replacing,
+            start,
+            end: after,
+        };
+        self.history.record(|| before, edit, now);
+        self.caret = Some(after);
+        self.mode = mode;
+    }
+}
+
 /// A date that could not be saved: what was typed, and why.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 struct Rejected {
     draft: Draft,
     error: DateInputError,
@@ -585,6 +738,17 @@ impl Editor {
         record: &PersonRecord,
         lookup: Lookup<'_>,
     ) -> EditorOutput {
+        self.update_at(message, record, lookup, Instant::now())
+    }
+
+    /// [`Editor::update`] at `now`, which decides the steps of the typing.
+    fn update_at(
+        &mut self,
+        message: EditorMessage,
+        record: &PersonRecord,
+        lookup: Lookup<'_>,
+        now: Instant,
+    ) -> EditorOutput {
         let mut output = EditorOutput::default();
         match message {
             EditorMessage::Input(field, text) => {
@@ -593,7 +757,7 @@ impl Editor {
                     self.person_search = Some(field);
                 }
                 if let Some(draft) = &mut self.draft {
-                    draft.text = text;
+                    draft.type_line(false, text, now);
                 }
                 // A list that disappears under the pointer reports no exit.
                 if self
@@ -610,7 +774,7 @@ impl Editor {
                 let field = Field::Date(target);
                 self.switch_to(field, record, lookup, &mut output);
                 if let Some(draft) = &mut self.draft {
-                    draft.end = text;
+                    draft.type_line(true, text, now);
                 }
                 self.forget_rejected(field);
             }
@@ -658,7 +822,7 @@ impl Editor {
                 self.switch_to(field, record, lookup, &mut output);
                 self.forget_rejected(field);
                 let waiting_for_end = if let Some(draft) = &mut self.draft {
-                    draft.mode = mode;
+                    draft.choose_mode(mode, now);
                     mode.is_range() && draft.end.trim().is_empty() && !draft.text.trim().is_empty()
                 } else {
                     false
@@ -791,10 +955,36 @@ impl Editor {
                 if action.is_edit() {
                     self.switch_to(field, record, lookup, &mut output);
                 }
-                self.texts
+                let content = self
+                    .texts
                     .entry(field)
-                    .or_insert_with(|| text_editor::Content::with_text(&saved_text(record, field)))
-                    .perform(action);
+                    .or_insert_with(|| text_editor::Content::with_text(&saved_text(record, field)));
+                let kind = match &action {
+                    text_editor::Action::Edit(edit) => Some(lines_edit_kind(edit)),
+                    _ => None,
+                };
+                let draft = self.draft.as_mut().filter(|draft| draft.field == field);
+                if let (Some(kind), Some(draft)) = (kind, draft) {
+                    let cursor = content.cursor();
+                    let selected = cursor
+                        .selection
+                        .is_some_and(|selection| selection != cursor.position);
+                    let before = content.text();
+                    content.perform(action);
+                    if content.text() != before {
+                        let start = Caret::Lines(cursor);
+                        let edit = Edit {
+                            kind: if selected { EditKind::Replacing } else { kind },
+                            start,
+                            end: Caret::Lines(content.cursor()),
+                        };
+                        draft
+                            .history
+                            .record(|| (Texts::plain(before), start), edit, now);
+                    }
+                } else {
+                    content.perform(action);
+                }
             }
             EditorMessage::ChoosePicture => {
                 output.changes.extend(self.commit(record, lookup));
@@ -833,22 +1023,107 @@ impl Editor {
             return;
         }
         output.changes.extend(self.commit(record, lookup));
-        let (mode, text, end) = match (self.rejected_of(field), field) {
-            // A refused date comes back as it was typed.
-            (Some(Rejected { draft, .. }), _) => {
-                (draft.mode, draft.text.clone(), draft.end.clone())
+        let saved = match field {
+            Field::Date(target) => {
+                let (mode, text, end) = date_input::texts(&event_date(record, target));
+                Texts { text, end, mode }
             }
-            (None, Field::Date(target)) => date_input::texts(&event_date(record, target)),
-            (None, _) => (DateMode::Exact, String::new(), String::new()),
+            _ if field.is_multiline() => Texts::plain(self.text_of(field)),
+            _ => Texts::plain(shown_text(record, lookup, field)),
         };
-        self.draft = Some(Draft {
-            field,
-            text,
-            end,
-            mode,
+        self.draft = Some(match self.rejected_of(field) {
+            // A refused date comes back as it was typed, with its steps.
+            Some(Rejected { draft, .. }) => Draft {
+                saved,
+                ..draft.clone()
+            },
+            None => Draft::new(field, saved),
         });
         self.highlighted = 0;
         self.pointer_on_suggestions = None;
+    }
+
+    /// Undoes a step of the typing in the field being typed, or redoes a
+    /// step undone with `redo`. Once the field shows its saved text again
+    /// and has no step left, it holds no draft any more (except a field
+    /// that closes when left, whose empty draft keeps it open): the undo or
+    /// redo is for the tree, whose change the field then shows.
+    pub fn step_typing(
+        &mut self,
+        redo: bool,
+        record: &PersonRecord,
+        lookup: Lookup<'_>,
+    ) -> TypingStep {
+        let Some(draft) = &self.draft else {
+            return TypingStep::Tree;
+        };
+        let field = draft.field;
+        let current = self.typed_state(draft);
+        let Some(draft) = self.draft.as_mut() else {
+            return TypingStep::Tree;
+        };
+        let state = if redo {
+            draft.history.redo(current)
+        } else {
+            draft.history.undo(current)
+        };
+        let Some((texts, caret)) = state else {
+            if !self.is_unchanged() {
+                return TypingStep::Exhausted;
+            }
+            if !field.closes_when_left() {
+                self.draft = None;
+                // The field shows its saved date again.
+                self.forget_rejected(field);
+            }
+            return TypingStep::Tree;
+        };
+        let place = match caret {
+            Caret::Lines(cursor) => {
+                let mut content = text_editor::Content::with_text(&texts.text);
+                content.move_to(cursor);
+                self.texts.insert(field, content);
+                None
+            }
+            Caret::Line { end, index } => {
+                draft.set_texts(texts);
+                draft.caret = Some(caret);
+                Some((if end { field.end_id() } else { field.id() }, index))
+            }
+        };
+        self.highlighted = 0;
+        // Like typing, a step undone or redone replaces a refused date.
+        self.forget_rejected(field);
+        // A list that disappears under the pointer reports no exit.
+        if self
+            .draft
+            .as_ref()
+            .is_none_or(|draft| suggestion_count(draft, record, lookup) == 0)
+        {
+            self.pointer_on_suggestions = None;
+        }
+        TypingStep::Done(place)
+    }
+
+    /// The state of the field of `draft`, with where its cursor is.
+    fn typed_state(&self, draft: &Draft) -> (Texts, Caret) {
+        if draft.field.is_multiline() {
+            let content = self.texts.get(&draft.field).unwrap_or(&self.blank);
+            (Texts::plain(content.text()), Caret::Lines(content.cursor()))
+        } else {
+            (draft.texts(), draft.line_caret())
+        }
+    }
+
+    /// Whether the field being typed shows its saved texts again.
+    fn is_unchanged(&self) -> bool {
+        self.draft.as_ref().is_none_or(|draft| {
+            if draft.field.is_multiline() {
+                self.text_of(draft.field) == draft.saved.text
+            } else {
+                draft.texts() == draft.saved
+            }
+        })
     }
 
     /// The draft of `field`, when it is the field being typed.
@@ -909,11 +1184,7 @@ impl Editor {
                 }
             }
             Field::Place(target) => {
-                let current = record
-                    .event(target)
-                    .and_then(|event| event.place.as_ref())
-                    .map(|place| lookup.place_name(place))
-                    .unwrap_or_default();
+                let current = shown_text(record, lookup, draft.field);
                 if text.trim() == current.trim() {
                     return None;
                 }
@@ -1018,6 +1289,40 @@ fn saved_text(record: &PersonRecord, field: Field) -> String {
     }
 }
 
+/// The text a one-line field shows when it is not being typed.
+fn shown_text(record: &PersonRecord, lookup: Lookup<'_>, field: Field) -> String {
+    let person = &record.person;
+    match field {
+        Field::FirstNames => person.first_names.join(" "),
+        Field::LastName => person.last_name.clone(),
+        Field::MarriedName => person.married_name.clone().unwrap_or_default(),
+        Field::Nicknames => person.nicknames.join(", "),
+        Field::Professions => person.professions.join(", "),
+        Field::Title => person.noble_title.clone().unwrap_or_default(),
+        Field::Date(target) => date_input::texts(&event_date(record, target)).1,
+        Field::Place(target) => record
+            .event(target)
+            .and_then(|event| event.place.as_ref())
+            .map(|place| lookup.place_name(place))
+            .unwrap_or_default(),
+        Field::Notes | Field::Description(_) | Field::Source(_) => saved_text(record, field),
+        // Typed from scratch.
+        Field::NewType(_) | Field::Person(_) | Field::Partner(_) => String::new(),
+    }
+}
+
+/// What an edit of a field of several lines does, when nothing is selected.
+fn lines_edit_kind(edit: &text_editor::Edit) -> EditKind {
+    match edit {
+        text_editor::Edit::Insert(_) => EditKind::Typing,
+        text_editor::Edit::Enter => EditKind::NewLine,
+        text_editor::Edit::Backspace | text_editor::Edit::Delete => EditKind::Deleting,
+        text_editor::Edit::Paste(_) | text_editor::Edit::Indent | text_editor::Edit::Unindent => {
+            EditKind::Replacing
+        }
+    }
+}
+
 /// `text` with its line endings written `\n`, whatever was pasted.
 fn one_line_ending(text: &str) -> String {
     text.replace("\r\n", "\n").replace('\r', "\n")
@@ -1085,15 +1390,11 @@ impl<'a> Fields<'a> {
             .filter(|draft| draft.field == field)
     }
 
-    fn input(
-        &self,
-        field: Field,
-        value: String,
-        placeholder: String,
-    ) -> Element<'a, EditorMessage> {
-        let shown = self
-            .draft_for(field)
-            .map_or(value, |draft| draft.text.clone());
+    fn input(&self, field: Field, placeholder: String) -> Element<'a, EditorMessage> {
+        let shown = self.draft_for(field).map_or_else(
+            || shown_text(self.record, self.lookup, field),
+            |draft| draft.text.clone(),
+        );
         text_input(&placeholder, &shown)
             .id(field.id())
             .on_input(move |text| EditorMessage::Input(field, text))
@@ -1109,10 +1410,9 @@ impl<'a> Fields<'a> {
         &self,
         title: String,
         field: Field,
-        value: String,
         placeholder: String,
     ) -> Element<'a, EditorMessage> {
-        column![label(title), self.input(field, value, placeholder)]
+        column![label(title), self.input(field, placeholder)]
             .spacing(2)
             .into()
     }
@@ -1141,14 +1441,12 @@ impl<'a> Fields<'a> {
             self.text_field(
                 l.text(msg::PERSON_LAST_NAME),
                 Field::LastName,
-                person.last_name.clone(),
                 String::new(),
             ),
             row![
                 self.text_field(
                     l.text(msg::PERSON_MARRIED_NAME),
                     Field::MarriedName,
-                    person.married_name.clone().unwrap_or_default(),
                     String::new(),
                 ),
                 column![label(l.text(msg::PERSON_SEX)), sex].spacing(2),
@@ -1157,19 +1455,16 @@ impl<'a> Fields<'a> {
             self.text_field(
                 l.text(msg::PERSON_FIRST_NAMES),
                 Field::FirstNames,
-                person.first_names.join(" "),
                 l.text(msg::PERSON_FIRST_NAMES_PLACEHOLDER),
             ),
             self.text_field(
                 l.text(msg::PERSON_NICKNAMES),
                 Field::Nicknames,
-                person.nicknames.join(", "),
                 l.text(msg::PERSON_NICKNAMES_PLACEHOLDER),
             ),
             self.text_field(
                 l.text(msg::FULL_CARD_PROFESSIONS),
                 Field::Professions,
-                person.professions.join(", "),
                 l.text(msg::FULL_CARD_PROFESSIONS_PLACEHOLDER),
             ),
             check(
@@ -1182,11 +1477,10 @@ impl<'a> Fields<'a> {
             .spacing(8),
         ]
         .spacing(8);
-        if let Some(title) = &person.noble_title {
+        if person.noble_title.is_some() {
             fields = fields.push(self.text_field(
                 l.text(msg::PERSON_TITLE),
                 Field::Title,
-                title.clone(),
                 String::new(),
             ));
         }
@@ -1267,15 +1561,9 @@ impl<'a> Fields<'a> {
     pub fn place(&self, target: EventRef) -> Element<'a, EditorMessage> {
         let l = self.l;
         let field = Field::Place(target);
-        let current = self
-            .record
-            .event(target)
-            .and_then(|event| event.place.as_ref())
-            .map(|place| self.lookup.place_name(place))
-            .unwrap_or_default();
         let mut content = column![
             label(l.text(msg::EVENT_FIELD_PLACE)),
-            self.input(field, current, l.text(msg::PLACE_PLACEHOLDER)),
+            self.input(field, l.text(msg::PLACE_PLACEHOLDER)),
         ]
         .spacing(2);
         if let Some(draft) = self.draft_for(field) {
@@ -1418,11 +1706,7 @@ impl<'a> Fields<'a> {
             return None;
         }
         let field = Field::NewType(target);
-        Some(self.input(
-            field,
-            String::new(),
-            self.l.text(msg::EVENT_TYPE_NAME_PLACEHOLDER),
-        ))
+        Some(self.input(field, self.l.text(msg::EVENT_TYPE_NAME_PLACEHOLDER)))
     }
 
     /// An event of the list, with all its fields.
@@ -1592,11 +1876,7 @@ impl<'a> Fields<'a> {
                 )
                 .into();
         }
-        content = content.push(self.input(
-            field,
-            String::new(),
-            l.text(msg::EVENT_PERSON_SEARCH_PLACEHOLDER),
-        ));
+        content = content.push(self.input(field, l.text(msg::EVENT_PERSON_SEARCH_PLACEHOLDER)));
         let query = self
             .draft_for(field)
             .map_or("", |draft| draft.text.as_str());
@@ -1698,11 +1978,7 @@ impl<'a> Fields<'a> {
                 .into();
         }
         let field = Field::Person(target);
-        content = content.push(self.input(
-            field,
-            String::new(),
-            l.text(msg::EVENT_PERSON_SEARCH_PLACEHOLDER),
-        ));
+        content = content.push(self.input(field, l.text(msg::EVENT_PERSON_SEARCH_PLACEHOLDER)));
         if let Some(draft) = self.draft_for(field) {
             let found = self.lookup.persons_for(self.record, target, &draft.text);
             if !found.is_empty() {
@@ -1795,6 +2071,8 @@ impl<'a> Fields<'a> {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use geneiced_core::{Person, PersonId};
 
     use super::*;
@@ -2074,11 +2352,13 @@ mod tests {
 
     #[test]
     fn impossible_dates_are_told_while_typed() {
-        let draft = |mode, text: &str, end: &str| Draft {
-            field: Field::Date(EventRef::Birth),
-            text: text.into(),
-            end: end.into(),
-            mode,
+        let draft = |mode, text: &str, end: &str| {
+            let texts = Texts {
+                text: text.into(),
+                end: end.into(),
+                mode,
+            };
+            Draft::new(Field::Date(EventRef::Birth), texts)
         };
         let warned = |mode, text, end| impossible_draft(&draft(mode, text, end));
         assert_eq!(
@@ -2230,5 +2510,220 @@ mod tests {
         assert!(!editor.texts.contains_key(&description));
         assert!(!editor.texts.contains_key(&typed));
         assert_eq!(editor.texts.len(), multiline_fields(&record).len());
+    }
+
+    /// The time `ms` milliseconds after `t0`.
+    fn after(t0: Instant, ms: u64) -> Instant {
+        t0 + Duration::from_millis(ms)
+    }
+
+    #[test]
+    fn typing_is_undone_by_steps_then_left_to_the_tree() {
+        let tree = FamilyTree::new("Test", Person::new(PersonId::from_raw(1)));
+        let names = NameIndex::new(&tree);
+        let lookup = Lookup {
+            tree: &tree,
+            draft: None,
+            names: &names,
+        };
+        let record = record();
+        let mut editor = Editor::new(&record);
+        let field = Field::LastName;
+        let t0 = Instant::now();
+        // Typed after the saved "Valbrume", with a pause before "rb".
+        for (text, ms) in [
+            ("Valbrume ", 0),
+            ("Valbrume C", 100),
+            ("Valbrume Co", 200),
+            ("Valbrume Cor", 1500),
+            ("Valbrume Corb", 1600),
+        ] {
+            let message = EditorMessage::Input(field, text.into());
+            let output = editor.update_at(message, &record, lookup, after(t0, ms));
+            assert!(output.changes.is_empty());
+        }
+        let step = |editor: &mut Editor, redo| editor.step_typing(redo, &record, lookup);
+        let shown = |editor: &Editor| editor.draft_of(field).map(|draft| draft.text.clone());
+
+        assert_eq!(
+            step(&mut editor, false),
+            TypingStep::Done(Some((field.id(), 11)))
+        );
+        assert_eq!(shown(&editor).as_deref(), Some("Valbrume Co"));
+        assert_eq!(
+            step(&mut editor, true),
+            TypingStep::Done(Some((field.id(), 13)))
+        );
+        assert_eq!(shown(&editor).as_deref(), Some("Valbrume Corb"));
+        // Nothing left to redo, and the text typed is still to be saved.
+        assert_eq!(step(&mut editor, true), TypingStep::Exhausted);
+        assert_eq!(
+            step(&mut editor, false),
+            TypingStep::Done(Some((field.id(), 11)))
+        );
+        assert_eq!(
+            step(&mut editor, false),
+            TypingStep::Done(Some((field.id(), 8)))
+        );
+        assert_eq!(shown(&editor).as_deref(), Some("Valbrume"));
+        assert_eq!(editor.editing(), Some(field));
+        // Back to the saved text: the next undo is for the tree, and the
+        // field has nothing to save.
+        assert_eq!(step(&mut editor, false), TypingStep::Tree);
+        assert_eq!(editor.editing(), None);
+        assert_eq!(editor.commit(&record, lookup), None);
+        assert_eq!(step(&mut editor, true), TypingStep::Tree);
+
+        // A field saved after an undo saves what is left.
+        let message = EditorMessage::Input(field, "Valbrume-".into());
+        editor.update_at(message, &record, lookup, after(t0, 5000));
+        let message = EditorMessage::Input(field, "Valbrume-Corbel".into());
+        editor.update_at(message, &record, lookup, after(t0, 5100));
+        assert_eq!(
+            step(&mut editor, false),
+            TypingStep::Done(Some((field.id(), 9)))
+        );
+        assert_eq!(
+            editor.commit(&record, lookup),
+            Some(Change::LastName("Valbrume-".into()))
+        );
+    }
+
+    #[test]
+    fn a_date_is_undone_with_its_qualifier_and_both_inputs() {
+        let tree = FamilyTree::new("Test", Person::new(PersonId::from_raw(1)));
+        let names = NameIndex::new(&tree);
+        let lookup = Lookup {
+            tree: &tree,
+            draft: None,
+            names: &names,
+        };
+        let record = record();
+        let mut editor = Editor::new(&record);
+        let field = Field::Date(EventRef::Birth);
+        let t0 = Instant::now();
+        let message = EditorMessage::Input(field, "1850".into());
+        editor.update_at(message, &record, lookup, t0);
+        let message = EditorMessage::Mode(EventRef::Birth, DateMode::Between);
+        let output = editor.update_at(message, &record, lookup, after(t0, 10));
+        assert_eq!(output.focus, Some(field.end_id()));
+        let message = EditorMessage::RangeEnd(EventRef::Birth, "1852".into());
+        editor.update_at(message, &record, lookup, after(t0, 20));
+
+        let mut step = || editor.step_typing(false, &record, lookup);
+        assert_eq!(step(), TypingStep::Done(Some((field.end_id(), 0))));
+        assert_eq!(step(), TypingStep::Done(Some((field.id(), 4))));
+        let draft = editor.draft_of(field).unwrap();
+        assert_eq!(
+            (draft.text.as_str(), draft.end.as_str(), draft.mode),
+            ("1850", "", DateMode::Exact)
+        );
+        let mut step = || editor.step_typing(false, &record, lookup);
+        assert_eq!(step(), TypingStep::Done(Some((field.id(), 0))));
+        assert_eq!(step(), TypingStep::Tree);
+        assert_eq!(editor.editing(), None);
+    }
+
+    #[test]
+    fn several_lines_are_undone_by_line_and_cursor() {
+        let tree = FamilyTree::new("Test", Person::new(PersonId::from_raw(1)));
+        let names = NameIndex::new(&tree);
+        let lookup = Lookup {
+            tree: &tree,
+            draft: None,
+            names: &names,
+        };
+        let record = record();
+        let mut editor = Editor::new(&record);
+        let field = Field::Description(EventRef::Birth);
+        let t0 = Instant::now();
+        for (action, ms) in [
+            (text_editor::Edit::Insert('a'), 0),
+            (text_editor::Edit::Insert('b'), 100),
+            (text_editor::Edit::Enter, 200),
+            (text_editor::Edit::Insert('c'), 300),
+        ] {
+            editor.update_at(edit(field, action), &record, lookup, after(t0, ms));
+        }
+        assert_eq!(editor.text_of(field), "ab\nc");
+        let cursor = |editor: &Editor| {
+            let position = editor.texts[&field].cursor().position;
+            (position.line, position.column)
+        };
+
+        let mut step = |redo| editor.step_typing(redo, &record, lookup);
+        assert_eq!(step(false), TypingStep::Done(None));
+        assert_eq!(editor.text_of(field), "ab");
+        assert_eq!(cursor(&editor), (0, 2));
+        let mut step = |redo| editor.step_typing(redo, &record, lookup);
+        assert_eq!(step(true), TypingStep::Done(None));
+        assert_eq!(editor.text_of(field), "ab\nc");
+        assert_eq!(cursor(&editor), (1, 1));
+        let mut step = |redo| editor.step_typing(redo, &record, lookup);
+        assert_eq!(step(false), TypingStep::Done(None));
+        assert_eq!(step(false), TypingStep::Done(None));
+        assert_eq!(editor.text_of(field), "");
+        let mut step = |redo| editor.step_typing(redo, &record, lookup);
+        assert_eq!(step(false), TypingStep::Tree);
+        assert_eq!(editor.editing(), None);
+
+        // Typing over a selection is a step of its own.
+        editor.update_at(
+            edit(field, text_editor::Edit::Insert('x')),
+            &record,
+            lookup,
+            t0,
+        );
+        let select = text_editor::Action::SelectAll;
+        editor.update_at(EditorMessage::Text(field, select), &record, lookup, t0);
+        let typed_over = text_editor::Edit::Insert('y');
+        editor.update_at(edit(field, typed_over), &record, lookup, after(t0, 10));
+        assert_eq!(editor.text_of(field), "y");
+        assert_eq!(
+            editor.step_typing(false, &record, lookup),
+            TypingStep::Done(None)
+        );
+        assert_eq!(editor.text_of(field), "x");
+    }
+
+    #[test]
+    fn undone_searches_and_type_names_stay_open_until_left() {
+        let tree = FamilyTree::new("Test", Person::new(PersonId::from_raw(1)));
+        let names = NameIndex::new(&tree);
+        let lookup = Lookup {
+            tree: &tree,
+            draft: None,
+            names: &names,
+        };
+        let record = record();
+        let mut editor = Editor::new(&record);
+        let field = Field::Person(EventRef::Birth);
+        let t0 = Instant::now();
+        let message = EditorMessage::OpenPersonSearch(EventRef::Birth);
+        editor.update_at(message, &record, lookup, t0);
+        let message = EditorMessage::Input(field, "Od".into());
+        editor.update_at(message, &record, lookup, after(t0, 10));
+        let mut step = || editor.step_typing(false, &record, lookup);
+        assert_eq!(step(), TypingStep::Done(Some((field.id(), 0))));
+        assert_eq!(step(), TypingStep::Tree);
+        // Its empty query is its draft: leaving it closes it.
+        assert_eq!(editor.editing(), Some(field));
+        assert_eq!(editor.person_search, Some(field));
+        assert_eq!(editor.commit(&record, lookup), None);
+        assert_eq!(editor.person_search, None);
+
+        // So does the name of a new event type.
+        let field = Field::NewType(None);
+        let message = EditorMessage::Type(None, TypeChoice::Other);
+        editor.update_at(message, &record, lookup, after(t0, 20));
+        let message = EditorMessage::Input(field, "Census".into());
+        editor.update_at(message, &record, lookup, after(t0, 30));
+        let mut step = || editor.step_typing(false, &record, lookup);
+        assert_eq!(step(), TypingStep::Done(Some((field.id(), 0))));
+        assert_eq!(step(), TypingStep::Tree);
+        assert_eq!(editor.editing(), Some(field));
+        assert_eq!(editor.naming_type, Some(None));
+        assert_eq!(editor.commit(&record, lookup), None);
+        assert_eq!(editor.naming_type, None);
     }
 }

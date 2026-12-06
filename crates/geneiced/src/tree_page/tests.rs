@@ -474,6 +474,51 @@ fn input(field: Field, text: &str) -> Message {
 }
 
 #[test]
+fn the_typing_of_a_form_is_undone_in_its_field() {
+    let mut fixture = Fixture::new();
+    fixture.send(Message::AddParent(id(2)));
+    fixture.send(input(Field::FirstNames, "Jean"));
+    let (step, _) = fixture.view.step_typing(false, &fixture.document);
+    assert_eq!(step, TypingStep::Done(Some((Field::FirstNames.id(), 0))));
+    let form = fixture.view.form.as_ref().unwrap();
+    assert_eq!(form.editor.editing(), Some(Field::FirstNames));
+    // Nothing is left to undo in the field: the undo is for the tree, which
+    // the application refuses while the form is open.
+    let (step, _) = fixture.view.step_typing(false, &fixture.document);
+    assert_eq!(step, TypingStep::Tree);
+    fixture.send(Message::SaveForm);
+    let father = fixture.tree().parents(id(2)).first.unwrap();
+    assert!(
+        fixture
+            .tree()
+            .person(father)
+            .unwrap()
+            .first_names
+            .is_empty()
+    );
+}
+
+#[test]
+fn the_typing_of_a_full_card_is_undone_before_it_is_saved() {
+    let mut fixture = Fixture::new();
+    fixture.open_card(2);
+    fixture.send(input(Field::Profession, "Miller"));
+    let (step, _) = fixture.view.step_typing(true, &fixture.document);
+    assert_eq!(step, TypingStep::Exhausted);
+    let (step, _) = fixture.view.step_typing(false, &fixture.document);
+    assert_eq!(step, TypingStep::Done(Some((Field::Profession.id(), 0))));
+    let (step, _) = fixture.view.step_typing(false, &fixture.document);
+    assert_eq!(step, TypingStep::Tree);
+    // Nothing was saved, and leaving the card saves nothing.
+    let (closed, outcome) = fixture
+        .view
+        .escape(&mut fixture.document, &fixture.localizer);
+    assert!(closed);
+    assert!(outcome.applied.is_empty());
+    assert!(!fixture.document.history().can_undo());
+}
+
+#[test]
 fn the_context_menu_opens_the_add_parent_form() {
     let mut fixture = Fixture::new();
     let node = fixture.node_of(2);

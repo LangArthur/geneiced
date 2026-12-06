@@ -45,7 +45,7 @@ use geneiced_layout::{
 use geneiced_storage::{StorageError, pictures};
 use iced::{Size, Subscription, Task, Vector, time, window};
 
-pub use editor::{EditorMessage, Field};
+pub use editor::{EditorMessage, Field, TypingStep};
 pub use view::view;
 
 use editor::{Editor, EditorOutput, Lookup};
@@ -1244,6 +1244,41 @@ impl TreeView {
             (None, Some(card)) => card.editor.focus_check(on_result),
             (None, None) => Task::none(),
         }
+    }
+
+    /// Undoes a step of the typing in the field being typed in the open
+    /// person form or full card, or redoes one with `redo`. The task puts the
+    /// cursor back where the step was.
+    pub fn step_typing(&mut self, redo: bool, document: &Document) -> (TypingStep, Task<Message>) {
+        let step = match (&mut self.form, &mut self.card) {
+            (Some(form), _) => {
+                let lookup = Lookup {
+                    tree: document.tree(),
+                    draft: Some(&form.draft),
+                    names: &self.index,
+                };
+                form.editor.step_typing(redo, form.draft.record(), lookup)
+            }
+            (None, Some(card)) => {
+                let lookup = Lookup {
+                    tree: document.tree(),
+                    draft: None,
+                    names: &self.index,
+                };
+                card.editor.step_typing(redo, &card.record, lookup)
+            }
+            (None, None) => TypingStep::Tree,
+        };
+        let task = match &step {
+            TypingStep::Done(Some((input, index))) => {
+                // Focusing an input puts its cursor at the end.
+                iced::widget::operation::focus(input.clone()).chain(
+                    iced::widget::operation::move_cursor_to(input.clone(), *index),
+                )
+            }
+            _ => Task::none(),
+        };
+        (step, task)
     }
 
     /// Saves the field being typed, for example before the focus moves.

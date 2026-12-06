@@ -3,17 +3,6 @@
 The changes of each version of Geneiced. A release is made from the section
 of its version: its text becomes the notes of the GitHub release.
 
-## Unreleased
-
-- **Family tree**: a "Previous person" button next to "Root person" selects
-  again the persons selected before, one after the other.
-- **New child**: a new child takes their father's last name by default.
-- **Cards**: the cards of the family tree, the fan chart and the outside
-  persons show the last name with the first of the first names only.
-- **Professions**: a person can have several professions, typed separated by
-  commas. They are counted one by one in the statistics and exported as one
-  GEDCOM `OCCU` each.
-
 ## 0.2.0
 
 Better data warnings, which can now be turned off kind by kind.
@@ -28,6 +17,19 @@ Better data warnings, which can now be turned off kind by kind.
   "×".
 - **Settings**: a Warnings section turns each kind of data warning on or
   off, or all of them at once; the ages of parents are part of it.
+- **Family tree**: a "Previous person" button next to "Root person" selects
+  again the persons selected before, one after the other.
+- **New child**: a new child takes their father's last name by default.
+- **Cards**: the cards of the family tree, the fan chart and the outside
+  persons show the last name with the first of the first names only.
+- **Professions**: a person can have several professions, typed separated by
+  commas. They are counted one by one in the statistics and exported as one
+  GEDCOM `OCCU` each.
+- **Undo while typing**: in a full card or a person form, Ctrl+Z and Ctrl+Y
+  undo and redo what was typed in a field before it is saved, in steps
+  separated by pauses. Once the field shows its saved text again, they undo
+  and redo the changes of the tree as before. Ctrl+Z no longer undoes an
+  earlier change while a field is being typed.
 
 ## 0.1.0
 
