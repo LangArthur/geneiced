@@ -1648,7 +1648,7 @@ fn the_outside_list_is_searched_and_its_cards_link_to_the_tree() {
     let mut fixture = Fixture::new();
     let outside = fixture.document.new_person_id();
     fixture.apply(&[Operation::InsertPerson(Person {
-        first_names: vec!["Rozenn".into()],
+        first_names: vec!["Rozenn".into(), "Maela".into()],
         last_name: "Ardal".into(),
         ..Person::new(outside)
     })]);
@@ -1656,10 +1656,11 @@ fn the_outside_list_is_searched_and_its_cards_link_to_the_tree() {
         .view
         .set_section(Section::Outside, &mut fixture.document, &fixture.localizer);
     assert_eq!(fixture.view.outside_persons(fixture.tree()), [outside]);
-    // The gallery shows them as a card, which opens their full card.
+    // The gallery shows them as a card, with their first first name only,
+    // which opens their full card.
     let label = fixture.view.labels.get(outside).unwrap();
     assert_eq!(
-        (label.last_name.as_str(), label.first_names.as_str()),
+        (label.last_name.as_str(), label.first_name.as_str()),
         ("Ardal", "Rozenn")
     );
     let mut ui = iced_test::simulator(view(&fixture.view, fixture.tree(), &fixture.localizer));

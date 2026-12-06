@@ -139,6 +139,12 @@ impl Person {
         (!self.first_names.is_empty()).then(|| self.first_names.join(" "))
     }
 
+    /// The first of the first names, the one summary cards show, or `None`
+    /// when unknown.
+    pub fn first_name(&self) -> Option<&str> {
+        self.first_names.first().map(String::as_str)
+    }
+
     /// Last name, or `None` when unknown.
     pub fn surname(&self) -> Option<&str> {
         (!self.last_name.is_empty()).then_some(self.last_name.as_str())
@@ -164,6 +170,7 @@ mod tests {
         .normalized();
 
         assert_eq!(person.first_names, ["Jeanne", "Marie"]);
+        assert_eq!(person.first_name(), Some("Jeanne"));
         assert_eq!(person.last_name, "Dupont");
         assert_eq!(person.married_name, None);
         assert!(person.nicknames.is_empty());

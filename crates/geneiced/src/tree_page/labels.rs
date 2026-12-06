@@ -29,7 +29,8 @@ pub struct CardText {
     pub last_name: String,
     /// The last name in a larger font, shown alone when zoomed out.
     pub overview_name: String,
-    pub first_names: String,
+    /// The first of the first names.
+    pub first_name: String,
     pub birth: String,
     pub death: String,
     /// The thumbnail of the person's own picture.
@@ -101,8 +102,9 @@ impl Labels {
             let text = CardText {
                 overview_name: fit(last_name.clone(), width, metrics::OVERVIEW_NAME_SIZE, BOLD),
                 last_name: fit(last_name, width, metrics::NAME_SIZE, BOLD),
-                first_names: fit(
-                    person.given_names().unwrap_or_else(unknown),
+                // Only the first of the first names fits a summary card.
+                first_name: fit(
+                    person.first_name().map_or_else(unknown, str::to_owned),
                     width,
                     metrics::FIRST_NAMES_SIZE,
                     Font::DEFAULT,
