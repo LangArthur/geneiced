@@ -1196,7 +1196,7 @@ dependencies = [
 
 [[package]]
 name = "geneiced"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "embed-resource",
  "geneiced-core",
@@ -1221,7 +1221,7 @@ dependencies = [
 
 [[package]]
 name = "geneiced-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "thiserror 2.0.21",
  "tracing",
@@ -1230,7 +1230,7 @@ dependencies = [
 
 [[package]]
 name = "geneiced-gedcom"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "geneiced-core",
  "tempfile",
@@ -1241,7 +1241,7 @@ dependencies = [
 
 [[package]]
 name = "geneiced-heredis"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "geneiced-core",
  "geneiced-i18n",
@@ -1253,7 +1253,7 @@ dependencies = [
 
 [[package]]
 name = "geneiced-i18n"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "fluent-bundle",
  "geneiced-core",
@@ -1264,14 +1264,14 @@ dependencies = [
 
 [[package]]
 name = "geneiced-layout"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "geneiced-core",
 ]
 
 [[package]]
 name = "geneiced-storage"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "futures-channel",
  "futures-executor",
@@ -1286,7 +1286,7 @@ dependencies = [
 
 [[package]]
 name = "geneiced-update"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "semver",
  "serde",
