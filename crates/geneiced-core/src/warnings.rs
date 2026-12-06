@@ -2,7 +2,8 @@
 //!
 //! The checks are:
 //! - death before birth;
-//! - an event dated before birth or after death;
+//! - an event dated before birth, or more than a month after death (a
+//!   burial or a will may follow the death closely);
 //! - a parent born after their child;
 //! - a parent younger or older than [`ParentAges`] at the birth of their
 //!   child;
@@ -19,7 +20,7 @@
 use std::collections::HashSet;
 use std::ops::RangeInclusive;
 
-use crate::date::{Date, Qualifier, add_years};
+use crate::date::{Date, Qualifier, add_months, add_years};
 use crate::event::{Event, EventKind};
 use crate::families::touched_persons;
 use crate::id::{EventId, ImportWarningId, PersonId};
@@ -32,7 +33,8 @@ pub enum Warning {
     DeathBeforeBirth,
     /// The event is dated before the person's birth.
     EventBeforeBirth(EventId),
-    /// The event is dated after the person's death.
+    /// The event is dated more than [`MONTHS_AFTER_DEATH`] months after the
+    /// person's death.
     EventAfterDeath(EventId),
     /// The person was born after their child.
     BornAfterChild(PersonId),
@@ -66,6 +68,10 @@ pub enum Warning {
     /// person's picture or one of their events.
     Import(ImportWarningId),
 }
+
+/// How long after a death the person's events are expected (a burial, a
+/// will...) and not flagged, in months.
+pub const MONTHS_AFTER_DEATH: u32 = 1;
 
 /// The ages a parent is expected to have at the birth of their child: a
 /// parent certainly younger than [`youngest`](Self::youngest) or older than
@@ -150,6 +156,18 @@ fn older_than(birth: &Date, later: &Date, age: u32) -> bool {
     }
 }
 
+/// Whether `event` certainly happened more than [`MONTHS_AFTER_DEATH`]
+/// months after `death`: it starts after that time past the last day the
+/// death may be.
+fn long_after_death(death: &Date, event: &Date) -> bool {
+    match (period(death), period(event)) {
+        (Some((_, Some(died))), Some((Some(start), _))) => {
+            start > add_months(died, MONTHS_AFTER_DEATH)
+        }
+        _ => false,
+    }
+}
+
 /// Whether `death` was certainly more than a year before `birth`.
 fn more_than_a_year_before(death: &Date, birth: &Date) -> bool {
     match (period(death), period(birth)) {
@@ -221,7 +239,7 @@ pub fn warnings_of(tree: &FamilyTree, person: PersonId, ages: ParentAges) -> Vec
             warnings.push(Warning::EventBeforeBirth(event.id));
         }
         if let Some(death) = death
-            && before(&death.date, &event.date)
+            && long_after_death(&death.date, &event.date)
         {
             warnings.push(Warning::EventAfterDeath(event.id));
         }
@@ -452,6 +470,40 @@ mod tests {
         tree.apply_all(&update).unwrap();
         index.apply(&tree, &update);
         assert!(!index.has_warnings(id(2)));
+    }
+
+    /// Whether an event of 2 on `when` is flagged as after their death on
+    /// `death`.
+    fn after_death(death: &str, when: &str) -> bool {
+        let mut tree = tree();
+        let death = event(&mut tree, EventKind::Death, 2, death);
+        let later = event(&mut tree, EventKind::Baptism, 2, when);
+        let operations = [death, later.clone()].map(Operation::InsertEvent).to_vec();
+        tree.apply_all(&operations).unwrap();
+        let warnings = warnings_of(&tree, id(2), ParentAges::default());
+        assert!(warnings.len() <= 1, "{warnings:?}");
+        warnings == [Warning::EventAfterDeath(later.id)]
+    }
+
+    #[test]
+    fn events_within_a_month_of_the_death_are_not_flagged() {
+        // A month after the death, then a day more.
+        assert!(!after_death("1850-03-15", "1850-03-15"));
+        assert!(!after_death("1850-03-15", "1850-04-15"));
+        assert!(after_death("1850-03-15", "1850-04-16"));
+        // The month after is shorter: up to its last day.
+        assert!(!after_death("1850-01-31", "1850-02-28"));
+        assert!(after_death("1850-01-31", "1850-03-01"));
+        // Vague dates: flagged only when certainly more than a month after
+        // the last day the death may be.
+        assert!(!after_death("1850", "1851-01-31"));
+        assert!(after_death("1850", "1851-02"));
+        assert!(!after_death("1850-03", "1850-04"));
+        assert!(!after_death("ABT 1850", "1851-01"));
+        assert!(after_death("BEF 1850", "1850-02-01"));
+        assert!(!after_death("AFT 1850", "1900"));
+        assert!(!after_death("1850", "AFT 1850"));
+        assert!(after_death("1850", "AFT 1851-01-31"));
     }
 
     /// The warnings of 1 and of their father 2, born on `father` and dead on

@@ -3,6 +3,17 @@
 The changes of each version of Geneiced. A release is made from the section
 of its version: its text becomes the notes of the GitHub release.
 
+## Unreleased
+
+- **Dates**: a date typed in full that does not exist, such as 36/18/1998,
+  is pointed out while it is typed. A date that cannot be saved now stays in
+  its field with its error when another field is edited, instead of being
+  lost.
+- **Data warnings**: an event within a month after the death (a burial...)
+  is no longer flagged.
+- **Statistics**: each import warning of the list can be dismissed with its
+  "×".
+
 ## 0.1.0
 
 The first beta of Geneiced, for Windows 10 and 11 (64-bit), in English and

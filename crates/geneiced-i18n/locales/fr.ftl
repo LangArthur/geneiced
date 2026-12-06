@@ -568,7 +568,7 @@ full-card-warnings = Alertes sur les données
 full-card-duplicates = Doublons possibles
 warning-death-before-birth = Le décès est daté avant la naissance.
 warning-event-before-birth = L’événement « { $event } » est daté avant la naissance.
-warning-event-after-death = L’événement « { $event } » est daté après le décès.
+warning-event-after-death = L’événement « { $event } » est daté de plus d’un mois après le décès.
 warning-born-after-child = Né(e) après son enfant { $name }.
 warning-parent-born-after = Son parent { $name } est né(e) après cette personne.
 warning-too-young-at-birth = Avait moins de { $age } ans à la naissance de son enfant { $name }.
@@ -965,11 +965,12 @@ import-summary-open-report = Ouvrir le rapport
 notify-report-not-opened = Le rapport ne peut pas être ouvert : { $path }
 full-card-dismiss = Ignorer
 stats-import-warnings = Avertissements d’import
-stats-import-warnings-help = Valeurs que l’import a modifiées ou n’a pas pu lire, des plus proches de la personne racine aux plus éloignées. Cliquez sur un nom pour afficher la personne, puis vérifiez la valeur et ignorez l’avertissement depuis sa fiche.
+stats-import-warnings-help = Valeurs que l’import a modifiées ou n’a pas pu lire, des plus proches de la personne racine aux plus éloignées. Cliquez sur un nom pour afficher la personne et vérifier la valeur, puis ignorez l’avertissement avec sa croix ×.
 stats-import-warnings-count = { $count ->
     [one] { $value } avertissement d’import à vérifier
    *[other] { $value } avertissements d’import à vérifier
 }
+stats-import-warning-dismiss = Ignorer cet avertissement
 
 ## Échecs au démarrage, dans une boîte de message
 

@@ -344,6 +344,18 @@ pub fn add_years(day: i64, years: u32) -> i64 {
     days_from_civil(year, month, day_of_month)
 }
 
+/// The day number `months` months after the day number `day`, on the same
+/// day of the month, or on the last day of a month too short for it: one
+/// month after 31 January is 28 (or 29) February.
+pub fn add_months(day: i64, months: u32) -> i64 {
+    let (year, month, day_of_month) = civil_from_days(day);
+    let index = year * 12 + i64::from(month - 1) + i64::from(months);
+    let year = i32::try_from(index.div_euclid(12)).unwrap_or(i32::MAX);
+    // Within 1..=12 by construction.
+    let month = (index.rem_euclid(12) + 1) as u8;
+    days_from_civil(year, month, day_of_month.min(days_in_month(year, month)))
+}
+
 pub fn is_leap_year(year: i32) -> bool {
     (year % 4 == 0 && year % 100 != 0) || year % 400 == 0
 }
@@ -472,6 +484,23 @@ mod tests {
             add_years(days_from_civil(1999, 12, 31), 0),
             days_from_civil(1999, 12, 31)
         );
+    }
+
+    #[test]
+    fn months_are_added_on_the_calendar() {
+        let after = |(year, month, day), months| {
+            civil_from_days(add_months(days_from_civil(year, month, day), months))
+        };
+        assert_eq!(after((1850, 3, 15), 1), (1850, 4, 15));
+        assert_eq!(after((1850, 12, 20), 1), (1851, 1, 20));
+        assert_eq!(after((1850, 11, 30), 14), (1852, 1, 30));
+        assert_eq!(after((1850, 6, 1), 0), (1850, 6, 1));
+        // A month too short for the day: its last day.
+        assert_eq!(after((1850, 1, 31), 1), (1850, 2, 28));
+        assert_eq!(after((1852, 1, 31), 1), (1852, 2, 29));
+        assert_eq!(after((1850, 3, 31), 1), (1850, 4, 30));
+        // Before the common era too.
+        assert_eq!(after((-1, 12, 31), 2), (0, 2, 29));
     }
 
     #[test]

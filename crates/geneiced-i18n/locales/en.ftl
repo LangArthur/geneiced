@@ -549,7 +549,7 @@ full-card-warnings = Data warnings
 full-card-duplicates = Possible duplicates
 warning-death-before-birth = The death is dated before the birth.
 warning-event-before-birth = The event “{ $event }” is dated before the birth.
-warning-event-after-death = The event “{ $event }” is dated after the death.
+warning-event-after-death = The event “{ $event }” is dated more than a month after the death.
 warning-born-after-child = Born after their child { $name }.
 warning-parent-born-after = Their parent { $name } was born after them.
 warning-too-young-at-birth = Younger than { $age } at the birth of their child { $name }.
@@ -940,11 +940,12 @@ import-summary-open-report = Open the report
 notify-report-not-opened = The report cannot be opened: { $path }
 full-card-dismiss = Dismiss
 stats-import-warnings = Import warnings
-stats-import-warnings-help = Values the import changed or could not read, closest to the root person first. Click a name to show the person, then check the value and dismiss the warning from their card.
+stats-import-warnings-help = Values the import changed or could not read, closest to the root person first. Click a name to show the person and check the value, then dismiss the warning with its ×.
 stats-import-warnings-count = { $count ->
     [one] { $value } import warning to check
    *[other] { $value } import warnings to check
 }
+stats-import-warning-dismiss = Dismiss this warning
 
 ## Start-up failures, in a message box
 

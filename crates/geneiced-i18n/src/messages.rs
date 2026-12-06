@@ -537,6 +537,7 @@ pub mod msg {
         STATS_IMPORT_WARNINGS => "stats-import-warnings",
         STATS_IMPORT_WARNINGS_HELP => "stats-import-warnings-help",
         STATS_IMPORT_WARNINGS_COUNT => "stats-import-warnings-count",
+        STATS_IMPORT_WARNING_DISMISS => "stats-import-warning-dismiss",
         IMPORT_LINE_TITLE => "import-line-title",
         IMPORT_LINE_TIME => "import-line-time",
         IMPORT_LINE_PRECISE_PLACE => "import-line-precise-place",

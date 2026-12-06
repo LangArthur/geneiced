@@ -108,6 +108,7 @@ After v1: **Heredis import** of `.heredis` databases of schema 713 (Heredis PC 2
 - Unknown dates are displayed as "Unknown" ("Inconnu" in French).
 - Dates are displayed in the format of the selected language.
 - Vague dates must still be sortable in event lists.
+- A date typed in full that does not exist (for example 36/18/1998) is pointed out while it is typed. A date that cannot be saved stays in its field with its error until it is corrected, even when other fields are edited; if the card closes first, the user is told it was not saved.
 
 ## Places
 
@@ -129,7 +130,7 @@ After v1: **Heredis import** of `.heredis` databases of schema 713 (Heredis PC 2
 
 - Impossible or suspicious data is flagged with a warning but never blocked (except cycles, see [Relationships](#relationships)). Initial checks:
   - death before birth;
-  - an event dated before birth or after death;
+  - an event dated before birth, or more than a month after death (events close to the death, such as a burial, are expected);
   - a parent born after their child;
   - a parent younger than 10 or older than 80 at the birth of their child (both ages can be changed in the settings);
   - a parent who died more than a year before the birth of their child.
@@ -341,7 +342,7 @@ Each person in the tree is shown as a summary card with:
 - "Choose a file…" opens the system's open dialog; the chosen file is checked, then the name of the new tree is proposed (the file's name without its extension) and can be changed before Import.
 - The root person is Heredis' root person (de cujus). Heredis types other than births, baptisms, deaths and marriages become custom types with their French names; the fields Geneiced has no place for, and the roles of the persons linked to an event, become labelled lines of the event's description, in the language of the application.
 - Dates are converted to the Gregorian calendar (Julian dates with a day, French republican dates) or to the closest kind of date (calculated, estimated and interpreted dates, periods). A date that cannot be read is left unknown.
-- Every value the import could not read or had to change gets an **import warning**, kept with the tree with the original value: it shows like the data warnings (the orange badge on the card, a line in the warning box of the full card) and goes away when the value is changed, when its record is deleted, or with its Dismiss button (undoable). The statistics page lists all of them, closest to the root person first, each name opening the person.
+- Every value the import could not read or had to change gets an **import warning**, kept with the tree with the original value: it shows like the data warnings (the orange badge on the card, a line in the warning box of the full card) and goes away when the value is changed, when its record is deleted, or with its Dismiss button (undoable). The statistics page lists all of them, closest to the root person first, each name opening the person and each warning ending with a "×" that dismisses it (undoable).
 - Nothing is lost: a copy of the Heredis file and a plain-text report are kept in the tree's folder. The report, written in the language of the application, lists the values changed or not understood and everything not imported, by person, then the details of places and the rest. It is a snapshot: it does not follow later edits.
 - After the import, a summary dialog gives the number of persons of the family tree and of outside persons, events, places, pictures, import warnings and things not imported, with "Open the report", which opens the report with the system's default application.
 

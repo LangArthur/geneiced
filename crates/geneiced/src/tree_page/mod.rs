@@ -1566,8 +1566,8 @@ impl TreeView {
                 draft: None,
                 names: &self.index,
             };
-            let (change, error) = card.editor.finish(&card.record, lookup);
-            if let Some(error) = error {
+            let (change, errors) = card.editor.finish(&card.record, lookup);
+            for error in errors {
                 outcome.notices.push(Notice::Error(localizer.format(
                     msg::NOTIFY_DATE_NOT_SAVED,
                     &[("error", editor::date_error(localizer, error).into())],
@@ -1702,7 +1702,7 @@ impl TreeView {
             // The field typed last could not be applied: the form says why.
             return;
         }
-        if form.editor.editing().is_some() {
+        if form.editor.has_rejected_dates() {
             // An invalid date is still in its field.
             form.error = Some(localizer.text(msg::PARENT_FORM_FIX_ERRORS));
             return;

@@ -672,6 +672,11 @@ impl App {
             | Message::Kinship(kinship_page::Message::ShowPerson(person)) => {
                 self.show_person(person)
             }
+            Message::Statistics(statistics_page::Message::DismissImportWarning(id)) => {
+                // Dismissed by the family tree page, as from the full card:
+                // undoable, saved, and the card and badges follow.
+                self.handle(Message::Tree(tree_page::Message::DismissImportWarning(id)))
+            }
             Message::Statistics(message) => {
                 if let TreeState::Open(workspace) = &mut self.tree {
                     workspace.statistics.update(message);
@@ -2002,6 +2007,56 @@ mod tests {
             panic!("the tree should be open");
         };
         assert_eq!(workspace.view.selected_person(), father);
+    }
+
+    #[test]
+    fn import_warnings_are_dismissed_from_the_statistics_page() {
+        use geneiced_core::{ImportIssue, ImportSubject, ImportWarning, ImportWarningId};
+
+        let dir = tempfile::tempdir().unwrap();
+        let (mut app, library) = start(dir.path());
+        open_new_tree(&mut app, &library);
+        let TreeState::Open(workspace) = &mut app.tree else {
+            panic!("the tree should be open");
+        };
+        let warning = ImportWarning {
+            id: ImportWarningId::from_raw(1),
+            subject: ImportSubject::Picture(workspace.document.tree().root()),
+            issue: ImportIssue::PictureNotImported,
+            original: "C:/Photos/root.jpg".into(),
+        };
+        let applied = workspace
+            .document
+            .execute(Command::new(
+                CommandKind::EditPerson,
+                vec![Operation::InsertImportWarning(warning.clone())],
+            ))
+            .unwrap();
+        let _ = workspace.persist(&applied);
+        workspace.view.tree_changed(
+            workspace.document.tree(),
+            &applied.operations,
+            &app.localizer,
+        );
+        let _ = app.update(Message::Navigate(Page::Statistics));
+        let _ = app.update(Message::Statistics(
+            statistics_page::Message::ToggleImportWarnings,
+        ));
+        let text = "The picture could not be imported: C:/Photos/root.jpg";
+        assert!(shows(&app, text));
+
+        let _ = app.update(Message::Statistics(
+            statistics_page::Message::DismissImportWarning(warning.id),
+        ));
+        let TreeState::Open(workspace) = app.tree() else {
+            panic!("the tree should be open");
+        };
+        assert_eq!(workspace.document.tree().import_warning_count(), 0);
+        assert!(!shows(&app, "Import warnings"));
+
+        // Undoable like the Dismiss button of the full card.
+        let _ = app.update(Message::Shortcut(Shortcut::Undo));
+        assert!(shows(&app, text));
     }
 
     #[test]

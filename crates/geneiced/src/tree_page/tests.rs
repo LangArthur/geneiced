@@ -633,6 +633,75 @@ fn an_invalid_date_is_reported_when_the_card_closes() {
     );
 }
 
+#[test]
+fn an_impossible_date_is_told_while_typed_and_kept_until_corrected() {
+    let mut fixture = Fixture::new();
+    fixture.open_card(2);
+    let birth = Field::Date(EventRef::Birth);
+    fixture.send(input(birth, "36/18/199"));
+    assert!(
+        !shows(&fixture, "This month does not exist."),
+        "still typed"
+    );
+    fixture.send(input(birth, "36/18/1998"));
+    assert!(shows(&fixture, "This month does not exist."));
+
+    // Typing in another field refuses the date: its error stays.
+    let outcome = fixture.send(input(Field::Profession, "Baker"));
+    assert!(outcome.applied.is_empty());
+    assert!(card_editor(&fixture).has_rejected_dates());
+    assert!(shows(&fixture, "This month does not exist."));
+
+    // Closing the card saves the other field and tells the date was lost.
+    let outcome = fixture.send(Message::Pressed);
+    assert!(fixture.view.card.is_none());
+    assert_eq!(outcome.applied.len(), 1);
+    assert_eq!(fixture.tree().person(id(2)).unwrap().profession, "Baker");
+    assert_eq!(
+        outcome.notices,
+        [Notice::Error(
+            "A date was not saved. This month does not exist.".into()
+        )]
+    );
+    assert!(
+        fixture
+            .tree()
+            .unique_event(id(2), EventKind::Birth)
+            .is_none()
+    );
+}
+
+#[test]
+fn a_form_is_not_saved_while_a_date_is_refused() {
+    let mut fixture = Fixture::new();
+    fixture.send(Message::AddParent(id(2)));
+    let birth = Field::Date(EventRef::Birth);
+    fixture.send(input(birth, "31/04/1820"));
+    fixture.send(input(Field::LastName, "Valbrume"));
+    let outcome = fixture.send(Message::SaveForm);
+    assert!(outcome.applied.is_empty());
+    let form = fixture.view.form.as_ref().unwrap();
+    assert_eq!(
+        form.error.as_deref(),
+        Some("Correct the highlighted fields first.")
+    );
+
+    fixture.send(input(birth, "30/04/1820"));
+    let outcome = fixture.send(Message::SaveForm);
+    assert_eq!(outcome.applied.len(), 1);
+    assert!(fixture.view.form.is_none());
+    let father = fixture.tree().parents(id(2)).first.unwrap();
+    assert_eq!(fixture.tree().person(father).unwrap().last_name, "Valbrume");
+    assert_eq!(
+        fixture
+            .tree()
+            .unique_event(father, EventKind::Birth)
+            .unwrap()
+            .date,
+        geneiced_core::Date::exact(1820, 4, 30).unwrap()
+    );
+}
+
 /// Edits a person directly, as an edit made elsewhere.
 fn edit_elsewhere(fixture: &mut Fixture, person: i64, change: Change) {
     let (applied, _) = fixture.document.edit(id(person), change).unwrap().unwrap();
