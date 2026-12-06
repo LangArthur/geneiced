@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 use crate::event::EventKind;
 use crate::history::History;
 use crate::tree::FamilyTree;
-use crate::warnings::ParentAges;
+use crate::warnings::{ParentAges, WarningChecks, WarningKinds};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum Language {
@@ -61,6 +61,8 @@ pub struct Settings {
     /// be detected.
     pub theme: Option<ThemePreference>,
     undo_history_size: usize,
+    /// The kinds of data warnings turned on.
+    pub warning_kinds: WarningKinds,
     /// The ages checked by the data warnings about parents.
     pub parent_ages: ParentAges,
     /// Whether Geneiced asks GitHub for its latest version when it starts:
@@ -76,6 +78,7 @@ impl Settings {
             language,
             theme: None,
             undo_history_size: History::DEFAULT_CAPACITY,
+            warning_kinds: WarningKinds::ALL,
             parent_ages: ParentAges::default(),
             check_for_updates: true,
         }
@@ -83,6 +86,14 @@ impl Settings {
 
     pub fn undo_history_size(&self) -> usize {
         self.undo_history_size
+    }
+
+    /// What the data warnings check.
+    pub fn warning_checks(&self) -> WarningChecks {
+        WarningChecks {
+            kinds: self.warning_kinds,
+            ages: self.parent_ages,
+        }
     }
 
     /// Sets the undo history size, clamped to [`Self::UNDO_HISTORY_SIZE_RANGE`].
@@ -230,6 +241,19 @@ mod tests {
     #[test]
     fn updates_are_checked_by_default() {
         assert!(Settings::default().check_for_updates);
+    }
+
+    #[test]
+    fn every_warning_is_checked_by_default() {
+        let mut settings = Settings::default();
+        assert_eq!(settings.warning_checks(), WarningChecks::default());
+        settings
+            .warning_kinds
+            .set(crate::WarningKind::ParentTooOld, false);
+        settings.parent_ages = ParentAges::new(16, 60).unwrap();
+        let checks = settings.warning_checks();
+        assert!(!checks.kinds.contains(crate::WarningKind::ParentTooOld));
+        assert_eq!(checks.ages, settings.parent_ages);
     }
 
     #[test]

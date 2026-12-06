@@ -190,7 +190,7 @@ fn card_panel<'a>(
     .align_y(Alignment::Center);
     let info = CardInfo {
         sosa: None,
-        warnings: geneiced_core::warnings::warnings_of(tree, person, page.warnings.ages()),
+        warnings: geneiced_core::warnings::warnings_of(tree, person, page.warnings.checks()),
         suspects: page.duplicates.suspects(tree, person),
     };
     // The column gives the card the height left under the actions.

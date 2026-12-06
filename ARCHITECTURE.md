@@ -135,6 +135,7 @@ After v1: **Heredis import** of `.heredis` databases of schema 713 (Heredis PC 2
   - a parent younger than 10 or older than 80 at the birth of their child (both ages can be changed in the settings);
   - a parent who died more than a year before the birth of their child.
 - The checks between a parent and a child flag both of them. Vague dates are flagged only when the data cannot be right.
+- Each of these checks can be turned off in the settings; all are on by default. Import warnings cannot be turned off: each is dismissed on its own.
 - Warnings show as an icon on the summary card, with details in the full card.
 - Suspected duplicates are highlighted, and the user decides what to do with them (for example merge them, or mark them as distinct persons).
 - Two persons are suspected duplicates when they have the same first names, the same last name, the same birth date and the same death date.
@@ -200,7 +201,7 @@ Import and Settings are available even when no tree is open.
 - Language: English or French.
 - Theme: light or dark. Defaults to the operating system's theme when it can be detected, otherwise light.
 - Undo history size (default 20).
-- Ages of parents: the youngest (default 10) and oldest (default 80) ages a parent is expected to have at the birth of their child.
+- Warnings: a tick per kind of data warning (see [Data quality](#data-quality)), all ticked by default, then the ages of parents: the youngest (default 10) and oldest (default 80) ages a parent is expected to have at the birth of their child.
 - Updates: check for a new version when Geneiced starts (on by default; see [Update check](#update-check)).
 
 ## Notifications

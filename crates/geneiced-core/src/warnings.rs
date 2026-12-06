@@ -9,7 +9,9 @@
 //!   child;
 //! - a parent who died more than a year before the birth of their child.
 //!
-//! The checks between a parent and a child flag both of them.
+//! The checks between a parent and a child flag both of them. Each kind of
+//! check can be turned off in the settings ([`WarningChecks`]); the import
+//! warnings, about values an import changed, cannot.
 //!
 //! Vague dates are compared through the period they cover: a date is before
 //! another when the whole of its period ends before the other one starts.
@@ -67,6 +69,124 @@ pub enum Warning {
     /// A value an import could not read or had to change, about the
     /// person's picture or one of their events.
     Import(ImportWarningId),
+}
+
+/// A kind of data warning, which the settings can turn off. Import warnings
+/// are not one: each is about one imported value and is dismissed on its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum WarningKind {
+    DeathBeforeBirth,
+    EventBeforeBirth,
+    /// An event more than [`MONTHS_AFTER_DEATH`] months after the death.
+    EventAfterDeath,
+    ParentBornAfterChild,
+    /// A parent younger than [`ParentAges::youngest`] at a birth.
+    ParentTooYoung,
+    /// A parent older than [`ParentAges::oldest`] at a birth.
+    ParentTooOld,
+    /// A parent dead more than a year before a birth.
+    ParentDiedBeforeBirth,
+}
+
+impl WarningKind {
+    /// Every kind, in the order of the settings page.
+    pub const ALL: [WarningKind; 7] = [
+        WarningKind::DeathBeforeBirth,
+        WarningKind::EventBeforeBirth,
+        WarningKind::EventAfterDeath,
+        WarningKind::ParentBornAfterChild,
+        WarningKind::ParentTooYoung,
+        WarningKind::ParentTooOld,
+        WarningKind::ParentDiedBeforeBirth,
+    ];
+
+    /// The name of the kind in the saved settings.
+    pub fn code(self) -> &'static str {
+        match self {
+            WarningKind::DeathBeforeBirth => "death_before_birth",
+            WarningKind::EventBeforeBirth => "event_before_birth",
+            WarningKind::EventAfterDeath => "event_after_death",
+            WarningKind::ParentBornAfterChild => "parent_born_after_child",
+            WarningKind::ParentTooYoung => "parent_too_young",
+            WarningKind::ParentTooOld => "parent_too_old",
+            WarningKind::ParentDiedBeforeBirth => "parent_died_before_birth",
+        }
+    }
+
+    pub fn from_code(code: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|kind| kind.code() == code)
+    }
+
+    fn bit(self) -> u8 {
+        1 << (self as u8)
+    }
+}
+
+impl Warning {
+    /// The kind of the warning; `None` for an import warning, which cannot
+    /// be turned off.
+    pub fn kind(self) -> Option<WarningKind> {
+        Some(match self {
+            Warning::DeathBeforeBirth => WarningKind::DeathBeforeBirth,
+            Warning::EventBeforeBirth(_) => WarningKind::EventBeforeBirth,
+            Warning::EventAfterDeath(_) => WarningKind::EventAfterDeath,
+            Warning::BornAfterChild(_) | Warning::ParentBornAfter(_) => {
+                WarningKind::ParentBornAfterChild
+            }
+            Warning::TooYoungAtBirthOf { .. } | Warning::ParentTooYoung { .. } => {
+                WarningKind::ParentTooYoung
+            }
+            Warning::TooOldAtBirthOf { .. } | Warning::ParentTooOld { .. } => {
+                WarningKind::ParentTooOld
+            }
+            Warning::DiedBeforeBirthOf(_) | Warning::ParentDiedBefore(_) => {
+                WarningKind::ParentDiedBeforeBirth
+            }
+            Warning::Import(_) => return None,
+        })
+    }
+}
+
+/// The kinds of data warnings turned on: all of them by default.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WarningKinds(u8);
+
+impl WarningKinds {
+    pub const ALL: Self = Self((1 << WarningKind::ALL.len()) - 1);
+
+    pub fn contains(self, kind: WarningKind) -> bool {
+        self.0 & kind.bit() != 0
+    }
+
+    /// Turns `kind` on or off.
+    pub fn set(&mut self, kind: WarningKind, on: bool) {
+        if on {
+            self.0 |= kind.bit();
+        } else {
+            self.0 &= !kind.bit();
+        }
+    }
+
+    /// The kinds turned off, in [`WarningKind::ALL`] order.
+    pub fn disabled(self) -> impl Iterator<Item = WarningKind> {
+        WarningKind::ALL
+            .into_iter()
+            .filter(move |kind| !self.contains(*kind))
+    }
+}
+
+impl Default for WarningKinds {
+    fn default() -> Self {
+        Self::ALL
+    }
+}
+
+/// What the data warnings check: the kinds turned on, and the ages a parent
+/// is expected to have at a birth.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct WarningChecks {
+    pub kinds: WarningKinds,
+    pub ages: ParentAges,
 }
 
 /// How long after a death the person's events are expected (a burial, a
@@ -213,8 +333,10 @@ fn parent_problems(
     problems
 }
 
-/// The warnings of a person, in a stable order.
-pub fn warnings_of(tree: &FamilyTree, person: PersonId, ages: ParentAges) -> Vec<Warning> {
+/// The warnings of a person, in a stable order: those of the kinds `checks`
+/// turns on, then the import warnings.
+pub fn warnings_of(tree: &FamilyTree, person: PersonId, checks: WarningChecks) -> Vec<Warning> {
+    let ages = checks.ages;
     let mut warnings = Vec::new();
     if tree.person(person).is_none() {
         return warnings;
@@ -282,6 +404,13 @@ pub fn warnings_of(tree: &FamilyTree, person: PersonId, ages: ParentAges) -> Vec
                 }),
         );
     }
+    // Checked whatever is turned off, so that a parent born after their
+    // child is never said to be too young instead.
+    warnings.retain(|warning| {
+        warning
+            .kind()
+            .is_none_or(|kind| checks.kinds.contains(kind))
+    });
     warnings.extend(
         tree.import_warnings_of(person)
             .into_iter()
@@ -295,28 +424,29 @@ pub fn warnings_of(tree: &FamilyTree, person: PersonId, ages: ParentAges) -> Vec
 #[derive(Debug, Clone, Default)]
 pub struct WarningIndex {
     flagged: HashSet<PersonId>,
-    ages: ParentAges,
+    checks: WarningChecks,
 }
 
 impl WarningIndex {
-    pub fn new(tree: &FamilyTree, ages: ParentAges) -> Self {
+    pub fn new(tree: &FamilyTree, checks: WarningChecks) -> Self {
         let flagged = tree
             .persons()
             .map(|person| person.id)
-            .filter(|id| !warnings_of(tree, *id, ages).is_empty())
+            .filter(|id| !warnings_of(tree, *id, checks).is_empty())
             .collect();
-        Self { flagged, ages }
+        Self { flagged, checks }
     }
 
-    /// The ages the index checks parents against.
-    pub fn ages(&self) -> ParentAges {
-        self.ages
+    /// What the index checks.
+    pub fn checks(&self) -> WarningChecks {
+        self.checks
     }
 
-    /// Checks every person again against new parent ages.
-    pub fn set_ages(&mut self, tree: &FamilyTree, ages: ParentAges) {
-        if ages != self.ages {
-            *self = Self::new(tree, ages);
+    /// Checks every person again with other kinds turned on or other parent
+    /// ages.
+    pub fn set_checks(&mut self, tree: &FamilyTree, checks: WarningChecks) {
+        if checks != self.checks {
+            *self = Self::new(tree, checks);
         }
     }
 
@@ -357,7 +487,7 @@ impl WarningIndex {
             affected.extend(tree.children(*person).iter().copied());
         }
         for person in affected {
-            if !warnings_of(tree, person, self.ages).is_empty() {
+            if !warnings_of(tree, person, self.checks).is_empty() {
                 self.flagged.insert(person);
             } else {
                 self.flagged.remove(&person);
@@ -420,13 +550,13 @@ mod tests {
         let operations = [birth, death, baptism.clone(), father_birth]
             .map(Operation::InsertEvent)
             .to_vec();
-        let mut index = WarningIndex::new(&tree, ParentAges::default());
+        let mut index = WarningIndex::new(&tree, WarningChecks::default());
         assert!(index.is_empty());
         tree.apply_all(&operations).unwrap();
         index.apply(&tree, &operations);
 
         assert_eq!(
-            warnings_of(&tree, id(1), ParentAges::default()),
+            warnings_of(&tree, id(1), WarningChecks::default()),
             [
                 Warning::DeathBeforeBirth,
                 Warning::EventBeforeBirth(baptism.id),
@@ -434,7 +564,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            warnings_of(&tree, id(2), ParentAges::default()),
+            warnings_of(&tree, id(2), WarningChecks::default()),
             [Warning::BornAfterChild(id(1))]
         );
         assert!(index.has_warnings(id(1)));
@@ -452,9 +582,9 @@ mod tests {
             Operation::InsertEvent(marriage.clone()),
         ];
         tree.apply_all(&insert).unwrap();
-        let mut index = WarningIndex::new(&tree, ParentAges::default());
+        let mut index = WarningIndex::new(&tree, WarningChecks::default());
         assert_eq!(
-            warnings_of(&tree, id(2), ParentAges::default()),
+            warnings_of(&tree, id(2), WarningChecks::default()),
             [Warning::EventAfterDeath(marriage.id)]
         );
         assert!(index.has_warnings(id(2)));
@@ -480,7 +610,7 @@ mod tests {
         let later = event(&mut tree, EventKind::Baptism, 2, when);
         let operations = [death, later.clone()].map(Operation::InsertEvent).to_vec();
         tree.apply_all(&operations).unwrap();
-        let warnings = warnings_of(&tree, id(2), ParentAges::default());
+        let warnings = warnings_of(&tree, id(2), WarningChecks::default());
         assert!(warnings.len() <= 1, "{warnings:?}");
         warnings == [Warning::EventAfterDeath(later.id)]
     }
@@ -524,9 +654,13 @@ mod tests {
         }
         let operations: Vec<Operation> = events.into_iter().map(Operation::InsertEvent).collect();
         tree.apply_all(&operations).unwrap();
+        let checks = WarningChecks {
+            ages,
+            ..WarningChecks::default()
+        };
         (
-            warnings_of(&tree, id(1), ages),
-            warnings_of(&tree, id(2), ages),
+            warnings_of(&tree, id(1), checks),
+            warnings_of(&tree, id(2), checks),
         )
     }
 
@@ -661,12 +795,100 @@ mod tests {
         .map(Operation::InsertEvent)
         .to_vec();
         tree.apply_all(&operations).unwrap();
-        let mut index = WarningIndex::new(&tree, ParentAges::default());
+        let mut index = WarningIndex::new(&tree, WarningChecks::default());
         assert!(index.is_empty());
-        let strict = ParentAges::new(16, 60).unwrap();
-        index.set_ages(&tree, strict);
-        assert_eq!(index.ages(), strict);
+        let strict = WarningChecks {
+            ages: ParentAges::new(16, 60).unwrap(),
+            ..WarningChecks::default()
+        };
+        index.set_checks(&tree, strict);
+        assert_eq!(index.checks(), strict);
         assert!(index.has_warnings(id(1)) && index.has_warnings(id(2)));
+    }
+
+    #[test]
+    fn kinds_turned_off_are_not_flagged() {
+        let mut tree = tree();
+        let operations = [
+            event(&mut tree, EventKind::Birth, 2, "1820"),
+            // Less than a year before the birth of the child.
+            event(&mut tree, EventKind::Death, 2, "1814-06"),
+            event(&mut tree, EventKind::Birth, 1, "1815"),
+        ]
+        .map(Operation::InsertEvent)
+        .to_vec();
+        tree.apply_all(&operations).unwrap();
+        let picture = crate::import_warning::ImportWarning {
+            id: ImportWarningId::from_raw(1),
+            subject: crate::import_warning::ImportSubject::Picture(id(2)),
+            issue: crate::import_warning::ImportIssue::PictureNotImported,
+            original: "father.jpg".into(),
+        };
+        tree.apply(&Operation::InsertImportWarning(picture))
+            .unwrap();
+        let all = WarningChecks::default();
+        assert_eq!(
+            warnings_of(&tree, id(2), all),
+            [
+                Warning::DeathBeforeBirth,
+                Warning::BornAfterChild(id(1)),
+                Warning::Import(ImportWarningId::from_raw(1)),
+            ]
+        );
+        let mut index = WarningIndex::new(&tree, all);
+        assert_eq!(index.len(), 2);
+
+        // Turned off, a parent born after their child is not said to be too
+        // young either; import warnings stay.
+        let mut checks = all;
+        checks.kinds.set(WarningKind::ParentBornAfterChild, false);
+        checks.kinds.set(WarningKind::DeathBeforeBirth, false);
+        assert_eq!(
+            warnings_of(&tree, id(2), checks),
+            [Warning::Import(ImportWarningId::from_raw(1))]
+        );
+        assert!(warnings_of(&tree, id(1), checks).is_empty());
+        index.set_checks(&tree, checks);
+        assert!(index.has_warnings(id(2)) && !index.has_warnings(id(1)));
+    }
+
+    #[test]
+    fn warning_kinds_are_turned_on_and_off() {
+        let mut kinds = WarningKinds::default();
+        assert_eq!(kinds, WarningKinds::ALL);
+        assert!(
+            WarningKind::ALL
+                .into_iter()
+                .all(|kind| kinds.contains(kind))
+        );
+        assert_eq!(kinds.disabled().count(), 0);
+        kinds.set(WarningKind::ParentTooOld, false);
+        kinds.set(WarningKind::EventAfterDeath, false);
+        kinds.set(WarningKind::EventAfterDeath, false);
+        assert!(!kinds.contains(WarningKind::ParentTooOld));
+        assert!(kinds.contains(WarningKind::ParentTooYoung));
+        assert_eq!(
+            kinds.disabled().collect::<Vec<_>>(),
+            [WarningKind::EventAfterDeath, WarningKind::ParentTooOld]
+        );
+        kinds.set(WarningKind::ParentTooOld, true);
+        assert_eq!(
+            kinds.disabled().collect::<Vec<_>>(),
+            [WarningKind::EventAfterDeath]
+        );
+    }
+
+    #[test]
+    fn warning_kind_codes_round_trip() {
+        for kind in WarningKind::ALL {
+            assert_eq!(WarningKind::from_code(kind.code()), Some(kind));
+        }
+        assert_eq!(WarningKind::from_code("unknown"), None);
+        assert_eq!(Warning::Import(ImportWarningId::from_raw(1)).kind(), None);
+        assert_eq!(
+            Warning::ParentDiedBefore(id(2)).kind(),
+            Some(WarningKind::ParentDiedBeforeBirth)
+        );
     }
 
     #[test]
@@ -674,7 +896,7 @@ mod tests {
         let mut tree = tree();
         let father_birth = event(&mut tree, EventKind::Birth, 2, "1900");
         tree.apply(&Operation::InsertEvent(father_birth)).unwrap();
-        let mut index = WarningIndex::new(&tree, ParentAges::default());
+        let mut index = WarningIndex::new(&tree, WarningChecks::default());
         let child_birth = vec![Operation::InsertEvent(event(
             &mut tree,
             EventKind::Birth,

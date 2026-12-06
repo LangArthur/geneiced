@@ -320,7 +320,7 @@ fn full_card<'a>(
 
     let info = card::CardInfo {
         sosa: open.node.and_then(|node| chart.sosa(node)),
-        warnings: geneiced_core::warnings::warnings_of(tree, open.person, page.warnings.ages()),
+        warnings: geneiced_core::warnings::warnings_of(tree, open.person, page.warnings.checks()),
         suspects: page.duplicates.suspects(tree, open.person),
     };
     let content = card::view(

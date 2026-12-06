@@ -1,6 +1,6 @@
 use geneiced_core::{
-    CommandKind, EventKind, EventRef, History, KindInput, Language, ParentSlot, Person, Sex,
-    TreeViewSettings,
+    CommandKind, EventKind, EventRef, History, KindInput, Language, ParentAges, ParentSlot, Person,
+    Sex, TreeViewSettings, WarningKind,
 };
 use geneiced_layout::Point;
 use iced::mouse;
@@ -76,7 +76,7 @@ impl Fixture {
             document.tree(),
             TreeViewSettings::default(),
             dir.path().to_owned(),
-            ParentAges::default(),
+            WarningChecks::default(),
         );
         view.update(
             Message::Viewport(Size::new(1000.0, 700.0)),
@@ -805,15 +805,25 @@ fn parents_too_old_or_dead_before_the_birth_are_flagged() {
     ));
 
     // Older parents allowed by the settings: Odon is no longer flagged.
-    let ages = ParentAges::new(10, 95).unwrap();
-    fixture.view.set_parent_ages(fixture.document.tree(), ages);
+    let mut checks = WarningChecks {
+        ages: ParentAges::new(10, 95).unwrap(),
+        ..WarningChecks::default()
+    };
+    fixture
+        .view
+        .set_warning_checks(fixture.document.tree(), checks);
     assert!(!fixture.view.warnings.has_warnings(id(2)));
     assert!(!shows(
         &fixture,
         "Older than 80 at the birth of their child Aube Valbrume."
     ));
-    // Ilda's death still is.
+    // Ilda's death still is, until that kind is turned off.
     assert!(fixture.view.warnings.has_warnings(id(1)));
+    checks.kinds.set(WarningKind::ParentDiedBeforeBirth, false);
+    fixture
+        .view
+        .set_warning_checks(fixture.document.tree(), checks);
+    assert!(!fixture.view.warnings.has_warnings(id(1)));
 }
 
 #[test]

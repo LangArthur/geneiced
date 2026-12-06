@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 
 use geneiced_core::{
     Applied, Document, Language, ParentAges, PersonId, Settings, ThemePreference, TreeSettings,
+    WarningKind,
 };
 use geneiced_i18n::{Arg, Localizer, MessageId, msg};
 use geneiced_storage::{Autosaver, Library, OpenedTree, StorageError, TreeId, TreeSummary};
@@ -235,6 +236,8 @@ pub enum Message {
         draft: String,
     },
     SettingsSaved(Result<(), Arc<StorageError>>),
+    /// A kind of data warning was turned on or off.
+    WarningToggled(WarningKind, bool),
     CheckForUpdatesToggled(bool),
     /// The update check ended, with the newer version to announce if any.
     UpdateChecked(Result<Option<Version>, Arc<UpdateError>>),
@@ -502,7 +505,7 @@ impl App {
                 Page::Timeline => workspace.timeline.refresh(document, &self.localizer),
                 Page::Statistics => workspace
                     .statistics
-                    .refresh(document, self.settings.parent_ages),
+                    .refresh(document, self.settings.warning_checks()),
                 Page::Relationship => workspace.kinship.refresh(document, &self.localizer),
                 Page::Export => workspace.export.refresh(document),
                 Page::FamilyTree | Page::OutsidePersons | Page::Import | Page::Settings => {}
@@ -801,15 +804,19 @@ impl App {
                 match ages {
                     Some(ages) if ages != self.settings.parent_ages => {
                         self.settings.parent_ages = ages;
-                        if let TreeState::Open(workspace) = &mut self.tree {
-                            workspace
-                                .view
-                                .set_parent_ages(workspace.document.tree(), ages);
-                        }
+                        self.warning_checks_changed();
                         self.save_settings()
                     }
                     _ => Task::none(),
                 }
+            }
+            Message::WarningToggled(kind, on) => {
+                if self.settings.warning_kinds.contains(kind) == on {
+                    return Task::none();
+                }
+                self.settings.warning_kinds.set(kind, on);
+                self.warning_checks_changed();
+                self.save_settings()
             }
             Message::SettingsSaved(result) => {
                 if let Err(error) = result {
@@ -1098,7 +1105,7 @@ impl App {
                     &opened.tree,
                     opened.settings.tree_view,
                     opened.pictures_dir,
-                    self.settings.parent_ages,
+                    self.settings.warning_checks(),
                 );
                 let mut timeline_settings = opened.settings.timeline;
                 // Identifiers of removed custom types may be reused by now.
@@ -1385,6 +1392,17 @@ impl App {
         self.theme = theme::theme(self.effective_theme());
     }
 
+    /// Checks the data warnings of the open tree again after the kinds
+    /// turned on or the parent ages changed. The statistics follow when
+    /// they are shown.
+    fn warning_checks_changed(&mut self) {
+        if let TreeState::Open(workspace) = &mut self.tree {
+            workspace
+                .view
+                .set_warning_checks(workspace.document.tree(), self.settings.warning_checks());
+        }
+    }
+
     fn save_settings(&mut self) -> Task<Message> {
         let Ok(library) = &self.library else {
             return Task::none();
@@ -1503,8 +1521,8 @@ mod tests {
 
     use geneiced_core::families::parent_link_operations;
     use geneiced_core::{
-        Command, CommandKind, Date, Event, EventKind, Operation, ParentSlot, Participants, Person,
-        PersonId, Sex,
+        Change, Command, CommandKind, Date, Event, EventKind, EventRef, Operation, ParentSlot,
+        PartialDate, Participants, Person, PersonId, Sex,
     };
     use iced_test::simulator;
 
@@ -1687,6 +1705,69 @@ mod tests {
         assert_eq!(app.settings().parent_ages, ParentAges::new(10, 95).unwrap());
         age(&mut app, true, "60");
         assert_eq!(app.settings().parent_ages, ParentAges::new(16, 60).unwrap());
+    }
+
+    #[test]
+    fn warning_kinds_are_turned_off_in_the_settings() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut app, library) = start(dir.path());
+        open_new_tree(&mut app, &library);
+        let TreeState::Open(workspace) = &mut app.tree else {
+            panic!("the tree should be open");
+        };
+        // The root person died before their birth.
+        let root = workspace.document.tree().root();
+        for (target, year) in [(EventRef::Birth, 1900), (EventRef::Death, 1850)] {
+            let date = Date::On(PartialDate::year_only(year).unwrap());
+            let (applied, _) = workspace
+                .document
+                .edit(root, Change::Date(target, date))
+                .unwrap()
+                .unwrap();
+            workspace.view.tree_changed(
+                workspace.document.tree(),
+                &applied.operations,
+                &app.localizer,
+            );
+        }
+        // Whether the card is flagged, and the statistics count.
+        let flagged = |app: &mut App| {
+            let _ = app.update(Message::Navigate(Page::Statistics));
+            let TreeState::Open(workspace) = app.tree() else {
+                panic!("the tree should be open");
+            };
+            let statistics = workspace.statistics.statistics().unwrap();
+            (
+                workspace.view.has_warnings(root),
+                statistics.quality.with_warnings,
+            )
+        };
+        assert_eq!(flagged(&mut app), (true, 1));
+
+        let _ = app.update(Message::Navigate(Page::Settings));
+        assert!(shows(&app, "Warnings"));
+        assert!(shows(&app, "Parent too old at the birth of their child"));
+        let messages = click(&app, "Death before birth");
+        assert!(matches!(
+            messages.as_slice(),
+            [Message::WarningToggled(
+                WarningKind::DeathBeforeBirth,
+                false
+            )]
+        ));
+        let _ = app.update(Message::WarningToggled(
+            WarningKind::DeathBeforeBirth,
+            false,
+        ));
+        assert!(
+            !app.settings()
+                .warning_kinds
+                .contains(WarningKind::DeathBeforeBirth)
+        );
+        assert_eq!(flagged(&mut app), (false, 0));
+
+        let _ = app.update(Message::WarningToggled(WarningKind::DeathBeforeBirth, true));
+        assert_eq!(flagged(&mut app), (true, 1));
     }
 
     #[test]

@@ -34,8 +34,8 @@ use geneiced_core::merge::{plan_mark_distinct, plan_merge};
 use geneiced_core::sosa::smallest_number;
 use geneiced_core::{
     Applied, Change, Command, CompletenessIndex, Document, DuplicateIndex, EditError, EventId,
-    FamilyTree, ImportWarningId, Membership, NameIndex, Operation, ParentAges, ParentSlot,
-    PersonDraft, PersonId, PersonRecord, PictureFile, Sex, Sosa, TreeViewSettings, WarningIndex,
+    FamilyTree, ImportWarningId, Membership, NameIndex, Operation, ParentSlot, PersonDraft,
+    PersonId, PersonRecord, PictureFile, Sex, Sosa, TreeViewSettings, WarningChecks, WarningIndex,
 };
 use geneiced_i18n::{Localizer, msg};
 use geneiced_layout::{
@@ -536,12 +536,12 @@ pub struct TreeView {
 
 impl TreeView {
     /// The view of a tree that was just opened, showing its root person.
-    /// Data warnings check parents against `ages`.
+    /// Data warnings are those of `checks`.
     pub fn new(
         tree: &FamilyTree,
         settings: TreeViewSettings,
         pictures_dir: PathBuf,
-        ages: ParentAges,
+        checks: WarningChecks,
     ) -> Self {
         let mut view = Self {
             settings,
@@ -571,7 +571,7 @@ impl TreeView {
             picture_target: None,
             index: NameIndex::new(tree),
             membership: Membership::new(tree),
-            warnings: WarningIndex::new(tree, ages),
+            warnings: WarningIndex::new(tree, checks),
             duplicates: DuplicateIndex::new(tree),
             completeness: CompletenessIndex::new(tree, crate::clock::current_day()),
             labels: Labels::default(),
@@ -585,6 +585,12 @@ impl TreeView {
 
     pub fn settings(&self) -> TreeViewSettings {
         self.settings
+    }
+
+    /// Whether `person` has data warnings, as their card's badge shows.
+    #[cfg(test)]
+    pub fn has_warnings(&self, person: PersonId) -> bool {
+        self.warnings.has_warnings(person)
     }
 
     pub fn selected_person(&self) -> PersonId {
@@ -1304,10 +1310,11 @@ impl TreeView {
         self.prepare_labels(tree, localizer);
     }
 
-    /// Checks the data warnings again against new parent ages.
-    pub fn set_parent_ages(&mut self, tree: &FamilyTree, ages: ParentAges) {
-        if ages != self.warnings.ages() {
-            self.warnings.set_ages(tree, ages);
+    /// Checks the data warnings again, with other kinds turned on or other
+    /// parent ages.
+    pub fn set_warning_checks(&mut self, tree: &FamilyTree, checks: WarningChecks) {
+        if checks != self.warnings.checks() {
+            self.warnings.set_checks(tree, checks);
             // The warning badges are drawn in the cached cells.
             self.fan_cache.clear();
         }
