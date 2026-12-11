@@ -1682,12 +1682,10 @@ impl App {
                 if self.converter.as_ref().map(Converter::calendar) != Some(calendar) {
                     self.converter = Some(Converter::new(calendar));
                 }
-                match &self.converter {
-                    Some(converter) if converter.is_typed() => {
-                        widget::operation::focus(converter::DATE_INPUT)
-                    }
-                    _ => Task::none(),
-                }
+                self.converter
+                    .as_ref()
+                    .and_then(Converter::first_input)
+                    .map_or_else(Task::none, widget::operation::focus)
             }
             Action::About => self.handle(Message::ShowAbout),
             Action::Save
@@ -3287,8 +3285,9 @@ mod tests {
         let _ = app.update(Message::MenuAction(menu::Action::Converter(
             converter::Calendar::Republican,
         )));
-        assert!(shows(&app, "Republican → Gregorian"));
-        assert!(shows(&app, "22 September 1792"));
+        assert!(shows(&app, "Republican calendar"));
+        assert!(shows(&app, "Gregorian calendar"));
+        assert_eq!(app.converter().unwrap().gregorian(), "22/09/1792");
 
         open_new_tree(&mut app, &library);
         open_menu(&mut app, Menu::Tools);
@@ -3303,15 +3302,15 @@ mod tests {
             converter::Calendar::Julian,
         )));
         assert!(shows(&app, "Fit to screen"));
-        assert!(shows(&app, "Julian → Gregorian"));
-        let _ = app.update(Message::Converter(converter::Message::Text(
+        assert!(shows(&app, "Julian calendar"));
+        let _ = app.update(Message::Converter(converter::Message::Julian(
             "25/10/1917".into(),
         )));
-        assert!(shows(&app, "7 November 1917"));
+        assert_eq!(app.converter().unwrap().gregorian(), "07/11/1917");
         // The converter stays on every page.
         for page in Page::ALL {
             let _ = app.update(Message::Navigate(page));
-            assert!(shows(&app, "Julian → Gregorian"), "{page:?}");
+            assert!(shows(&app, "Julian calendar"), "{page:?}");
         }
         let _ = app.update(Message::Navigate(Page::FamilyTree));
         // The search results close first, then the converter.

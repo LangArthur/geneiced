@@ -145,10 +145,10 @@ impl RepublicanDate {
     };
     /// The month number of the complementary days.
     pub const COMPLEMENTARY: u8 = 13;
-    /// The years accepted, the calendar having none before year I. Its
-    /// official use ended in year XIV (see [`RepublicanDate::official_days`]).
+    /// The years accepted, the calendar having none before year I.
     pub const YEARS: RangeInclusive<u16> = 1..=2000;
-    /// The years of its official use.
+    /// The years of its official use, which ended on 10 Nivôse XIV (31
+    /// December 1805), the eve of the return to the Gregorian calendar.
     pub const OFFICIAL_YEARS: RangeInclusive<u16> = 1..=14;
 
     pub fn new(year: u16, month: u8, day: u8) -> Result<Self, CalendarError> {
@@ -249,18 +249,6 @@ impl RepublicanDate {
     pub fn from_gregorian(date: &PartialDate) -> Option<Self> {
         date.day()?;
         Self::from_day_number(date.day_number())
-    }
-
-    /// The day numbers of the official use of the calendar: from 1
-    /// Vendémiaire I (22 September 1792) to 10 Nivôse XIV (31 December
-    /// 1805), the eve of the return to the Gregorian calendar.
-    pub fn official_days() -> RangeInclusive<i64> {
-        days_from_civil(1792, 9, 22)..=days_from_civil(1805, 12, 31)
-    }
-
-    /// Whether the day is within [`Self::official_days`].
-    pub fn is_official(&self) -> bool {
-        Self::official_days().contains(&self.day_number())
     }
 }
 
@@ -427,13 +415,6 @@ mod tests {
             };
             assert_eq!(length, expected, "year {year}");
         }
-    }
-
-    #[test]
-    fn official_use_ends_in_nivose_xiv() {
-        assert!(RepublicanDate::new(1, 1, 1).unwrap().is_official());
-        assert!(RepublicanDate::new(14, 4, 10).unwrap().is_official());
-        assert!(!RepublicanDate::new(14, 4, 11).unwrap().is_official());
     }
 
     #[test]
