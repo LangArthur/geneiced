@@ -10,12 +10,29 @@ unknown = Inconnu
 
 menu-file = Fichier
 menu-file-new-tree = Nouvel arbre…
-menu-file-open-tree = Ouvrir un arbre…
-menu-toggle-navigation = Afficher ou masquer la navigation
-menu-tree = Arbre
-menu-tree-change-root = Changer la personne racine…
+menu-file-open = Ouvrir…
+menu-file-open-recent = Ouvrir un arbre récent
+menu-file-save = Enregistrer
+menu-file-save-as = Enregistrer sous…
+menu-file-export = Exporter…
+menu-file-import = Importer…
+menu-file-settings = Paramètres…
+menu-file-quit = Quitter
+menu-edit = Édition
+menu-edit-undo = Annuler
+menu-edit-redo = Rétablir
+menu-edit-cut = Couper
+menu-edit-copy = Copier
+menu-edit-paste = Coller
+menu-edit-find = Rechercher
+menu-edit-change-root = Changer la personne racine…
+menu-tools = Outils
+menu-tools-republican = Convertisseur du calendrier républicain
+menu-tools-julian = Convertisseur du calendrier julien
 menu-help = Aide
+menu-help-check-updates = Rechercher des mises à jour
 menu-help-about = À propos de Geneiced…
+menu-toggle-navigation = Afficher ou masquer la navigation
 
 ## Navigation bar
 
@@ -24,9 +41,6 @@ nav-outside-persons = Personnes extérieures
 nav-timeline = Frise chronologique
 nav-statistics = Statistiques
 nav-relationship = Calcul de parenté
-nav-export = Export
-nav-import = Importer
-nav-settings = Paramètres
 
 ## Start-up
 
@@ -92,8 +106,56 @@ sex-male-long = Homme
 sex-female-long = Femme
 sex-unknown-long = Inconnu
 
-## Export page
+## Save as
 
+save-as-title = Enregistrer sous
+save-as-help = Une copie de l’arbre, avec ses photos, est enregistrée dans la bibliothèque sous un nouveau nom, puis s’ouvre. L’arbre tel qu’il est maintenant reste inchangé.
+save-as-name = Nom de la copie
+save-as-default-name = { $name } (copie)
+save-as-name-required = Saisissez un nom pour la copie.
+save-as-save = Enregistrer
+save-as-busy = Enregistrement…
+
+## Calendar converters
+
+converter-republican = Calendrier républicain
+converter-julian = Calendrier julien
+converter-republican-to-gregorian = Républicain → grégorien
+converter-gregorian-to-republican = Grégorien → républicain
+converter-julian-to-gregorian = Julien → grégorien
+converter-gregorian-to-julian = Grégorien → julien
+converter-swap = Inverser les calendriers
+converter-close = Fermer le convertisseur
+converter-full-date = Saisissez une date complète : JJ/MM/AAAA.
+converter-no-equivalent = Cette date n’a pas d’équivalent dans l’autre calendrier.
+converter-period = Le calendrier républicain a été utilisé en France du { $start } au { $end }.
+converter-julian-help = Le calendrier grégorien a remplacé le calendrier julien à partir d’octobre 1582, en décembre 1582 en France, plus tard dans d’autres pays.
+republican-month-1 = vendémiaire
+republican-month-2 = brumaire
+republican-month-3 = frimaire
+republican-month-4 = nivôse
+republican-month-5 = pluviôse
+republican-month-6 = ventôse
+republican-month-7 = germinal
+republican-month-8 = floréal
+republican-month-9 = prairial
+republican-month-10 = messidor
+republican-month-11 = thermidor
+republican-month-12 = fructidor
+republican-complementary-days = jours complémentaires
+republican-year = an { $year }
+republican-date = { $day ->
+    [1] 1er
+   *[other] { $day }
+} { $month } an { $year }
+republican-complementary-date = { $day ->
+    [1] 1er
+   *[other] { $day }e
+} jour complémentaire an { $year }
+
+## Export dialog
+
+export-title = Exporter l’arbre
 export-intro = Tout l’arbre est exporté en GEDCOM 7, le format standard lu par la plupart des logiciels de généalogie. Rien n’est filtré : les personnes vivantes sont incluses.
 export-contents = Contenu de l’export
 export-persons = Personnes
@@ -758,6 +820,12 @@ notify-open-failed = L’arbre n’a pas pu être ouvert : { $error }
 notify-create-failed = L’arbre n’a pas pu être créé : { $error }
 notify-list-failed = Les arbres n’ont pas pu être listés : { $error }
 notify-settings-failed = Les paramètres n’ont pas pu être enregistrés : { $error }
+notify-update-checking = Recherche de mises à jour…
+notify-up-to-date = Vous utilisez la dernière version de Geneiced ({ $version }).
+notify-update-check-failed = La recherche de mises à jour a échoué. Vérifiez la connexion à Internet, puis réessayez.
+notify-copy-saved = La copie « { $name } » a été enregistrée et ouverte.
+notify-copy-failed = La copie n’a pas pu être enregistrée : { $error }
+notify-recent-failed = Les arbres ouverts récemment n’ont pas pu être lus : { $error }
 notify-skip-failed = La version ignorée n’a pas pu être enregistrée : { $error }
 notify-page-not-opened = La page n’a pas pu être ouverte dans le navigateur.
 notify-licences-not-opened = Les licences tierces n’ont pas pu être ouvertes.
@@ -943,8 +1011,9 @@ import-report-source-media = Média de la source « { $title } » non importé :
 import-report-place-media = Média du lieu « { $name } » non importé : { $path }
 import-report-event-without-person = « { $event } » sans personne dans le fichier, non importé ({ $date })
 
-## Import page, its summary and the import warnings.
+## Import dialog, its summary and the import warnings.
 
+import-title = Importer un fichier Heredis
 import-intro = Créez un nouvel arbre à partir d’un fichier Heredis. Seuls les fichiers de Heredis 20.2 (version de base 713) peuvent être importés.
 import-contents-title = Ce qui est importé
 import-contents = Toutes les personnes, avec leurs noms, sexe, profession, titre de noblesse et notes ; les parents et les enfants ; les mariages et les autres événements, avec leurs dates, lieux, sources et les personnes qui leur sont liées ; les photos. Les personnes qui ne sont pas reliées à la personne racine par des parents et des enfants deviennent des personnes extérieures.

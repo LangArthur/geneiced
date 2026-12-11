@@ -20,7 +20,7 @@ This file is the source of truth for requirements. Decisions taken during implem
 - `thiserror` for error types. `anyhow` is not used.
 - `tracing` for logging.
 - Platforms: Windows is required, Linux is nice to have (only Windows is released for now). Windows releases come with an installer. No automatic updates: the application only tells the user that a new version exists (see [Distribution](#distribution)).
-- Offline: the application never accesses the network, except for the update check, which can be turned off (see [Update check](#update-check)).
+- Offline: the application never accesses the network, except for the update check: at start-up, which can be turned off, or when asked from the Help menu (see [Update check](#update-check)).
 
 # Scope
 
@@ -34,7 +34,7 @@ This file is the source of truth for requirements. Decisions taken during implem
 6. **Statistics and relationship calculator**.
 7. **GEDCOM 7 export**.
 
-After v1: **Heredis import** of `.heredis` databases of schema 713 (Heredis PC 20.2); see [Import page](#import-page). Its format, as far as it is known, is described in `docs/heredis-format.md`.
+After v1: **Heredis import** of `.heredis` databases of schema 713 (Heredis PC 20.2); see [Import](#import). Its format, as far as it is known, is described in `docs/heredis-format.md`.
 
 ## Out of scope for v1
 
@@ -159,22 +159,44 @@ After v1: **Heredis import** of `.heredis` databases of schema 713 (Heredis PC 2
 
 ## Menu bar
 
-A menu bar at the top of the window, like the one in VS Code, with a **File** menu:
+A menu bar at the top of the window, like the one in VS Code. Each menu's entries are grouped by kind, the groups separated by a line; an entry that cannot be used now is shown greyed out. While a menu is open, pointing at another menu's button opens that one instead. The entries do not show keyboard shortcuts yet (the menus are ready for them).
 
-- New tree.
-- Open tree (lists the trees of the library).
+The **File** menu:
 
-a **Tree** menu, for the actions on the whole open tree that are rarely needed:
+- New tree; Open… (lists the trees of the library); Open recent, whose arrow opens a submenu (on hover or click) with the trees opened last, at most 10, most recent first. The open tree, and trees deleted or unreadable since, are left out; the entry is greyed out when no other tree is listed. The list is kept in the library.
+- Save, which writes any pending change at once, like Ctrl+S (autosave makes it rarely needed; it will matter if autosave can be turned off one day); Save as…, which saves a copy of the open tree, with its pictures, in the library under a new name (the tree's name followed by "(copy)" by default), then opens the copy; the tree as it was stays unchanged.
+- Export… and Import…, which open the [export](#export) and [import](#import) dialogs. Export needs an open tree.
+- Settings…, which opens the [settings](#settings) dialog.
+- Quit, which closes Geneiced like closing its window.
 
-- Change the root person (see [Changing the root person](#changing-the-root-person)).
+The **Edit** menu:
 
-and a **Help** menu:
+- Undo and Redo, like Ctrl+Z and Ctrl+Y.
+- Cut, Copy and Paste, on text for now (persons later): they act on the field being typed, which keeps its focus and selection while the menu is used, and Copy also on a selected data text. They are greyed out when there is nothing to act on.
+- Find, which puts the cursor in the search of the family tree page (shown first if another page was), or in the search of the outside persons in their section. A complete search tool will replace it.
+- Change the root person… (see [Changing the root person](#changing-the-root-person)).
 
+The **Tools** menu:
+
+- Republican calendar converter and Julian calendar converter (see [Calendar converters](#calendar-converters)).
+
+The **Help** menu:
+
+- Check for updates (see [Update check](#update-check)).
 - About Geneiced (see [About](#about)).
+
+Choosing an entry that leaves the field being typed (a dialog, another tree, Find, a converter) saves the field first.
+
+## Calendar converters
+
+- The Tools menu opens a converter in a band at the end of the page's toolbar: under the search bar on the family tree page and in the outside persons section, under the toolbar of the timeline, at the top of the pages without a toolbar. It stays open on every page until its "×" or Escape (once the page has nothing else open to close).
+- The republican converter turns a date of the French republican calendar into a Gregorian date, and back: the republican date is chosen in a day list, a month list (Vendémiaire to Fructidor, then the complementary days) and a year list (I to XIV); the Gregorian date is typed `DD/MM/YYYY`. A line recalls when the calendar was used.
+- The Julian converter turns a Julian date typed `DD/MM/YYYY` into a Gregorian date, and back. A line recalls when the Gregorian calendar replaced it.
+- A button swaps the two calendars, starting from the result. The result follows what is chosen or typed, written like the dates of a tree, and can be selected and copied; a date that is incomplete, impossible or without equivalent says so instead.
 
 ## Changing the root person
 
-- "Change the root person…" in the Tree menu opens a dialog. It is available when a tree is open, but not while a dialog of the family tree page (a person form, a deletion) is open.
+- "Change the root person…" in the Edit menu opens a dialog. It is available when a tree is open, but not while a dialog of the family tree page (a person form, a deletion) is open.
 - The dialog shows the current root person, says what the root person is used for, and offers a search of the new root person among the persons of the family tree: outside persons and the current root person are not offered. The selected person is proposed when they can be chosen.
 - Before anything changes, the dialog says how many persons will leave the family tree and become outside persons, and that the change cannot be undone: it clears the undo history.
 - The persons of the family tree are those linked to the root person (see [Glossary](#glossary)), so a new root person chosen among them is linked to the same persons and nobody leaves today. Who leaves is still computed and reported, so that the feature keeps working if the rule of who belongs to the family tree changes.
@@ -190,13 +212,12 @@ A navigation bar on the left side, opened with a hamburger icon (as in most web 
 - Timeline.
 - Statistics.
 - Relationship calculator.
-- Export.
-- Import.
-- Settings.
 
-Import and Settings are available even when no tree is open.
+They need an open tree. Settings, exports and imports are dialogs opened from the File menu.
 
 ## Settings
+
+A dialog opened from the File menu, available whether or not a tree is open. Every change is applied and saved at once.
 
 - Language: English or French.
 - Theme: light or dark. Defaults to the operating system's theme when it can be detected, otherwise light.
@@ -327,8 +348,9 @@ Each person in the tree is shown as a summary card with:
 - The user picks two persons (using the same search as the family tree page, outside persons included).
 - The page shows how they are related (for example "second cousin"), in the selected language, and the chain of persons that links them; for an outside person, that no relationship is known. A marriage without a child links the spouses and their in-laws too: a father's second wife who had no child with him is a stepmother.
 
-# Export page
+# Export
 
+- A dialog opened from the File menu when a tree is open: it says what the export holds, offers the formats and asks for the destination. An export in progress goes on when the dialog is closed.
 - Exports the whole tree to GEDCOM 7, outside persons included. There is no filtering, including of living persons.
 - Exporting as GEDZIP (GEDCOM 7 and the pictures in a single zip file) is nice to have if easy, but not mandatory.
 - Each family is exported as a GEDCOM family: the parent in the first slot as `HUSB` and the parent in the second slot as `WIFE`, whatever their sex.
@@ -336,10 +358,11 @@ Each person in the tree is shown as a summary card with:
 - A baptism or a custom event shared by several persons is written in the record of each of them, the others of them listed as associations of the event (`ASSO` with `ROLE OTHER`), before its other persons.
 - A civil or religious marriage is a `MARR` with `TYPE Civil` or `TYPE Religious`.
 
-# Import page
+# Import
 
+- A dialog opened from the File menu, whether or not a tree is open. An import in progress goes on when it is closed.
 - Creates a new tree from a Heredis file (`.heredis`, Heredis PC 20.2, database version 713); other files and versions are refused with the reason. An import never merges into an open tree: the new tree opens as "Open tree" would open it.
-- The page says what is imported (every person with their names, sex, profession, title of nobility and notes; parents and children; marriages and the other events with their dates, places, sources and the persons linked to them; profile pictures), that persons not linked to the root person become outside persons, that the Heredis file is not modified, and that every changed value gets an import warning.
+- The dialog says what is imported (every person with their names, sex, profession, title of nobility and notes; parents and children; marriages and the other events with their dates, places, sources and the persons linked to them; profile pictures), that persons not linked to the root person become outside persons, that the Heredis file is not modified, and that every changed value gets an import warning.
 - "Choose a file…" opens the system's open dialog; the chosen file is checked, then the name of the new tree is proposed (the file's name without its extension) and can be changed before Import.
 - The root person is Heredis' root person (de cujus). Heredis types other than births, baptisms, deaths and marriages become custom types with their French names; the fields Geneiced has no place for, and the roles of the persons linked to an event, become labelled lines of the event's description, in the language of the application.
 - Dates are converted to the Gregorian calendar (Julian dates with a day, French republican dates) or to the closest kind of date (calculated, estimated and interpreted dates, periods). A date that cannot be read is left unknown.
@@ -368,10 +391,12 @@ Each person in the tree is shown as a summary card with:
 | Ctrl+N | Add a parent to the selected person |
 | Arrow keys | Move the tree |
 | Ctrl+S | Force a save |
-| Escape | Close the open card (for example a person's full card) |
+| Escape | Close the open menu, dialog or card (for example a person's full card), then the calendar converter |
 | Tab | Move the focus to the next field of a form or card (for example from "first name" to "last name") |
 | Shift+Tab | Move the focus to the previous field |
 | Ctrl+C | Copy the selected text |
+
+The entries of the menu bar have no shortcuts yet (Ctrl+Q to quit, Ctrl+F to find...): they will come with the work on shortcuts.
 
 Texts showing data (names, titles, dates, places, descriptions, sources, relationship sentences, ranked names...) can be selected with the pointer: drag to select, double-click for a word, triple-click for the whole text.
 
@@ -446,6 +471,7 @@ Use of each colour:
 - When Geneiced starts and the setting is on (the default), it asks GitHub for its latest release: one anonymous HTTPS request to the GitHub API, which sends nothing but the request itself (its user agent names Geneiced and its version). Nothing is downloaded or installed.
 - When the latest release is newer than the running version and was not skipped, a notification that stays until it is closed says so, with "Download", which opens the release page in the browser, and "Skip this version", after which that version is not announced again (a later one is).
 - When the check fails (no network, GitHub unreachable, no release yet), nothing is shown; the failure is logged.
+- "Check for updates" in the Help menu asks at once, whether or not the setting is on, and announces a newer version even if it was skipped. A notification says when Geneiced is up to date, or when the check failed.
 
 ## About
 

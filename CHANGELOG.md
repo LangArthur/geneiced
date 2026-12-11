@@ -3,6 +3,24 @@
 The changes of each version of Geneiced. A release is made from the section
 of its version: its text becomes the notes of the GitHub release.
 
+## Unreleased
+
+- **Menus**: the menu bar is reorganised into File, Edit, Tools and Help
+  menus, their entries grouped by kind; pointing at another menu while one is
+  open opens it.
+- **File**: Open recent lists the last ten trees opened; Save writes the
+  pending changes at once; Save as saves a copy of the open tree under a new
+  name and opens it; Quit closes Geneiced.
+- **Export, import and settings** are now dialogs opened from the File menu
+  instead of pages of the navigation bar.
+- **Edit**: Undo, Redo, Cut, Copy and Paste (on text), Find, which puts the
+  cursor in the search of the family tree, and "Change the root person…",
+  moved from the former Tree menu.
+- **Calendar converters** (Tools menu): republican and Julian dates converted
+  to Gregorian dates and back, in a band under the toolbar of the page.
+- **Check for updates** (Help menu) asks GitHub at once, even when the
+  automatic check is turned off, and says when Geneiced is up to date.
+
 ## 0.2.0
 
 This update contains several utilities that was missing from the first

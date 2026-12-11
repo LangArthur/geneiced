@@ -15,6 +15,7 @@ use super::editor::{Fields, Lookup, heading};
 use super::fan::{FanCanvas, FanPainter, FanScene};
 use super::outside;
 use super::{FormPurpose, Message, PersonForm, Section, TreeView, ViewMode, card, layout_size};
+use crate::band::Band;
 use crate::check::check;
 use crate::icons;
 use crate::person_search;
@@ -105,16 +106,28 @@ fn generation_choices(
     (choices, current)
 }
 
-pub fn view<'a>(
+/// The family tree page, with `band` under its toolbar; `wrap` turns its
+/// messages into the application's.
+pub fn view<'a, M: 'a>(
     page: &'a TreeView,
     tree: &'a FamilyTree,
     l: &'a Localizer,
-) -> Element<'a, Message> {
-    let page_content: Element<'a, Message> = match page.section {
-        Section::Tree => column![toolbar(page, l), body(page, tree, l)].into(),
-        Section::Outside => outside::view(page, tree, l),
+    band: Option<Band<'a, M>>,
+    wrap: fn(Message) -> M,
+) -> Element<'a, M> {
+    // What floats at the pointer over the chart is placed from its top.
+    let chart_top = TOOLBAR_HEIGHT + band.as_ref().map_or(0.0, |band| band.height);
+    let page_content: Element<'a, M> = match page.section {
+        Section::Tree => {
+            let mut content = column![toolbar(page, l).map(wrap)];
+            if let Some(band) = band {
+                content = content.push(band.content);
+            }
+            content.push(body(page, tree, l).map(wrap)).into()
+        }
+        Section::Outside => outside::view(page, tree, l, band, wrap),
     };
-    let mut layers: Vec<Element<'a, Message>> = vec![page_content];
+    let mut layers: Vec<Element<'a, Message>> = Vec::new();
     if page.search.open {
         layers.push(
             pin(person_search::results(
@@ -128,10 +141,10 @@ pub fn view<'a>(
             .into(),
         );
     }
-    if let Some(menu) = context_menu(page, tree, l) {
+    if let Some(menu) = context_menu(page, tree, l, chart_top) {
         layers.push(menu);
     }
-    if let Some(menu) = background_menu(page, l) {
+    if let Some(menu) = background_menu(page, l, chart_top) {
         layers.push(menu);
     }
     if let Some(form) = &page.form {
@@ -140,7 +153,9 @@ pub fn view<'a>(
     if let Some(dialog_state) = &page.delete {
         layers.push(dialog(delete_dialog(dialog_state, tree, l)));
     }
-    stack(layers)
+    let layers =
+        std::iter::once(page_content).chain(layers.into_iter().map(|layer| layer.map(wrap)));
+    stack(layers.collect::<Vec<_>>())
         .width(Length::Fill)
         .height(Length::Fill)
         .into()
@@ -346,11 +361,13 @@ fn full_card<'a>(
     Some(pin(opaque(tracked)).x(x).y(y).into())
 }
 
-/// The menu of a right-clicked card, at the pointer.
+/// The menu of a right-clicked card, at the pointer; `chart_top` is the
+/// distance from the top of the page to the chart.
 fn context_menu<'a>(
     page: &'a TreeView,
     tree: &'a FamilyTree,
     l: &'a Localizer,
+    chart_top: f32,
 ) -> Option<Element<'a, Message>> {
     let menu = page.menu.as_ref()?;
     let person = menu.person;
@@ -405,7 +422,7 @@ fn context_menu<'a>(
         None => (menu.position.x, menu.position.y),
     };
     Some(
-        stack![dismiss, pin(opaque(panel)).x(x).y(y + TOOLBAR_HEIGHT)]
+        stack![dismiss, pin(opaque(panel)).x(x).y(y + chart_top)]
             .width(Length::Fill)
             .height(Length::Fill)
             .into(),
@@ -414,7 +431,11 @@ fn context_menu<'a>(
 
 /// The menu of a right-click on the background of the tree, at the
 /// pointer.
-fn background_menu<'a>(page: &'a TreeView, l: &'a Localizer) -> Option<Element<'a, Message>> {
+fn background_menu<'a>(
+    page: &'a TreeView,
+    l: &'a Localizer,
+    chart_top: f32,
+) -> Option<Element<'a, Message>> {
     let position = page.background_menu?;
     let entry = button(text(l.text(msg::MENU_ADD_OUTSIDE_PERSON)).size(14))
         .width(Length::Fill)
@@ -438,7 +459,7 @@ fn background_menu<'a>(page: &'a TreeView, l: &'a Localizer) -> Option<Element<'
         None => (position.x, position.y),
     };
     Some(
-        stack![dismiss, pin(opaque(panel)).x(x).y(y + TOOLBAR_HEIGHT)]
+        stack![dismiss, pin(opaque(panel)).x(x).y(y + chart_top)]
             .width(Length::Fill)
             .height(Length::Fill)
             .into(),

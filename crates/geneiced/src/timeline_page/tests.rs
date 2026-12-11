@@ -156,14 +156,26 @@ impl Fixture {
     }
 
     fn shows(&self, label: &str) -> bool {
-        simulator(view(&self.view, self.document.tree(), &self.localizer))
-            .find(label)
-            .is_ok()
+        simulator(view(
+            &self.view,
+            self.document.tree(),
+            &self.localizer,
+            None,
+            std::convert::identity,
+        ))
+        .find(label)
+        .is_ok()
     }
 
     /// Clicks the widget showing `label` and returns the produced messages.
     fn click(&self, label: &str) -> Vec<Message> {
-        let mut ui = simulator(view(&self.view, self.document.tree(), &self.localizer));
+        let mut ui = simulator(view(
+            &self.view,
+            self.document.tree(),
+            &self.localizer,
+            None,
+            std::convert::identity,
+        ));
         if let Err(error) = ui.click(label) {
             panic!("cannot click {label:?}: {error}");
         }

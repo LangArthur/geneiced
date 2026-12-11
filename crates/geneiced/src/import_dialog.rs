@@ -1,6 +1,6 @@
-//! The import page: a new tree from a Heredis file.
+//! The import dialog: a new tree from a Heredis file.
 //!
-//! The page says what is imported, then asks for the file with the system's
+//! The dialog says what is imported, then asks for the file with the system's
 //! open dialog. The file is checked on a background thread and its name
 //! proposed for the new tree. The import runs on a background thread too:
 //! the Heredis file is read, the tree built, then written into the library
@@ -15,16 +15,17 @@ use geneiced_core::{FamilyTree, Language, Membership, PartialDate};
 use geneiced_heredis::{HeredisError, ReportHeader};
 use geneiced_i18n::{Localizer, MessageId, msg};
 use geneiced_storage::{Library, PictureImport, StorageError, TreeImport};
-use iced::widget::{button, column, container, row, scrollable, space, text, text_input};
+use iced::widget::{button, column, container, row, space, text, text_input};
 use iced::{Alignment, Element, Length, Task};
 
 use crate::background::{self, JobError};
 use crate::clock::current_day;
+use crate::modal::{self, Height};
 use crate::tree_page::Notice;
 use crate::{errors, theme};
 
-const PAGE_MAX_WIDTH: f32 = 760.0;
-const LABEL_WIDTH: f32 = 220.0;
+const WIDTH: f32 = 640.0;
+const LABEL_WIDTH: f32 = 160.0;
 const SUMMARY_WIDTH: f32 = 520.0;
 
 #[derive(Debug, Clone)]
@@ -47,7 +48,7 @@ pub enum Message {
     CloseSummary,
 }
 
-/// What the page is doing.
+/// What the dialog is doing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Activity {
     Idle,
@@ -86,7 +87,7 @@ impl Default for ImportView {
 }
 
 impl ImportView {
-    /// Handles a message of the page. Returns the task to run, the notices to
+    /// Handles a message of the dialog. Returns the task to run, the notices to
     /// show and, for the Import button, the import the application must
     /// start. [`Message::OpenReport`] and [`Message::CloseSummary`] are the
     /// application's.
@@ -175,7 +176,7 @@ impl ImportView {
         })
     }
 
-    /// The import ended: the page is ready for another file.
+    /// The import ended: the dialog is ready for another file.
     pub fn finished(&mut self, succeeded: bool) {
         self.activity = Activity::Idle;
         if succeeded {
@@ -399,7 +400,14 @@ impl ImportSummary {
     }
 }
 
-pub fn view<'a>(page: &'a ImportView, l: &'a Localizer) -> Element<'a, Message> {
+/// The import dialog; `wrap` turns its messages into the application's,
+/// and `close` closes it. An import in progress goes on once it is closed.
+pub fn view<'a, M: Clone + 'a>(
+    page: &'a ImportView,
+    l: &'a Localizer,
+    wrap: fn(Message) -> M,
+    close: M,
+) -> Element<'a, M> {
     let card = |title: MessageId, body: MessageId| {
         container(
             column![
@@ -417,12 +425,10 @@ pub fn view<'a>(page: &'a ImportView, l: &'a Localizer) -> Element<'a, Message> 
         .style(theme::section_card)
     };
     let mut content = column![
-        text(l.text(msg::NAV_IMPORT)).size(28),
         text(l.text(msg::IMPORT_INTRO)),
         card(msg::IMPORT_CONTENTS_TITLE, msg::IMPORT_CONTENTS),
     ]
-    .spacing(20)
-    .max_width(PAGE_MAX_WIDTH);
+    .spacing(20);
 
     let idle = page.activity == Activity::Idle;
     let choose_label = match page.activity {
@@ -442,6 +448,13 @@ pub fn view<'a>(page: &'a ImportView, l: &'a Localizer) -> Element<'a, Message> 
     );
     content = content.push(file_row);
 
+    let mut buttons = vec![
+        button(text(l.text(msg::DIALOG_CLOSE)))
+            .style(button::secondary)
+            .padding([8, 16])
+            .on_press(close)
+            .into(),
+    ];
     if page.file.is_some() {
         let mut name = text_input("", &page.name).padding(8);
         if idle {
@@ -461,13 +474,20 @@ pub fn view<'a>(page: &'a ImportView, l: &'a Localizer) -> Element<'a, Message> 
             Activity::Importing => (msg::IMPORT_BUSY, None),
             _ => (msg::IMPORT_BUTTON, page.request().map(|_| Message::Import)),
         };
-        content = content.push(
-            button(text(l.text(label)))
-                .style(button::primary)
-                .on_press_maybe(on_press),
-        );
+        let import: Element<'a, Message> = button(text(l.text(label)))
+            .style(button::primary)
+            .padding([8, 16])
+            .on_press_maybe(on_press)
+            .into();
+        buttons.push(import.map(wrap));
     }
-    scrollable(container(content).padding(32).width(Length::Fill)).into()
+    modal::frame(
+        l.text(msg::IMPORT_TITLE),
+        Element::from(content).map(wrap),
+        buttons,
+        WIDTH,
+        Height::Contents,
+    )
 }
 
 #[cfg(test)]

@@ -970,9 +970,15 @@ fn a_chosen_picture_is_shown_on_the_card() {
 }
 
 fn shows(fixture: &Fixture, label: &str) -> bool {
-    iced_test::simulator(view(&fixture.view, fixture.tree(), &fixture.localizer))
-        .find(label)
-        .is_ok()
+    iced_test::simulator(view(
+        &fixture.view,
+        fixture.tree(),
+        &fixture.localizer,
+        None,
+        std::convert::identity,
+    ))
+    .find(label)
+    .is_ok()
 }
 
 #[test]
@@ -1133,7 +1139,13 @@ impl Fixture {
 /// The messages published by a click on the toolbar button showing the
 /// view `mode`.
 fn click_view_button(fixture: &Fixture, mode: ViewMode) -> Vec<Message> {
-    let mut ui = iced_test::simulator(view(&fixture.view, fixture.tree(), &fixture.localizer));
+    let mut ui = iced_test::simulator(view(
+        &fixture.view,
+        fixture.tree(),
+        &fixture.localizer,
+        None,
+        std::convert::identity,
+    ));
     ui.click(iced_test::selector::id(view::view_button_id(mode)))
         .unwrap();
     ui.into_messages().collect()
@@ -1708,7 +1720,13 @@ fn the_outside_list_is_searched_and_its_cards_link_to_the_tree() {
         (label.last_name.as_str(), label.first_name.as_str()),
         ("Ardal", "Rozenn")
     );
-    let mut ui = iced_test::simulator(view(&fixture.view, fixture.tree(), &fixture.localizer));
+    let mut ui = iced_test::simulator(view(
+        &fixture.view,
+        fixture.tree(),
+        &fixture.localizer,
+        None,
+        std::convert::identity,
+    ));
     ui.click("Ardal").unwrap();
     let messages: Vec<Message> = ui.into_messages().collect();
     assert!(matches!(messages[..], [Message::OpenOutside(person)] if person == outside));
@@ -1797,7 +1815,13 @@ fn other_persons_are_added_to_an_event_from_the_full_card() {
     let mut ui = iced_test::Simulator::with_size(
         iced::Settings::default(),
         Size::new(1000.0, 2000.0),
-        view(&fixture.view, fixture.tree(), &fixture.localizer),
+        view(
+            &fixture.view,
+            fixture.tree(),
+            &fixture.localizer,
+            None,
+            std::convert::identity,
+        ),
     );
     ui.click("+ Add a person").unwrap();
     let messages: Vec<Message> = ui.into_messages().collect();

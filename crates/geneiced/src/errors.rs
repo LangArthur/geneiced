@@ -47,8 +47,8 @@ pub fn heredis(l: &Localizer, error: &HeredisError) -> String {
 }
 
 /// Why an import failed.
-pub fn import(l: &Localizer, error: &crate::import_page::ImportError) -> String {
-    use crate::import_page::ImportError;
+pub fn import(l: &Localizer, error: &crate::import_dialog::ImportError) -> String {
+    use crate::import_dialog::ImportError;
     match error {
         ImportError::Heredis(error) => heredis(l, error),
         ImportError::Storage(error) => describe(l, error),

@@ -1,6 +1,6 @@
-//! The export page: the whole tree to a GEDCOM 7 file or a GEDZIP archive.
+//! The export dialog: the whole tree to a GEDCOM 7 file or a GEDZIP archive.
 //!
-//! The page says what the export holds, offers the two formats, and asks
+//! The dialog says what the export holds, offers the two formats, and asks
 //! for the destination with the system's save dialog. The file is written
 //! on a background thread from a copy of the tree, so that the interface
 //! stays responsive and later edits do not change an export in progress.
@@ -11,13 +11,14 @@ use std::sync::Arc;
 use geneiced_core::Document;
 use geneiced_gedcom::{Contents, ExportError, ExportReport, ExportRequest, Format, Timestamp};
 use geneiced_i18n::{Localizer, MessageId, msg};
-use iced::widget::{button, column, container, radio, row, scrollable, text};
+use iced::widget::{button, column, container, radio, row, text};
 use iced::{Element, Length, Task};
 
+use crate::modal::{self, Height};
 use crate::tree_page::Notice;
 use crate::{background, errors, theme};
 
-const PAGE_MAX_WIDTH: f32 = 760.0;
+const WIDTH: f32 = 600.0;
 const LABEL_WIDTH: f32 = 160.0;
 
 #[derive(Debug, Clone)]
@@ -27,7 +28,7 @@ pub enum Message {
     Export,
     /// The save dialog closed, with the chosen file unless cancelled.
     DestinationChosen(Option<PathBuf>),
-    /// An export finished. It may come from another tree's page, if the
+    /// An export finished. It may come from another tree's dialog, if the
     /// tree was switched meanwhile: it is still reported.
     Exported {
         destination: PathBuf,
@@ -35,7 +36,7 @@ pub enum Message {
     },
 }
 
-/// What the page is doing.
+/// What the dialog is doing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Activity {
     Idle,
@@ -203,13 +204,15 @@ fn choose_destination(format: Format, tree_name: &str, l: &Localizer) -> Task<Me
     )
 }
 
-pub fn view<'a>(page: &'a ExportView, l: &'a Localizer) -> Element<'a, Message> {
-    let mut content = column![
-        text(l.text(msg::NAV_EXPORT)).size(28),
-        text(l.text(msg::EXPORT_INTRO)),
-    ]
-    .spacing(20)
-    .max_width(PAGE_MAX_WIDTH);
+/// The export dialog; `wrap` turns its messages into the application's,
+/// and `close` closes it. An export in progress goes on once it is closed.
+pub fn view<'a, M: Clone + 'a>(
+    page: &'a ExportView,
+    l: &'a Localizer,
+    wrap: fn(Message) -> M,
+    close: M,
+) -> Element<'a, M> {
+    let mut content = column![text(l.text(msg::EXPORT_INTRO))].spacing(20);
     if let Some(contents) = &page.contents {
         content = content.push(contents_card(contents, l));
     }
@@ -220,9 +223,22 @@ pub fn view<'a>(page: &'a ExportView, l: &'a Localizer) -> Element<'a, Message> 
         Activity::Choosing => (msg::EXPORT_BUTTON, None),
         Activity::Exporting(_) => (msg::EXPORT_BUSY, None),
     };
-    content = content.push(button(text(l.text(label))).on_press_maybe(on_press));
-
-    scrollable(container(content).padding(32).width(Length::Fill)).into()
+    let export: Element<'a, Message> = button(text(l.text(label)))
+        .style(button::primary)
+        .padding([8, 16])
+        .on_press_maybe(on_press)
+        .into();
+    let close = button(text(l.text(msg::DIALOG_CLOSE)))
+        .style(button::secondary)
+        .padding([8, 16])
+        .on_press(close);
+    modal::frame(
+        l.text(msg::EXPORT_TITLE),
+        Element::from(content).map(wrap),
+        vec![close.into(), export.map(wrap)],
+        WIDTH,
+        Height::Contents,
+    )
 }
 
 fn contents_card<'a>(contents: &Contents, l: &'a Localizer) -> Element<'a, Message> {

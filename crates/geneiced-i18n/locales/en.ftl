@@ -10,12 +10,29 @@ unknown = Unknown
 
 menu-file = File
 menu-file-new-tree = New tree…
-menu-file-open-tree = Open tree…
-menu-toggle-navigation = Show or hide the navigation
-menu-tree = Tree
-menu-tree-change-root = Change the root person…
+menu-file-open = Open…
+menu-file-open-recent = Open recent
+menu-file-save = Save
+menu-file-save-as = Save as…
+menu-file-export = Export…
+menu-file-import = Import…
+menu-file-settings = Settings…
+menu-file-quit = Quit
+menu-edit = Edit
+menu-edit-undo = Undo
+menu-edit-redo = Redo
+menu-edit-cut = Cut
+menu-edit-copy = Copy
+menu-edit-paste = Paste
+menu-edit-find = Find
+menu-edit-change-root = Change the root person…
+menu-tools = Tools
+menu-tools-republican = Republican calendar converter
+menu-tools-julian = Julian calendar converter
 menu-help = Help
+menu-help-check-updates = Check for updates
 menu-help-about = About Geneiced…
+menu-toggle-navigation = Show or hide the navigation
 
 ## Navigation bar
 
@@ -24,9 +41,6 @@ nav-outside-persons = Outside persons
 nav-timeline = Timeline
 nav-statistics = Statistics
 nav-relationship = Relationship calculator
-nav-export = Export
-nav-import = Import
-nav-settings = Settings
 
 ## Start-up
 
@@ -92,8 +106,50 @@ sex-male-long = Male
 sex-female-long = Female
 sex-unknown-long = Unknown
 
-## Export page
+## Save as
 
+save-as-title = Save as
+save-as-help = A copy of the tree, with its pictures, is saved in the library under a new name, then opens. The tree as it is now stays unchanged.
+save-as-name = Name of the copy
+save-as-default-name = { $name } (copy)
+save-as-name-required = Enter a name for the copy.
+save-as-save = Save
+save-as-busy = Saving…
+
+## Calendar converters
+
+converter-republican = Republican calendar
+converter-julian = Julian calendar
+converter-republican-to-gregorian = Republican → Gregorian
+converter-gregorian-to-republican = Gregorian → Republican
+converter-julian-to-gregorian = Julian → Gregorian
+converter-gregorian-to-julian = Gregorian → Julian
+converter-swap = Swap the calendars
+converter-close = Close the converter
+converter-full-date = Type a full date: DD/MM/YYYY.
+converter-no-equivalent = This date has no equivalent in the other calendar.
+converter-period = The republican calendar was used in France from { $start } to { $end }.
+converter-julian-help = The Gregorian calendar replaced the Julian calendar from October 1582, in December 1582 in France, later in other countries.
+republican-month-1 = Vendémiaire
+republican-month-2 = Brumaire
+republican-month-3 = Frimaire
+republican-month-4 = Nivôse
+republican-month-5 = Pluviôse
+republican-month-6 = Ventôse
+republican-month-7 = Germinal
+republican-month-8 = Floréal
+republican-month-9 = Prairial
+republican-month-10 = Messidor
+republican-month-11 = Thermidor
+republican-month-12 = Fructidor
+republican-complementary-days = Complementary days
+republican-year = Year { $year }
+republican-date = { $day } { $month }, Year { $year }
+republican-complementary-date = Complementary day { $day }, Year { $year }
+
+## Export dialog
+
+export-title = Export the tree
 export-intro = The whole tree is exported to GEDCOM 7, the standard format read by most genealogy software. Nothing is filtered out: living persons are included.
 export-contents = What the export holds
 export-persons = Persons
@@ -740,6 +796,12 @@ notify-create-failed = The tree could not be created: { $error }
 notify-list-failed = The trees could not be listed: { $error }
 notify-settings-failed = The settings could not be saved: { $error }
 notify-skip-failed = The skipped version could not be saved: { $error }
+notify-update-checking = Checking for updates…
+notify-up-to-date = You are using the latest version of Geneiced ({ $version }).
+notify-update-check-failed = The update check failed. Check the internet connection, then try again.
+notify-copy-saved = The copy “{ $name }” was saved and opened.
+notify-copy-failed = The copy could not be saved: { $error }
+notify-recent-failed = The recently opened trees could not be read: { $error }
 notify-page-not-opened = The page could not be opened in the browser.
 notify-licences-not-opened = The third-party licences could not be opened.
 update-available = Geneiced { $version } is available. You are using version { $current }.
@@ -918,8 +980,9 @@ import-report-source-media = Media of the source “{ $title }” not imported: 
 import-report-place-media = Media of the place “{ $name }” not imported: { $path }
 import-report-event-without-person = “{ $event }” of nobody in the file, not imported ({ $date })
 
-## Import page, its summary and the import warnings.
+## Import dialog, its summary and the import warnings.
 
+import-title = Import a Heredis file
 import-intro = Create a new tree from a Heredis file. Only files of Heredis 20.2 (database version 713) can be imported.
 import-contents-title = What is imported
 import-contents = Every person, with their names, sex, profession, title of nobility and notes; parents and children; marriages and the other events, with their dates, places, sources and the persons linked to them; profile pictures. Persons not linked to the root person by parents and children become outside persons.

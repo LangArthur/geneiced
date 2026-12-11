@@ -13,6 +13,7 @@ use super::canvas::TimelineCanvas;
 use super::{
     Message, PERSON_SEARCH_INPUT, Panel, TimelineView, event_kind_name, event_name, event_types,
 };
+use crate::band::Band;
 use crate::person_search;
 use crate::selectable::selectable;
 use crate::theme;
@@ -28,16 +29,24 @@ const FILTER_WIDTH: f32 = 280.0;
 const FILTER_VISIBLE: usize = 10;
 const FILTER_LIST_HEIGHT: f32 = 340.0;
 
-pub fn view<'a>(
+/// The timeline page, with `band` under its toolbar; `wrap` turns its
+/// messages into the application's.
+pub fn view<'a, M: 'a>(
     page: &'a TimelineView,
     tree: &'a FamilyTree,
     l: &'a Localizer,
-) -> Element<'a, Message> {
-    let content = column![toolbar(page, l), body(page, tree, l)];
-    let mut layers: Vec<Element<'a, Message>> = vec![content.into()];
+    band: Option<Band<'a, M>>,
+    wrap: fn(Message) -> M,
+) -> Element<'a, M> {
+    let mut content = column![toolbar(page, l).map(wrap)];
+    if let Some(band) = band {
+        content = content.push(band.content);
+    }
+    let mut layers: Vec<Element<'a, M>> = vec![content.push(body(page, tree, l).map(wrap)).into()];
+    // The lists open under the toolbar, over the band.
     match page.panel {
-        Some(Panel::Types) => layers.push(filter_panel(page, tree, l)),
-        Some(Panel::Persons) => layers.push(persons_panel(page, tree, l)),
+        Some(Panel::Types) => layers.push(filter_panel(page, tree, l).map(wrap)),
+        Some(Panel::Persons) => layers.push(persons_panel(page, tree, l).map(wrap)),
         None => {}
     }
     stack(layers)

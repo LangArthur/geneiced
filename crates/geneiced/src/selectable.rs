@@ -90,6 +90,11 @@ struct State {
     highlight: Vec<Rectangle>,
 }
 
+/// Whether `tree` is the state of a selectable text with a selection.
+pub fn has_selection(tree: &Tree) -> bool {
+    tree.tag == tree::Tag::of::<State>() && !tree.state.downcast_ref::<State>().range().is_empty()
+}
+
 impl State {
     fn range(&self) -> Range<usize> {
         self.anchor.min(self.focus)..self.anchor.max(self.focus)

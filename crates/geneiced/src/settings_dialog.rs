@@ -1,0 +1,185 @@
+//! The settings dialog: language, theme, undo history, data warnings and
+//! the update check. Every change is applied and saved at once.
+
+use geneiced_core::{Language, ParentAges, Settings, ThemePreference, WarningKind, WarningKinds};
+use geneiced_i18n::{MessageId, msg};
+use iced::widget::{button, column, radio, row, space, text, text_input};
+use iced::{Element, Length};
+
+use crate::app::{App, Message};
+use crate::check::check;
+use crate::modal::{self, Height};
+use crate::theme;
+
+const WIDTH: f32 = 680.0;
+
+/// The settings dialog.
+pub fn view(app: &App) -> Element<'_, Message> {
+    let l = app.localizer();
+    let settings = app.settings();
+    let section = |title: String, body: Element<'static, Message>| {
+        column![text(title).size(17), body].spacing(8)
+    };
+
+    let languages = Language::ALL
+        .into_iter()
+        .fold(row![].spacing(24), |row, language| {
+            row.push(radio(
+                l.language_name(language),
+                language,
+                Some(settings.language),
+                Message::LanguageSelected,
+            ))
+        });
+    let themes = ThemePreference::ALL
+        .into_iter()
+        .fold(row![].spacing(24), |row, preference| {
+            let label = match preference {
+                ThemePreference::Light => l.text(msg::SETTINGS_THEME_LIGHT),
+                ThemePreference::Dark => l.text(msg::SETTINGS_THEME_DARK),
+            };
+            row.push(radio(
+                label,
+                preference,
+                Some(app.effective_theme()),
+                Message::ThemeSelected,
+            ))
+        });
+    let range = Settings::UNDO_HISTORY_SIZE_RANGE;
+    let undo = column![
+        text_input("", app.undo_history_size_draft())
+            .on_input(Message::UndoHistorySizeChanged)
+            .padding(8)
+            .width(Length::Fixed(120.0)),
+        text(l.format(
+            msg::SETTINGS_UNDO_HISTORY_HELP,
+            &[
+                ("min", (*range.start()).into()),
+                ("max", (*range.end()).into()),
+            ],
+        ))
+        .size(13)
+        .style(theme::muted),
+    ]
+    .spacing(6);
+
+    let (youngest, oldest) = app.parent_age_drafts();
+    let age_input = |label: String, draft: &str, is_oldest: bool| {
+        column![
+            text(label).size(13),
+            text_input("", draft)
+                .on_input(move |draft| Message::ParentAgeChanged {
+                    oldest: is_oldest,
+                    draft,
+                })
+                .padding(8)
+                .width(Length::Fixed(120.0)),
+        ]
+        .spacing(4)
+    };
+    let (young_range, old_range) = (ParentAges::YOUNGEST_RANGE, ParentAges::OLDEST_RANGE);
+    let parent_ages = column![
+        text(l.text(msg::SETTINGS_PARENT_AGES)).size(15),
+        row![
+            age_input(l.text(msg::SETTINGS_PARENT_YOUNGEST), youngest, false),
+            age_input(l.text(msg::SETTINGS_PARENT_OLDEST), oldest, true),
+        ]
+        .spacing(16),
+        text(l.format(
+            msg::SETTINGS_PARENT_AGES_HELP,
+            &[
+                ("youngest_min", i64::from(*young_range.start()).into()),
+                ("youngest_max", i64::from(*young_range.end()).into()),
+                ("oldest_min", i64::from(*old_range.start()).into()),
+                ("oldest_max", i64::from(*old_range.end()).into()),
+            ],
+        ))
+        .size(13)
+        .style(theme::muted),
+    ]
+    .spacing(6);
+
+    // Buttons ticking or unticking every kind (disabled when nothing would
+    // change), a tick per kind of data warning, then the ages the parent
+    // checks use.
+    let all_button = |label: MessageId, kinds: WarningKinds, on: bool| {
+        button(text(l.text(label)).size(13))
+            .padding([4, 10])
+            .style(button::secondary)
+            .on_press_maybe(
+                (settings.warning_kinds != kinds).then_some(Message::AllWarningsToggled(on)),
+            )
+    };
+    let warnings = WarningKind::ALL
+        .into_iter()
+        .fold(
+            column![
+                text(l.text(msg::SETTINGS_WARNINGS_HELP))
+                    .size(13)
+                    .style(theme::muted),
+                row![
+                    all_button(msg::SETTINGS_WARNINGS_TICK_ALL, WarningKinds::ALL, true),
+                    all_button(msg::SETTINGS_WARNINGS_UNTICK_ALL, WarningKinds::NONE, false),
+                ]
+                .spacing(8),
+            ]
+            .spacing(8),
+            |list, kind| {
+                list.push(check(
+                    l.text(warning_kind_label(kind)),
+                    settings.warning_kinds.contains(kind),
+                    move |on| Message::WarningToggled(kind, on),
+                ))
+            },
+        )
+        .push(space().height(8))
+        .push(parent_ages);
+
+    let updates = column![
+        check(
+            l.text(msg::SETTINGS_CHECK_UPDATES),
+            settings.check_for_updates,
+            Message::CheckForUpdatesToggled,
+        ),
+        text(l.format(
+            msg::SETTINGS_CHECK_UPDATES_HELP,
+            &[("version", geneiced_update::CURRENT.into())],
+        ))
+        .size(13)
+        .style(theme::muted),
+    ]
+    .spacing(6);
+
+    let sections = column![
+        section(l.text(msg::SETTINGS_LANGUAGE), languages.into()),
+        section(l.text(msg::SETTINGS_THEME), themes.into()),
+        section(l.text(msg::SETTINGS_UNDO_HISTORY), undo.into()),
+        section(l.text(msg::SETTINGS_WARNINGS), warnings.into()),
+        section(l.text(msg::SETTINGS_UPDATES), updates.into()),
+    ]
+    .spacing(28);
+    let close = button(text(l.text(msg::DIALOG_CLOSE)))
+        .style(button::secondary)
+        .padding([8, 16])
+        .on_press(Message::CloseDialog);
+    modal::frame(
+        l.text(msg::SETTINGS_TITLE),
+        sections,
+        vec![close.into()],
+        WIDTH,
+        Height::Scrolling,
+    )
+}
+
+/// The label of the tick turning `kind` on or off.
+fn warning_kind_label(kind: WarningKind) -> MessageId {
+    match kind {
+        WarningKind::DeathBeforeBirth => msg::SETTINGS_WARNING_DEATH_BEFORE_BIRTH,
+        WarningKind::EventBeforeBirth => msg::SETTINGS_WARNING_EVENT_BEFORE_BIRTH,
+        WarningKind::EventAfterDeath => msg::SETTINGS_WARNING_EVENT_AFTER_DEATH,
+        WarningKind::ParentBornAfterChild => msg::SETTINGS_WARNING_PARENT_BORN_AFTER_CHILD,
+        WarningKind::ParentTooYoung => msg::SETTINGS_WARNING_PARENT_TOO_YOUNG,
+        WarningKind::ParentTooOld => msg::SETTINGS_WARNING_PARENT_TOO_OLD,
+        WarningKind::ParentDiedBeforeBirth => msg::SETTINGS_WARNING_PARENT_DIED_BEFORE_BIRTH,
+    }
+}

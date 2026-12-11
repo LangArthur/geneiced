@@ -10,6 +10,10 @@ use crate::theme;
 
 const MENU: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h16"/></svg>"#;
 const CLOSE: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>"#;
+/// An arrow head pointing right, for entries opening a submenu.
+const CHEVRON_RIGHT: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></svg>"#;
+/// Two arrows in opposite directions, one above the other.
+const SWAP: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h15M15 4l4 4-4 4M20 16H5M9 12l-4 4 4 4"/></svg>"#;
 const BIN: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5"/></svg>"#;
 /// Two chain links holding each other, along the rising diagonal.
 const LINK: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round"><g transform="rotate(-45 12 12)"><rect x="2" y="8" width="11" height="8" rx="4"/><rect x="11" y="8" width="11" height="8" rx="4"/></g></svg>"#;
@@ -44,6 +48,16 @@ pub fn menu<'a>(color: fn(&Theme) -> Color) -> Svg<'a> {
 
 pub fn close<'a>(color: fn(&Theme) -> Color) -> Svg<'a> {
     icon(CLOSE, 14.0, color)
+}
+
+/// The arrow of a menu entry opening a submenu.
+pub fn chevron_right<'a>(color: fn(&Theme) -> Color) -> Svg<'a> {
+    icon(CHEVRON_RIGHT, 14.0, color)
+}
+
+/// Swaps two things, such as the calendars of a converter.
+pub fn swap<'a>(color: fn(&Theme) -> Color) -> Svg<'a> {
+    icon(SWAP, 16.0, color)
 }
 
 /// The tree view of the family tree page.
