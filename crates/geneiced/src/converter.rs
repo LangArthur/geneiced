@@ -250,7 +250,7 @@ impl Converter {
         );
         let mut controls = row![
             side(l, label, other),
-            text("=").size(15).style(theme::muted),
+            text("↔").size(15).style(theme::muted),
             side(l, msg::CONVERTER_GREGORIAN, gregorian),
         ]
         .spacing(12)
