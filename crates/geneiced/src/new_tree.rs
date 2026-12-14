@@ -2,10 +2,12 @@
 
 use geneiced_core::{Person, PersonId, Sex};
 use geneiced_i18n::{Localizer, msg};
-use iced::widget::{Id, button, column, container, radio, row, space, text, text_input};
-use iced::{Alignment, Element, Length};
+use iced::Element;
+use iced::widget::{Id, button, column, radio, row, text, text_input};
 
-use crate::theme;
+use crate::modal::{self, Height};
+
+const WIDTH: f32 = 480.0;
 
 pub const NAME_INPUT: Id = Id::new("new-tree-name");
 
@@ -133,13 +135,7 @@ impl Form {
             .style(button::primary)
             .padding([8, 16])
             .on_press_maybe((!self.submitting).then_some(Message::Submit));
-        let cancel = button(text(localizer.text(msg::DIALOG_CANCEL)))
-            .style(button::secondary)
-            .padding([8, 16])
-            .on_press(Message::Cancel);
-
-        let content = column![
-            text(localizer.text(msg::NEW_TREE_TITLE)).size(22),
+        let body = column![
             name_field,
             column![
                 text(localizer.text(msg::NEW_TREE_ROOT_SECTION)).size(17),
@@ -149,17 +145,17 @@ impl Form {
             field(localizer.text(msg::PERSON_FIRST_NAMES), first_names.into()),
             field(localizer.text(msg::PERSON_LAST_NAME), last_name.into()),
             field(localizer.text(msg::PERSON_SEX), sexes.into()),
-            row![space::horizontal(), cancel, create]
-                .spacing(8)
-                .align_y(Alignment::Center),
         ]
         .spacing(16);
-
-        container(content)
-            .padding(24)
-            .width(Length::Fixed(480.0))
-            .style(theme::panel)
-            .into()
+        modal::frame(
+            localizer,
+            localizer.text(msg::NEW_TREE_TITLE),
+            body,
+            vec![create.into()],
+            WIDTH,
+            Height::Contents,
+            Some(Message::Cancel),
+        )
     }
 }
 

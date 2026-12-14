@@ -53,7 +53,6 @@ library-error-help = Geneiced enregistre vos arbres dans { $path }. Vérifiez qu
 
 ## Dialogs
 
-dialog-cancel = Annuler
 dialog-create = Créer
 dialog-open = Ouvrir
 dialog-close = Fermer
@@ -720,9 +719,7 @@ outside-count = { $count ->
 outside-new = Nouvelle personne extérieure
 outside-empty = Aucune personne extérieure pour l’instant. Les personnes extérieures sont liées à la famille, sans que l’on sache encore comment : ajoutez-en une, décrivez-la dans ses notes, et donnez-lui un parent ou un enfant de l’arbre une fois le lien trouvé.
 outside-no-match = Aucune personne extérieure ne correspond à cette recherche.
-outside-help = Cliquez sur une personne pour afficher sa fiche complète.
-outside-link-help = Donner à cette personne un parent ou un enfant de l’arbre la fait rejoindre l’arbre.
-outside-close = Fermer
+outside-help = Survolez ou cliquez sur une personne pour afficher sa fiche complète, faites un clic droit pour lui ajouter un parent ou un enfant. Une personne qui reçoit un parent ou un enfant de l’arbre le rejoint.
 parent-form-copy = Copier une personne existante
 parent-form-copy-help = Choisissez une personne de l’arbre : elle devient ce parent et apparaît aux deux endroits de l’arbre.
 parent-form-copy-placeholder = Rechercher une personne…

@@ -15,7 +15,7 @@ use geneiced_core::{FamilyTree, Language, Membership, PartialDate};
 use geneiced_heredis::{HeredisError, ReportHeader};
 use geneiced_i18n::{Localizer, MessageId, msg};
 use geneiced_storage::{Library, PictureImport, StorageError, TreeImport};
-use iced::widget::{button, column, container, row, space, text, text_input};
+use iced::widget::{button, column, container, row, text, text_input};
 use iced::{Alignment, Element, Length, Task};
 
 use crate::background::{self, JobError};
@@ -353,37 +353,30 @@ impl ImportSummary {
                 ])
             });
         let report = self.report.display().to_string();
-        let actions = row![
-            space::horizontal(),
-            button(text(l.text(msg::DIALOG_CLOSE)))
-                .style(button::secondary)
-                .padding([8, 16])
-                .on_press(Message::CloseSummary),
-            button(text(l.text(msg::IMPORT_SUMMARY_OPEN_REPORT)))
-                .style(button::primary)
-                .padding([8, 16])
-                .on_press(Message::OpenReport(self.report.clone())),
+        let open_report = button(text(l.text(msg::IMPORT_SUMMARY_OPEN_REPORT)))
+            .style(button::primary)
+            .padding([8, 16])
+            .on_press(Message::OpenReport(self.report.clone()));
+        let body = column![
+            text(l.format(
+                msg::IMPORT_SUMMARY_TREE,
+                &[("name", self.name.as_str().into())]
+            )),
+            table,
+            text(l.format(msg::IMPORT_SUMMARY_REPORT, &[("path", report.into())]))
+                .size(13)
+                .style(theme::muted),
         ]
-        .spacing(8);
-        container(
-            column![
-                text(l.text(msg::IMPORT_SUMMARY_TITLE)).size(22),
-                text(l.format(
-                    msg::IMPORT_SUMMARY_TREE,
-                    &[("name", self.name.as_str().into())]
-                )),
-                table,
-                text(l.format(msg::IMPORT_SUMMARY_REPORT, &[("path", report.into())]))
-                    .size(13)
-                    .style(theme::muted),
-                actions,
-            ]
-            .spacing(16),
+        .spacing(16);
+        modal::frame(
+            l,
+            l.text(msg::IMPORT_SUMMARY_TITLE),
+            body,
+            vec![open_report.into()],
+            SUMMARY_WIDTH,
+            Height::Contents,
+            Some(Message::CloseSummary),
         )
-        .padding(24)
-        .width(Length::Fixed(SUMMARY_WIDTH))
-        .style(theme::panel)
-        .into()
     }
 
     #[cfg(test)]
@@ -442,13 +435,7 @@ pub fn view<'a, M: Clone + 'a>(
     );
     content = content.push(file_row);
 
-    let mut buttons = vec![
-        button(text(l.text(msg::DIALOG_CLOSE)))
-            .style(button::secondary)
-            .padding([8, 16])
-            .on_press(close)
-            .into(),
-    ];
+    let mut buttons = Vec::new();
     if page.file.is_some() {
         let mut name = text_input("", &page.name).padding(8);
         if idle {
@@ -476,11 +463,13 @@ pub fn view<'a, M: Clone + 'a>(
         buttons.push(import.map(wrap));
     }
     modal::frame(
+        l,
         l.text(msg::IMPORT_TITLE),
         Element::from(content).map(wrap),
         buttons,
         WIDTH,
         Height::Contents,
+        Some(close),
     )
 }
 

@@ -103,10 +103,6 @@ impl Form {
                     .style(theme::error_text),
             );
         }
-        let cancel = button(text(l.text(msg::DIALOG_CANCEL)))
-            .style(button::secondary)
-            .padding([8, 16])
-            .on_press_maybe((!self.busy).then_some(Message::Cancel));
         let label = if self.busy {
             msg::SAVE_AS_BUSY
         } else {
@@ -116,12 +112,15 @@ impl Form {
             .style(button::primary)
             .padding([8, 16])
             .on_press_maybe((!self.busy).then_some(Message::Save));
+        // The copy cannot be stopped once started.
         modal::frame(
+            l,
             l.text(msg::SAVE_AS_TITLE),
             body,
-            vec![cancel.into(), save.into()],
+            vec![save.into()],
             WIDTH,
             Height::Contents,
+            (!self.busy).then_some(Message::Cancel),
         )
     }
 }

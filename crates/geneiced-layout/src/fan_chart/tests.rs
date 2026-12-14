@@ -363,6 +363,48 @@ fn label_boxes_stay_inside_their_cell_and_upright() {
 }
 
 #[test]
+fn taller_label_boxes_are_shorter_and_stay_inside_their_cell() {
+    let config = FanChartConfig::default();
+    for generation in 1..6 {
+        let cell = Cell::sector(
+            &config,
+            generation,
+            0.0,
+            1.0 / f64::from(1_u32 << generation),
+        );
+        let usual = cell.label(&config);
+        let taller = cell.label_at_least(&config, 70.0);
+        if generation < config.first_radial_generation {
+            assert!(close_to(taller.thickness, 70.0), "generation {generation}");
+            assert!(taller.thickness > usual.thickness);
+            assert!(taller.length < usual.length);
+            // Still long enough for a name.
+            assert!(taller.length > 150.0, "generation {generation}");
+        } else {
+            // Across the ring, the box keeps its size.
+            assert_eq!(taller, usual);
+        }
+        let (half_length, half_thickness) = (taller.length / 2.0, taller.thickness / 2.0);
+        for (x, y) in [
+            (-half_length, -half_thickness),
+            (half_length, -half_thickness),
+            (-half_length, half_thickness),
+            (half_length, half_thickness),
+        ] {
+            assert!(cell.contains(taller.to_layout(Point::new(x, y))));
+        }
+        // Never thicker than the ring, nor thinner than usual.
+        let widest = cell.label_at_least(&config, 1000.0);
+        assert!(widest.thickness <= cell.outer_radius - cell.inner_radius);
+        assert_eq!(cell.label_at_least(&config, 1.0), usual);
+    }
+}
+
+fn close_to(a: f32, b: f32) -> bool {
+    (a - b).abs() < 1e-3
+}
+
+#[test]
 fn areas_list_the_cells_they_meet() {
     let tree = generate(GeneratorConfig {
         generations: 7,

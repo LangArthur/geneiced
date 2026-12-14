@@ -158,16 +158,14 @@ pub fn view(app: &App) -> Element<'_, Message> {
         section(l.text(msg::SETTINGS_UPDATES), updates.into()),
     ]
     .spacing(28);
-    let close = button(text(l.text(msg::DIALOG_CLOSE)))
-        .style(button::secondary)
-        .padding([8, 16])
-        .on_press(Message::CloseDialog);
     modal::frame(
+        l,
         l.text(msg::SETTINGS_TITLE),
         sections,
-        vec![close.into()],
+        Vec::new(),
         WIDTH,
         Height::Scrolling,
+        Some(Message::CloseDialog),
     )
 }
 

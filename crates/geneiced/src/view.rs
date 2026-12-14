@@ -3,7 +3,7 @@
 use geneiced_i18n::{Localizer, msg};
 use geneiced_storage::TreeState as StoredTreeState;
 use iced::widget::{
-    Column, button, center, column, container, opaque, row, scrollable, space, stack, text,
+    Column, button, center, column, container, row, scrollable, space, stack, text,
 };
 use iced::{Alignment, Element, Length, Theme};
 
@@ -13,6 +13,7 @@ use crate::clipboard;
 use crate::errors;
 use crate::icons;
 use crate::menu;
+use crate::modal::{self, Height};
 use crate::theme;
 use crate::toast::ToastKind;
 
@@ -20,8 +21,7 @@ const NAV_WIDTH: f32 = 230.0;
 /// Trees shown in the open dialog before its list scrolls.
 const TREE_LIST_VISIBLE: usize = 7;
 const TREE_LIST_HEIGHT: f32 = 420.0;
-/// Space kept between a dialog and the edges of the window.
-const DIALOG_MARGIN: f32 = 24.0;
+const OPEN_TREE_WIDTH: f32 = 480.0;
 
 pub fn view(app: &App) -> Element<'_, Message> {
     let mut body = row![];
@@ -214,7 +214,8 @@ fn dialog_overlay<'a>(app: &'a App, dialog: &'a Dialog) -> Element<'a, Message> 
         Dialog::ImportSummary(summary) => summary.view(l).map(Message::Import),
         Dialog::About(about) => about.view(l),
     };
-    opaque(center(card).padding(DIALOG_MARGIN).style(theme::backdrop))
+    // A click outside the dialog closes it, as its × does.
+    modal::backdrop(card, Some(Message::CloseDialog))
 }
 
 fn open_tree_dialog<'a>(
@@ -275,22 +276,15 @@ fn open_tree_dialog<'a>(
             scrollable(entries).height(height).into()
         }
     };
-    let close = button(text(l.text(msg::DIALOG_CLOSE)))
-        .style(button::secondary)
-        .padding([8, 16])
-        .on_press(Message::CloseDialog);
-    container(
-        column![
-            text(l.text(msg::OPEN_TREE_TITLE)).size(22),
-            body,
-            row![space::horizontal(), close],
-        ]
-        .spacing(16),
+    modal::frame(
+        l,
+        l.text(msg::OPEN_TREE_TITLE),
+        body,
+        Vec::new(),
+        OPEN_TREE_WIDTH,
+        Height::Contents,
+        Some(Message::CloseDialog),
     )
-    .padding(24)
-    .width(Length::Fixed(480.0))
-    .style(theme::panel)
-    .into()
 }
 
 type ContainerStyle = fn(&Theme) -> container::Style;

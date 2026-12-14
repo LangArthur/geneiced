@@ -230,6 +230,11 @@ A dialog opened from the File menu, available whether or not a tree is open. Eve
 - Short, non-blocking notifications that disappear on their own, used for example after an undo or redo.
 - The notification of a new version is the exception: it stays until it is closed (see [Update check](#update-check)).
 
+## Dialogs
+
+- Dialogs float over the dimmed window. They close with a × at their top right, with Escape, or with a click outside them; they have no Close or Cancel button, only their action button when they have one (Export, Import, Save, Delete...).
+- The form of a new person (add parent, add child, outside person, spouse) closes with its × or Escape only, never with a click outside, so that a stray click does not lose what was typed.
+
 # Family tree page
 
 The most important page of the application. It offers several views of the tree: the tree view (default) and the fan chart, chosen with two icon buttons on the toolbar, named by their tooltips. The graph view comes in V2.
@@ -253,6 +258,7 @@ The most important page of the application. It offers several views of the tree:
 Each person in the tree is shown as a summary card with:
 
 - name;
+- the title of nobility, when known, on a small muted line under the first names;
 - picture (the person's own, or the default picture for their sex);
 - birth date and death date ("Unknown" when missing);
 - sex, shown by a coloured border: blue for male, pink for female, neutral for unknown;
@@ -319,13 +325,14 @@ Each person in the tree is shown as a summary card with:
 
 - Shows the ancestors of the selected person only, as a fan (never their siblings).
 - The number of generations is configurable.
+- Cells show the texts of the summary cards that fit them (last name, first name, title of nobility, years).
 - Same hover and click behaviour as the tree view.
 
 # Outside persons section
 
 - An entry of the navigation bar. A searchable gallery of the outside persons as cards drawn like the summary cards of the tree (picture, name, dates), with a "New outside person" button opening the same form as Add parent.
-- Clicking an outside person opens their full card over the gallery, in a drawer on the right: the same editable card as on the family tree, with the usual notes to describe how they may be related.
-- The full card of an outside person has Add parent, Add child and Delete buttons above it. Choosing a person of the family tree as their parent or child makes them join the family tree (a notification says so), and they leave this section.
+- Pointing at an outside person or clicking them opens their full card over the gallery, beside their card, with the same behaviour as on the family tree: the same editable card, with the usual notes to describe how they may be related.
+- Right-clicking an outside person offers Add parent, Add child and Delete. Choosing a person of the family tree as their parent or child makes them join the family tree (a notification says so), and they leave this section.
 - A link to an outside person from another page (timeline, relationship calculator...) opens their card in this section.
 
 # Timeline page

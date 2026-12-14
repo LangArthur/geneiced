@@ -726,7 +726,7 @@ impl App {
                 ])
             }
             Message::CloseDialog => {
-                self.dialog = None;
+                self.close_dialog();
                 Task::none()
             }
             Message::NewTree(message) => self.update_new_tree(message),
@@ -1288,7 +1288,7 @@ impl App {
         let (page, message) = if outside {
             (
                 Page::OutsidePersons,
-                tree_page::Message::OpenOutside(person),
+                tree_page::Message::ShowOutside(person),
             )
         } else {
             (Page::FamilyTree, tree_page::Message::Select(person))
@@ -1403,6 +1403,14 @@ impl App {
         }
     }
 
+    /// Closes the dialog (Escape, its ×, a click outside it), unless it is
+    /// copying the tree, which cannot be stopped.
+    fn close_dialog(&mut self) {
+        if !matches!(&self.dialog, Some(Dialog::SaveAs(form)) if form.is_busy()) {
+            self.dialog = None;
+        }
+    }
+
     fn shortcut(&mut self, shortcut: Shortcut) -> Task<Message> {
         match shortcut {
             Shortcut::Escape => {
@@ -1415,10 +1423,8 @@ impl App {
                     // Its search results closed first.
                     return Task::none();
                 }
-                if let Some(dialog) = &self.dialog {
-                    if !matches!(dialog, Dialog::SaveAs(form) if form.is_busy()) {
-                        self.dialog = None;
-                    }
+                if self.dialog.is_some() {
+                    self.close_dialog();
                     return Task::none();
                 }
                 let (closed, outcome) = match &mut self.tree {
@@ -2025,6 +2031,28 @@ mod tests {
         simulator(view(app)).find(label).is_ok()
     }
 
+    /// Clicks the close button (×) of the dialog and returns the produced
+    /// messages.
+    fn click_cross(app: &App) -> Vec<Message> {
+        let mut ui = simulator(view(app));
+        if let Err(error) = ui.click(iced_test::selector::id(crate::modal::CLOSE_BUTTON)) {
+            panic!("cannot click the close button: {error}");
+        }
+        ui.into_messages().collect()
+    }
+
+    /// Presses and releases the left button at `position` and returns the
+    /// produced messages.
+    fn press_at(app: &App, position: iced::Point) -> Vec<Message> {
+        let mut ui = simulator(view(app));
+        ui.point_at(position);
+        ui.simulate([
+            iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
+            iced::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)),
+        ]);
+        ui.into_messages().collect()
+    }
+
     fn open_new_tree(app: &mut App, library: &Library) {
         let root = Person {
             first_names: vec!["Aube".into()],
@@ -2071,8 +2099,10 @@ mod tests {
         let _ = app.update(Message::ShowNewTree);
         assert!(matches!(app.dialog(), Some(Dialog::NewTree(_))));
         assert!(shows(&app, "Root person"));
+        // The × replaces the Cancel button.
+        assert!(!shows(&app, "Cancel"));
 
-        let messages = click(&app, "Cancel");
+        let messages = click_cross(&app);
         for message in messages {
             let _ = app.update(message);
         }
@@ -2154,8 +2184,10 @@ mod tests {
         let _ = app.update(Message::Navigate(Page::Timeline));
         let _ = app.update(Message::Kinship(kinship_page::Message::ShowPerson(rozenn)));
         assert_eq!(app.page(), Page::OutsidePersons);
+        // The gallery is drawn on a canvas: the texts found are the full
+        // card's.
         assert!(shows(&app, "Rozenn"));
-        assert!(shows(&app, "Add child"));
+        assert!(shows(&app, "Notes"));
         // And back to the family tree.
         let _ = app.update(Message::Navigate(Page::FamilyTree));
         assert!(!shows(&app, "1 outside person"));
@@ -2304,8 +2336,31 @@ mod tests {
         let _ = app.update(Message::LanguageSelected(Language::French));
         assert!(shows(&app, "Paramètres"));
         assert_eq!(app.settings().language, Language::French);
-        let messages = click(&app, "Fermer");
+        let messages = click_cross(&app);
         assert!(matches!(messages.as_slice(), [Message::CloseDialog]));
+    }
+
+    #[test]
+    fn dialogs_close_with_their_cross_or_a_click_outside() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut app, _) = start(dir.path());
+        let _ = app.update(Message::MenuAction(menu::Action::Settings));
+        assert!(matches!(app.dialog(), Some(Dialog::Settings)));
+        // No button closes it at the bottom any more.
+        assert!(!shows(&app, "Close"));
+
+        // A press on the dialog keeps it open.
+        let title = simulator(view(&app)).find("Settings").unwrap().bounds();
+        assert!(press_at(&app, title.center()).is_empty());
+        // A press around it closes it, as its × does.
+        let messages = press_at(&app, iced::Point::new(4.0, 400.0));
+        assert!(matches!(messages.as_slice(), [Message::CloseDialog]));
+        assert!(matches!(
+            click_cross(&app).as_slice(),
+            [Message::CloseDialog]
+        ));
+        let _ = app.update(Message::CloseDialog);
+        assert!(app.dialog().is_none());
     }
 
     #[test]
@@ -3221,9 +3276,13 @@ mod tests {
         )));
         let _ = app.update(Message::SaveAs(save_as::Message::Save));
         assert!(shows(&app, "Saving…"));
-        // Not cancelled while the copy is written.
+        // Not cancelled while the copy is written: neither Escape nor a
+        // click outside closes it, and its × is disabled.
         let _ = app.update(Message::Shortcut(Shortcut::Escape));
         assert!(matches!(app.dialog(), Some(Dialog::SaveAs(_))));
+        let _ = app.update(Message::CloseDialog);
+        assert!(matches!(app.dialog(), Some(Dialog::SaveAs(_))));
+        assert!(click_cross(&app).is_empty());
 
         // What the background tasks do.
         let copy = library.copy_tree(&original, "Valbrume 1900").unwrap();

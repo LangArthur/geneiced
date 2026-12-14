@@ -29,6 +29,8 @@ pub struct CardText {
     pub overview_name: String,
     /// The first of the first names.
     pub first_name: String,
+    /// The title of nobility, on a line of its own under the first name.
+    pub title: Option<String>,
     pub birth: String,
     pub death: String,
     /// The thumbnail of the person's own picture.
@@ -107,6 +109,9 @@ impl Labels {
                     metrics::FIRST_NAMES_SIZE,
                     Font::DEFAULT,
                 ),
+                title: person
+                    .title()
+                    .map(|title| fit(title.to_owned(), width, metrics::TITLE_SIZE, Font::DEFAULT)),
                 birth: fit(
                     localizer.format(msg::CARD_BIRTH, &[("date", date(EventKind::Birth).into())]),
                     width,

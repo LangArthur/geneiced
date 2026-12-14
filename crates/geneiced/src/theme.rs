@@ -208,26 +208,6 @@ pub fn panel(theme: &Theme) -> container::Style {
     }
 }
 
-/// A panel as high as the page, over its right side.
-pub fn drawer(theme: &Theme) -> container::Style {
-    let palette = theme.extended_palette();
-    container::Style {
-        background: Some(palette.background.base.color.into()),
-        text_color: Some(palette.background.base.text),
-        border: Border {
-            color: palette.background.neutral.color,
-            width: 1.0,
-            radius: 0.0.into(),
-        },
-        shadow: Shadow {
-            color: Color::from_rgba(0.0, 0.0, 0.0, 0.25),
-            offset: Vector::new(-4.0, 0.0),
-            blur_radius: 16.0,
-        },
-        snap: true,
-    }
-}
-
 /// Menu bar and navigation bar.
 pub fn bar(theme: &Theme) -> container::Style {
     let palette = theme.extended_palette();
@@ -526,7 +506,8 @@ pub fn picture_background(colors: &TreeColors, sex: geneiced_core::Sex) -> Color
 }
 
 /// Surface of a person's cell in the fan chart: their sex colour, faded into
-/// the card colour. Cell texts use [`TreeColors::text`].
+/// the card colour. Cell texts use [`TreeColors::text`] (the muted colour
+/// lacks contrast on some tints).
 pub fn fan_cell(colors: &TreeColors, sex: geneiced_core::Sex) -> Color {
     faded_sex(colors, sex, 0.25)
 }

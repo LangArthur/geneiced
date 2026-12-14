@@ -23,6 +23,16 @@ of its version: its text becomes the notes of the GitHub release.
   automatic check is turned off, and says when Geneiced is up to date.
 - **UI update**: menu bar has been compacted, text in export and import modals
 has be rephrased and simplified.
+- **Outside persons**: their cards are drawn like those of the family tree,
+  with the check of a complete card and the warning badges. Pointing at a card
+  or clicking it opens the full card beside it, as in the family tree, and a
+  right-click offers Add parent, Add child and Delete.
+- **Titles of nobility** are shown on the cards, under the first name, and in
+  the fan chart cells that have room for them.
+- **Dialogs** close with the × at their top right, Escape or a click outside
+  them; their Close and Cancel buttons are gone. The form of a new person
+  closes with its × or Escape only, so that a stray click does not lose what
+  was typed.
 
 ## 0.2.0
 

@@ -4,11 +4,12 @@ use std::path::{Path, PathBuf};
 
 use geneiced_i18n::{Localizer, MessageId, msg};
 use geneiced_update::{CURRENT, GENEICED};
-use iced::widget::{Column, button, column, container, image, row, space, text};
+use iced::widget::{Column, button, column, container, image, row, text};
 use iced::{Alignment, Element, Length};
 
 use crate::app::Message;
 use crate::icons;
+use crate::modal;
 use crate::selectable::selectable;
 use crate::theme;
 
@@ -124,13 +125,9 @@ impl About {
                 )
             });
 
-        let close = button(text(l.text(msg::DIALOG_CLOSE)))
-            .style(button::secondary)
-            .padding([8, 16])
-            .on_press(Message::CloseDialog);
         container(
             column![
-                heading,
+                modal::title_bar(l, heading, Some(Message::CloseDialog)),
                 text(l.text(msg::ABOUT_DESCRIPTION)).size(14),
                 column![
                     selectable(copyright()).size(13),
@@ -139,7 +136,6 @@ impl About {
                 .spacing(2),
                 links,
                 column![text(l.text(msg::ABOUT_ICONS)).size(15), credits].spacing(6),
-                row![space::horizontal(), close],
             ]
             .spacing(16),
         )

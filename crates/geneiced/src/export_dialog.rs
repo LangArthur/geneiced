@@ -228,16 +228,14 @@ pub fn view<'a, M: Clone + 'a>(
         .padding([8, 16])
         .on_press_maybe(on_press)
         .into();
-    let close = button(text(l.text(msg::DIALOG_CLOSE)))
-        .style(button::secondary)
-        .padding([8, 16])
-        .on_press(close);
     modal::frame(
+        l,
         l.text(msg::EXPORT_TITLE),
         Element::from(content).map(wrap),
-        vec![close.into(), export.map(wrap)],
+        vec![export.map(wrap)],
         WIDTH,
         Height::Contents,
+        Some(close),
     )
 }
 

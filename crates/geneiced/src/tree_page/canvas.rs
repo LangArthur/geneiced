@@ -15,7 +15,7 @@ use iced::{
     Color, Font, Pixels, Point, Rectangle, Renderer, Size, Theme, Vector, alignment, mouse, window,
 };
 
-use super::labels::{BOLD, Labels};
+use super::labels::{BOLD, CardText, Labels};
 use super::metrics;
 use super::{Message, layout_size};
 use crate::click::PendingClick;
@@ -298,14 +298,21 @@ impl Program<Message> for TreeCanvas<'_> {
                 self.draw_overview_name(&mut frame, card, node.person, &colors, zoom);
                 continue;
             }
-            self.draw_card_texts(&mut frame, card, node.person, &colors, zoom);
+            if let Some(texts) = self.labels.get(node.person) {
+                draw_card_texts(&mut frame, card, texts, &colors, zoom);
+            }
             if let Some(sosa) = &node.sosa {
                 let label = self
                     .localizer
                     .format(msg::CARD_SOSA, &[("number", sosa.to_string().into())]);
                 draw_sosa(&mut frame, card, &label, &style);
             }
-            self.draw_badges(&mut frame, card, node.person, &colors, zoom);
+            let marks = CardMarks {
+                warning: self.warnings.has_warnings(node.person),
+                duplicate: self.duplicates.is_suspected(self.tree, node.person),
+                complete: self.completeness.is_complete(node.person),
+            };
+            draw_card_marks(&mut frame, card, marks, &colors, zoom);
             let occurrences = self.layout.occurrences(node.person);
             if let Some(position) = occurrences.iter().position(|other| *other == id) {
                 let label = format!("{}/{}", position + 1, occurrences.len());
@@ -338,37 +345,6 @@ impl Program<Message> for TreeCanvas<'_> {
 }
 
 impl TreeCanvas<'_> {
-    /// The warning and duplicate badges of a card, across its top edge on
-    /// the left, and the check of a complete card, across its bottom edge on
-    /// the left.
-    fn draw_badges(
-        &self,
-        frame: &mut Frame,
-        card: Rectangle,
-        person: PersonId,
-        colors: &TreeColors,
-        zoom: f32,
-    ) {
-        let size = metrics::BADGE * zoom;
-        let mut x = card.x + metrics::PADDING * zoom;
-        let y = card.y - size / 2.0;
-        if self.warnings.has_warnings(person) {
-            draw_warning_badge(frame, Point::new(x, y), size, colors);
-            x += size + 4.0 * zoom;
-        }
-        if self.duplicates.is_suspected(self.tree, person) {
-            draw_duplicate_badge(frame, Point::new(x, y), size, colors);
-        }
-        if self.completeness.is_complete(person) {
-            let size = metrics::CHECK * zoom;
-            let top_left = Point::new(
-                card.x + metrics::PADDING * zoom,
-                card.y + card.height - size / 2.0,
-            );
-            draw_complete_check(frame, top_left, size, colors);
-        }
-    }
-
     fn publish_hover(
         &self,
         state: &mut CanvasState,
@@ -406,71 +382,136 @@ impl TreeCanvas<'_> {
             ..Text::default()
         });
     }
+}
 
-    fn draw_card_texts(
-        &self,
-        frame: &mut Frame,
-        card: Rectangle,
-        person: PersonId,
-        colors: &TreeColors,
-        zoom: f32,
-    ) {
-        let Some(texts) = self.labels.get(person) else {
-            return;
-        };
-        let x = card.x + metrics::TEXT_X * zoom;
-        let lines = [
-            (
-                &texts.last_name,
-                metrics::NAME_Y,
-                metrics::NAME_SIZE,
-                BOLD,
-                colors.text,
-            ),
-            (
-                &texts.first_name,
-                metrics::FIRST_NAMES_Y,
-                metrics::FIRST_NAMES_SIZE,
-                Font::DEFAULT,
-                colors.text,
-            ),
-            (
-                &texts.birth,
-                metrics::BIRTH_Y,
-                metrics::DATE_SIZE,
-                Font::DEFAULT,
-                colors.muted,
-            ),
-            (
-                &texts.death,
-                metrics::DEATH_Y,
-                metrics::DATE_SIZE,
-                Font::DEFAULT,
-                colors.muted,
-            ),
-        ];
-        for (content, y, size, font, color) in lines {
-            frame.fill_text(Text {
-                content: content.clone(),
-                position: Point::new(x, card.y + y * zoom),
-                max_width: f32::INFINITY,
-                color,
-                size: Pixels(size * zoom),
-                font,
-                align_x: iced::advanced::text::Alignment::Left,
-                align_y: alignment::Vertical::Top,
-                ..Text::default()
-            });
-        }
+/// The badges and check of a summary card.
+#[derive(Debug, Clone, Copy, Default)]
+pub(super) struct CardMarks {
+    /// The person has data warnings.
+    pub warning: bool,
+    /// The person has suspected duplicates.
+    pub duplicate: bool,
+    /// The person's card is complete.
+    pub complete: bool,
+}
+
+/// The warning and duplicate badges of a card, across its top edge on the
+/// left, and the check of a complete card, across its bottom edge on the
+/// left.
+pub(super) fn draw_card_marks(
+    frame: &mut Frame,
+    card: Rectangle,
+    marks: CardMarks,
+    colors: &TreeColors,
+    zoom: f32,
+) {
+    let size = metrics::BADGE * zoom;
+    let mut x = card.x + metrics::PADDING * zoom;
+    let y = card.y - size / 2.0;
+    if marks.warning {
+        draw_warning_badge(frame, Point::new(x, y), size, colors);
+        x += size + 4.0 * zoom;
+    }
+    if marks.duplicate {
+        draw_duplicate_badge(frame, Point::new(x, y), size, colors);
+    }
+    if marks.complete {
+        let size = metrics::CHECK * zoom;
+        let top_left = Point::new(
+            card.x + metrics::PADDING * zoom,
+            card.y + card.height - size / 2.0,
+        );
+        draw_complete_check(frame, top_left, size, colors);
     }
 }
 
-struct CardStyle<'a> {
-    colors: &'a TreeColors,
-    sex: Sex,
-    selected: bool,
-    hovered: bool,
+/// The texts of a summary card: last name, first name, the title of
+/// nobility when known, birth and death.
+pub(super) fn draw_card_texts(
+    frame: &mut Frame,
+    card: Rectangle,
+    texts: &CardText,
+    colors: &TreeColors,
     zoom: f32,
+) {
+    let x = card.x + metrics::TEXT_X * zoom;
+    let titled = texts.title.is_some();
+    let (name_y, first_names_y, birth_y, death_y) = if titled {
+        (
+            metrics::TITLED_NAME_Y,
+            metrics::TITLED_FIRST_NAMES_Y,
+            metrics::TITLED_BIRTH_Y,
+            metrics::TITLED_DEATH_Y,
+        )
+    } else {
+        (
+            metrics::NAME_Y,
+            metrics::FIRST_NAMES_Y,
+            metrics::BIRTH_Y,
+            metrics::DEATH_Y,
+        )
+    };
+    let title = texts.title.as_ref().map(|title| {
+        (
+            title,
+            metrics::TITLE_Y,
+            metrics::TITLE_SIZE,
+            Font::DEFAULT,
+            colors.muted,
+        )
+    });
+    let lines = [
+        Some((
+            &texts.last_name,
+            name_y,
+            metrics::NAME_SIZE,
+            BOLD,
+            colors.text,
+        )),
+        Some((
+            &texts.first_name,
+            first_names_y,
+            metrics::FIRST_NAMES_SIZE,
+            Font::DEFAULT,
+            colors.text,
+        )),
+        title,
+        Some((
+            &texts.birth,
+            birth_y,
+            metrics::DATE_SIZE,
+            Font::DEFAULT,
+            colors.muted,
+        )),
+        Some((
+            &texts.death,
+            death_y,
+            metrics::DATE_SIZE,
+            Font::DEFAULT,
+            colors.muted,
+        )),
+    ];
+    for (content, y, size, font, color) in lines.into_iter().flatten() {
+        frame.fill_text(Text {
+            content: content.clone(),
+            position: Point::new(x, card.y + y * zoom),
+            max_width: f32::INFINITY,
+            color,
+            size: Pixels(size * zoom),
+            font,
+            align_x: iced::advanced::text::Alignment::Left,
+            align_y: alignment::Vertical::Top,
+            ..Text::default()
+        });
+    }
+}
+
+pub(super) struct CardStyle<'a> {
+    pub colors: &'a TreeColors,
+    pub sex: Sex,
+    pub selected: bool,
+    pub hovered: bool,
+    pub zoom: f32,
 }
 
 /// Far away: a block in the sex colour, ringed when selected.
@@ -486,7 +527,7 @@ fn draw_block(frame: &mut Frame, card: Rectangle, style: &CardStyle<'_>) {
     frame.fill_rectangle(card.position(), card.size(), style.colors.sex(style.sex));
 }
 
-fn draw_card_body(
+pub(super) fn draw_card_body(
     frame: &mut Frame,
     card: Rectangle,
     style: &CardStyle<'_>,

@@ -2,22 +2,26 @@
 
 use std::fmt;
 
-use geneiced_core::{FamilyTree, PersonId, TreeViewSettings};
+use geneiced_core::{FamilyTree, PersonId, Sosa, TreeViewSettings};
 use geneiced_i18n::{Localizer, msg};
 use iced::widget::{
     Column, button, canvas, center, column, container, mouse_area, opaque, pick_list, pin, row,
     rule, scrollable, space, stack, text, text_input, tooltip,
 };
-use iced::{Alignment, Color, Element, Length, Theme};
+use iced::{Alignment, Color, Element, Length, Rectangle, Size, Theme};
 
 use super::canvas::TreeCanvas;
 use super::editor::{Fields, Lookup, heading};
 use super::fan::{FanCanvas, FanPainter, FanScene};
 use super::outside;
-use super::{FormPurpose, Message, PersonForm, Section, TreeView, ViewMode, card, layout_size};
+use super::{
+    Anchor, ContextMenu, FormPurpose, FullCard, Message, PersonForm, Section, TreeView, ViewMode,
+    card, layout_size,
+};
 use crate::band::Band;
 use crate::check::check;
 use crate::icons;
+use crate::modal::{self, Height};
 use crate::person_search;
 use crate::select::select;
 use crate::theme;
@@ -141,17 +145,30 @@ pub fn view<'a, M: 'a>(
             .into(),
         );
     }
-    if let Some(menu) = context_menu(page, tree, l, chart_top) {
-        layers.push(menu);
+    // The outside persons section draws the menu over its gallery.
+    if let Some(menu) = page.menu.as_ref().filter(|_| page.section == Section::Tree) {
+        layers.push(context_menu(
+            tree,
+            l,
+            menu,
+            menu.position,
+            page.viewport,
+            chart_top,
+        ));
     }
     if let Some(menu) = background_menu(page, l, chart_top) {
         layers.push(menu);
     }
+    // The person form may hold much typing: a click outside it does not
+    // close it.
     if let Some(form) = &page.form {
-        layers.push(dialog(person_form(page, form, tree, l)));
+        layers.push(modal::backdrop(person_form(page, form, tree, l), None));
     }
-    if let Some(dialog_state) = &page.delete {
-        layers.push(dialog(delete_dialog(dialog_state, tree, l)));
+    if let Some(dialog) = &page.delete {
+        layers.push(modal::backdrop(
+            delete_dialog(dialog, tree, l),
+            Some(Message::CloseDialog),
+        ));
     }
     let layers =
         std::iter::once(page_content).chain(layers.into_iter().map(|layer| layer.map(wrap)));
@@ -267,7 +284,7 @@ fn body<'a>(page: &'a TreeView, tree: &'a FamilyTree, l: &'a Localizer) -> Eleme
             warnings: &page.warnings,
             completeness: &page.completeness,
             duplicates: &page.duplicates,
-            hovered: page.hovered,
+            hovered: page.hovered.and_then(Anchor::node),
             revision: page.revision,
         })
         .width(Length::Fill)
@@ -320,27 +337,54 @@ fn full_card<'a>(
     let open = page.card.as_ref()?;
     let chart = page.chart()?;
     let viewport = page.viewport?;
-    let anchor = chart.anchor(open.node?)?;
-
+    let node = open.anchor.node()?;
+    let anchor = chart.anchor(node)?;
     let summary = page.camera.rect_to_screen(anchor, layout_size(viewport));
-    let right_side = summary.right() + CARD_MARGIN;
-    let x = if right_side + card::WIDTH + CARD_MARGIN <= viewport.width {
+    let summary = Rectangle::new(
+        iced::Point::new(summary.x, summary.y),
+        Size::new(summary.width, summary.height),
+    );
+    Some(full_card_beside(
+        page,
+        open,
+        tree,
+        l,
+        summary,
+        viewport,
+        chart.sosa(node),
+    ))
+}
+
+/// The full card `open` beside `summary`, its summary card, in an area of
+/// `area` size: on the right of the summary card if it fits, else on its
+/// left, as high as the area allows.
+pub(super) fn full_card_beside<'a>(
+    page: &'a TreeView,
+    open: &'a FullCard,
+    tree: &'a FamilyTree,
+    l: &'a Localizer,
+    summary: Rectangle,
+    area: Size,
+    sosa: Option<&'a Sosa>,
+) -> Element<'a, Message> {
+    let right_side = summary.x + summary.width + CARD_MARGIN;
+    let x = if right_side + card::WIDTH + CARD_MARGIN <= area.width {
         right_side
     } else {
         summary.x - CARD_MARGIN - card::WIDTH
     };
     let x = x.clamp(
         CARD_MARGIN,
-        (viewport.width - card::WIDTH - CARD_MARGIN).max(CARD_MARGIN),
+        (area.width - card::WIDTH - CARD_MARGIN).max(CARD_MARGIN),
     );
     let y = summary
         .y
-        .min(viewport.height - CARD_MIN_HEIGHT)
+        .min(area.height - CARD_MIN_HEIGHT)
         .max(CARD_MARGIN);
-    let max_height = (viewport.height - y - CARD_MARGIN).max(CARD_MIN_HEIGHT / 2.0);
+    let max_height = (area.height - y - CARD_MARGIN).max(CARD_MIN_HEIGHT / 2.0);
 
     let info = card::CardInfo {
-        sosa: open.node.and_then(|node| chart.sosa(node)),
+        sosa,
         warnings: geneiced_core::warnings::warnings_of(tree, open.person, page.warnings.checks()),
         suspects: page.duplicates.suspects(tree, open.person),
     };
@@ -358,18 +402,20 @@ fn full_card<'a>(
     let tracked = mouse_area(content)
         .on_enter(Message::CardPointer(true))
         .on_exit(Message::CardPointer(false));
-    Some(pin(opaque(tracked)).x(x).y(y).into())
+    pin(opaque(tracked)).x(x).y(y).into()
 }
 
-/// The menu of a right-clicked card, at the pointer; `chart_top` is the
-/// distance from the top of the page to the chart.
-fn context_menu<'a>(
-    page: &'a TreeView,
+/// The menu of a right-clicked card, at `position` of an area of `area`
+/// size when known, which is `top` pixels below the top of the layer the
+/// menu is drawn in.
+pub(super) fn context_menu<'a>(
     tree: &'a FamilyTree,
     l: &'a Localizer,
-    chart_top: f32,
-) -> Option<Element<'a, Message>> {
-    let menu = page.menu.as_ref()?;
+    menu: &'a ContextMenu,
+    position: iced::Point,
+    area: Option<Size>,
+    top: f32,
+) -> Element<'a, Message> {
     let person = menu.person;
     let can_add = !tree.parents(person).is_full();
     let can_delete = person != tree.root();
@@ -411,22 +457,20 @@ fn context_menu<'a>(
     let dismiss = mouse_area(container(space()).width(Length::Fill).height(Length::Fill))
         .on_press(Message::CloseMenu)
         .on_right_press(Message::CloseMenu);
-    let (x, y) = match page.viewport {
-        Some(viewport) => (
-            menu.position
+    let (x, y) = match area {
+        Some(area) => (
+            position
                 .x
-                .min(viewport.width - MENU_WIDTH - CARD_MARGIN)
+                .min(area.width - MENU_WIDTH - CARD_MARGIN)
                 .max(0.0),
-            menu.position.y.min(viewport.height - 100.0).max(0.0),
+            position.y.min(area.height - 100.0).max(0.0),
         ),
-        None => (menu.position.x, menu.position.y),
+        None => (position.x, position.y),
     };
-    Some(
-        stack![dismiss, pin(opaque(panel)).x(x).y(y + chart_top)]
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .into(),
-    )
+    stack![dismiss, pin(opaque(panel)).x(x).y(y + top)]
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .into()
 }
 
 /// The menu of a right-click on the background of the tree, at the
@@ -466,11 +510,7 @@ fn background_menu<'a>(
     )
 }
 
-/// A card centred over the page, which it dims.
-fn dialog<'a>(content: Element<'a, Message>) -> Element<'a, Message> {
-    opaque(center(content).padding(24).style(theme::backdrop))
-}
-
+/// The confirmation of a deletion, with the number of persons deleted.
 fn delete_dialog<'a>(
     dialog: &super::DeleteDialog,
     tree: &FamilyTree,
@@ -480,37 +520,32 @@ fn delete_dialog<'a>(
         .person(dialog.person)
         .map_or_else(|| l.text(msg::UNKNOWN), |person| l.person_name(person));
     let others = dialog.count.saturating_sub(1);
-    let content = column![
-        text(l.format(msg::DELETE_TITLE, &[("name", name.clone().into())])).size(20),
+    let body = column![
         text(l.format(
             msg::DELETE_SUMMARY,
             &[
                 ("count", dialog.count.into()),
                 ("others", others.into()),
-                ("name", name.into()),
+                ("name", name.clone().into()),
             ],
         ))
         .size(14),
         text(l.text(msg::DELETE_KEPT)).size(13).style(theme::muted),
-        row![
-            space::horizontal(),
-            button(text(l.text(msg::DIALOG_CANCEL)))
-                .style(button::secondary)
-                .padding([8, 16])
-                .on_press(Message::CloseDialog),
-            button(text(l.text(msg::DELETE_CONFIRM)))
-                .style(button::danger)
-                .padding([8, 16])
-                .on_press(Message::ConfirmDelete),
-        ]
-        .spacing(8),
     ]
     .spacing(14);
-    container(content)
-        .padding(24)
-        .width(Length::Fixed(DIALOG_WIDTH))
-        .style(theme::panel)
-        .into()
+    let delete = button(text(l.text(msg::DELETE_CONFIRM)))
+        .style(button::danger)
+        .padding([8, 16])
+        .on_press(Message::ConfirmDelete);
+    modal::frame(
+        l,
+        l.format(msg::DELETE_TITLE, &[("name", name.into())]),
+        body,
+        vec![delete.into()],
+        DIALOG_WIDTH,
+        Height::Contents,
+        Some(Message::CloseDialog),
+    )
 }
 
 /// The note of the form adding a parent: the full siblings who get the new
@@ -654,14 +689,14 @@ fn person_form<'a>(
         ));
     }
 
+    let title = modal::title_bar(
+        l,
+        text(l.format(title, &[("name", relative_name.into())])).size(19),
+        Some(Message::CloseDialog),
+    );
     let header = row![
         card::picture(&record.person, &page.pictures, &page.pictures_dir),
-        column![
-            text(l.format(title, &[("name", relative_name.into())])).size(19),
-            fields.picture_actions().map(Message::Editor),
-        ]
-        .spacing(4)
-        .width(Length::Fill),
+        container(fields.picture_actions().map(Message::Editor)).width(Length::Fill),
     ]
     .spacing(12)
     .align_y(Alignment::Center);
@@ -707,19 +742,15 @@ fn person_form<'a>(
     }
     let actions = row![
         space::horizontal(),
-        button(text(l.text(msg::DIALOG_CANCEL)))
-            .style(button::secondary)
-            .padding([8, 16])
-            .on_press(Message::CloseDialog),
         button(text(l.text(save)))
             .style(button::primary)
             .padding([8, 16])
             .on_press(Message::SaveForm),
-    ]
-    .spacing(8);
-    // The fields scroll in the height left by the buttons, which stay
-    // visible.
+    ];
+    // The fields scroll in the height left by the title and the buttons,
+    // which stay visible.
     let content = column![
+        title,
         scrollable(Column::with_children(sections).spacing(14).padding(4)).height(Length::Fill),
         actions,
     ]

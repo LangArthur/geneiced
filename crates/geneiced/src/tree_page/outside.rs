@@ -1,30 +1,30 @@
 //! The outside persons section: the persons known to be related to the
 //! family but not linked to it yet. They are shown as a gallery of cards
-//! drawn like the summary cards of the tree, with a search; the full card
-//! of the chosen one is shown in a drawer over the gallery, on the right,
-//! under the actions linking them to the tree.
+//! drawn like the summary cards of the tree, with a search. As on the
+//! tree, hovering a card opens its full card beside it after a delay, a
+//! click opens it at once and a right-click opens the menu adding a
+//! parent or a child, or deleting the person.
 
-use geneiced_core::{FamilyTree, Person};
+use geneiced_core::{FamilyTree, PersonId};
 use geneiced_i18n::{Localizer, msg};
 use iced::widget::{
-    Column, Row, button, column, container, opaque, row, scrollable, space, stack, text, text_input,
+    button, canvas, column, container, responsive, row, scrollable, space, stack, text, text_input,
 };
-use iced::{Alignment, Element, Length};
+use iced::{Alignment, Element, Length, Point, Rectangle, Size};
 
-use super::card::{self, CardInfo};
-use super::labels::BOLD;
-use super::{FullCard, Message, TreeView, metrics};
+use super::gallery::{GalleryCanvas, Grid};
+use super::view::{context_menu, full_card_beside};
+use super::{Anchor, Message, Section, TreeView};
 use crate::band::Band;
 use crate::person_search;
 use crate::theme;
 
 pub const SEARCH_INPUT: &str = "outside-search";
+/// The scrollable holding the gallery.
+pub const GALLERY: &str = "outside-gallery";
 const TOOLBAR_HEIGHT: f32 = 52.0;
-/// Space around the gallery and the full card, and between the cards.
+/// Space around the texts of the section.
 const PANEL_PADDING: f32 = 16.0;
-const GAP: f32 = 12.0;
-/// Space between the first names and the dates of a card.
-const DATES_GAP: f32 = 6.0;
 
 /// The section, with `band` under its toolbar; `wrap` turns its messages
 /// into the application's.
@@ -65,28 +65,17 @@ pub fn view<'a, M: 'a>(
     .align_y(Alignment::Center)
     .style(theme::bar);
 
-    let open = page.card.as_ref().filter(|card| card.node.is_none());
-    let mut layers = vec![gallery(page, tree, open, l)];
-    if let Some(open) = open {
-        layers.push(card_panel(page, open, tree, l));
-    }
     let mut content = column![Element::from(toolbar).map(wrap)];
     if let Some(band) = band {
         content = content.push(band.content);
     }
-    content
-        .push(Element::from(stack(layers).width(Length::Fill).height(Length::Fill)).map(wrap))
-        .into()
+    content.push(body(page, tree, l).map(wrap)).into()
 }
 
-/// The cards of the outside persons listed (matching the search, or all of
-/// them by name), wrapped in rows as wide as the page.
-fn gallery<'a>(
-    page: &'a TreeView,
-    tree: &'a FamilyTree,
-    open: Option<&FullCard>,
-    l: &'a Localizer,
-) -> Element<'a, Message> {
+/// The gallery of the outside persons listed (matching the search, or all
+/// of them by name), under a line of help, or a text saying why it is
+/// empty.
+fn body<'a>(page: &'a TreeView, tree: &'a FamilyTree, l: &'a Localizer) -> Element<'a, Message> {
     let persons = page.outside_persons(tree);
     if persons.is_empty() {
         let empty = if page.membership.outside_count() == 0 {
@@ -98,136 +87,82 @@ fn gallery<'a>(
             .padding(PANEL_PADDING)
             .into();
     }
-    let open = open.map(|card| card.person);
-    let cards = Row::with_children(
-        persons
-            .into_iter()
-            .filter_map(|id| tree.person(id))
-            .map(|person| person_card(page, person, open == Some(person.id), l)),
-    )
-    .spacing(GAP)
-    .wrap()
-    .vertical_spacing(GAP);
-    let content = column![
-        text(l.text(msg::OUTSIDE_HELP)).size(13).style(theme::muted),
-        cards,
-    ]
-    .spacing(GAP)
-    .padding(PANEL_PADDING)
-    .width(Length::Fill);
-    scrollable(content)
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .into()
+    let help = container(text(l.text(msg::OUTSIDE_HELP)).size(13).style(theme::muted))
+        .padding(iced::Padding {
+            top: PANEL_PADDING / 2.0,
+            right: PANEL_PADDING,
+            bottom: 0.0,
+            left: PANEL_PADDING,
+        })
+        .width(Length::Fill);
+    let gallery = responsive(move |size| gallery(page, tree, l, persons.clone(), size));
+    column![help, gallery].into()
 }
 
-/// The card of an outside person, drawn like their summary card on the
-/// tree: picture, last name, first names, birth and death. A click opens
-/// their full card; the open one is outlined like the selected person.
-fn person_card<'a>(
+/// The cards of `persons` in a gallery of `size`, with the full card and
+/// the menu of a card over them.
+fn gallery<'a>(
     page: &'a TreeView,
-    person: &Person,
-    open: bool,
-    l: &Localizer,
-) -> Element<'a, Message> {
-    let texts: Column<'a, Message> = match page.labels.get(person.id) {
-        Some(label) => column![
-            text(label.last_name.clone())
-                .size(metrics::NAME_SIZE)
-                .font(BOLD),
-            text(label.first_name.clone()).size(metrics::FIRST_NAMES_SIZE),
-            space::vertical().height(Length::Fixed(DATES_GAP)),
-            text(label.birth.clone())
-                .size(metrics::DATE_SIZE)
-                .style(theme::muted),
-            text(label.death.clone())
-                .size(metrics::DATE_SIZE)
-                .style(theme::muted),
-        ],
-        // The texts are prepared with the section: this is only a fallback.
-        None => column![
-            text(l.person_name(person))
-                .size(metrics::NAME_SIZE)
-                .font(BOLD)
-        ],
-    };
-    let content = row![
-        card::sized_picture(person, &page.pictures, &page.pictures_dir, metrics::PICTURE),
-        texts.width(Length::Fill),
-    ]
-    .spacing(metrics::TEXT_X - metrics::PADDING - metrics::PICTURE)
-    .align_y(Alignment::Center);
-    button(content)
-        .padding(metrics::PADDING)
-        .width(Length::Fixed(metrics::CARD_WIDTH))
-        .height(Length::Fixed(metrics::CARD_HEIGHT))
-        .style(theme::chain_card(person.sex, open))
-        .on_press(Message::OpenOutside(person.id))
-        .into()
-}
-
-/// The full card of the chosen outside person, in a drawer on the right
-/// over the gallery, under the actions linking them to the tree. The card
-/// scrolls within the height left under the actions.
-fn card_panel<'a>(
-    page: &'a TreeView,
-    open: &'a FullCard,
     tree: &'a FamilyTree,
     l: &'a Localizer,
+    persons: Vec<PersonId>,
+    size: Size,
 ) -> Element<'a, Message> {
-    let person = open.person;
-    let action = |label: String, message: Option<Message>| {
-        button(text(label).size(14))
-            .padding([6, 12])
-            .style(button::secondary)
-            .on_press_maybe(message)
+    let grid = Grid::new(size.width, persons.len());
+    // The offset reported by the scrollable may be past its end once the
+    // gallery shrank.
+    let offset = page
+        .outside_offset
+        .clamp(0.0, (grid.height() - size.height).max(0.0));
+    let open = page
+        .card
+        .as_ref()
+        .filter(|card| card.anchor == Anchor::Outside(card.person));
+    let hovered = match page.hovered {
+        Some(Anchor::Outside(person)) => Some(person),
+        _ => None,
     };
-    let can_add_parent = !tree.parents(person).is_full();
-    let actions = row![
-        action(
-            l.text(msg::MENU_ADD_PARENT),
-            can_add_parent.then_some(Message::AddParent(person)),
-        ),
-        action(l.text(msg::MENU_ADD_CHILD), Some(Message::AddChild(person))),
-        action(l.text(msg::MENU_DELETE), Some(Message::Delete(person))),
-        space::horizontal(),
-        action(l.text(msg::OUTSIDE_CLOSE), Some(Message::CloseCard)),
-    ]
-    .spacing(6)
-    .align_y(Alignment::Center);
-    let info = CardInfo {
-        sosa: None,
-        warnings: geneiced_core::warnings::warnings_of(tree, person, page.warnings.checks()),
-        suspects: page.duplicates.suspects(tree, person),
-    };
-    // The column gives the card the height left under the actions.
-    let content = card::view(
-        l,
+    // The full card beside the card of its person, if listed.
+    let full_card = open.and_then(|open| {
+        let index = persons.iter().position(|person| *person == open.person)?;
+        let card = grid.card(index);
+        let summary = Rectangle::new(Point::new(card.x, card.y - offset), card.size());
+        Some(full_card_beside(page, open, tree, l, summary, size, None))
+    });
+    let cards = canvas(GalleryCanvas {
+        persons,
+        grid,
+        visible: Rectangle::new(Point::new(0.0, offset), size),
         tree,
-        &open.record,
-        &open.editor,
-        info,
-        &page.index,
-        &page.pictures,
-        &page.pictures_dir,
-        f32::INFINITY,
-    );
-    let drawer = container(
-        column![
-            text(l.text(msg::OUTSIDE_LINK_HELP))
-                .size(12)
-                .style(theme::muted),
-            actions,
-            content,
-        ]
-        .spacing(10)
-        .width(Length::Fixed(card::WIDTH)),
-    )
-    .padding(PANEL_PADDING)
-    .height(Length::Fill)
-    .style(theme::drawer);
-    container(opaque(drawer))
-        .align_right(Length::Fill)
+        labels: &page.labels,
+        pictures: &page.pictures,
+        warnings: &page.warnings,
+        duplicates: &page.duplicates,
+        completeness: &page.completeness,
+        hovered,
+        open: open.map(|card| card.person),
+    })
+    .width(Length::Fill)
+    .height(Length::Fixed(grid.height()));
+    let scrolled = scrollable(cards)
+        .id(GALLERY)
+        .on_scroll(|viewport| Message::OutsideScrolled(viewport.absolute_offset().y))
+        .width(Length::Fill)
+        .height(Length::Fill);
+
+    let mut layers: Vec<Element<'a, Message>> = vec![scrolled.into()];
+    layers.extend(full_card);
+    if let Some(menu) = page
+        .menu
+        .as_ref()
+        .filter(|_| page.section == Section::Outside)
+    {
+        // The menu stays beside its card when the gallery scrolls.
+        let position = Point::new(menu.position.x, menu.position.y - offset);
+        layers.push(context_menu(tree, l, menu, position, Some(size), 0.0));
+    }
+    stack(layers)
+        .width(Length::Fill)
         .height(Length::Fill)
         .into()
 }

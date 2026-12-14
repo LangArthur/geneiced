@@ -53,7 +53,6 @@ library-error-help = Geneiced stores your trees in { $path }. Check that this fo
 
 ## Dialogs
 
-dialog-cancel = Cancel
 dialog-create = Create
 dialog-open = Open
 dialog-close = Close
@@ -695,9 +694,7 @@ outside-count = { $count ->
 outside-new = New outside person
 outside-empty = No outside person yet. Outside persons are related to the family, but nobody knows how yet: add one, describe them in their notes, and give them a parent or a child of the tree once the link is found.
 outside-no-match = No outside person matches this search.
-outside-help = Click a person to show their full card.
-outside-link-help = Giving this person a parent or a child of the family tree makes them join it.
-outside-close = Close
+outside-help = Point at or click a person to show their full card, right-click them to add a parent or a child. Someone given a parent or a child of the family tree joins it.
 parent-form-copy = Copy an existing person
 parent-form-copy-help = Choose a person of the tree: they become this parent and appear at both places in the tree.
 parent-form-copy-placeholder = Search a person…
