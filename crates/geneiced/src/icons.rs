@@ -39,9 +39,12 @@ fn icon<'a>(bytes: &'static [u8], size: f32, color: fn(&Theme) -> Color) -> Svg<
         })
 }
 
+/// Side of the [`menu`] icon.
+pub const MENU_SIZE: f32 = 20.0;
+
 /// The hamburger icon that opens the navigation bar.
 pub fn menu<'a>(color: fn(&Theme) -> Color) -> Svg<'a> {
-    icon(MENU, 20.0, color)
+    icon(MENU, MENU_SIZE, color)
 }
 
 pub fn close<'a>(color: fn(&Theme) -> Color) -> Svg<'a> {

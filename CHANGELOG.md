@@ -21,6 +21,7 @@ of its version: its text becomes the notes of the GitHub release.
   sides can be edited, and each follows the other at once.
 - **Check for updates** (Help menu) asks GitHub at once, even when the
   automatic check is turned off, and says when Geneiced is up to date.
+- **UI update**: menu bar has been compacted.
 
 ## 0.2.0
 

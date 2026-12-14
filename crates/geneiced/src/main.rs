@@ -20,6 +20,7 @@ mod handoff;
 mod icons;
 mod import_dialog;
 mod kinship_page;
+mod measure;
 mod menu;
 mod modal;
 mod new_tree;

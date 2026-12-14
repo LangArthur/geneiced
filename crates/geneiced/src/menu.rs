@@ -6,30 +6,49 @@
 //! ([`bar`], [`panel`]). While a menu is open, pointing at another menu's
 //! button opens that menu instead.
 
-use geneiced_i18n::{MessageId, msg};
+use geneiced_i18n::{Localizer, MessageId, msg};
 use geneiced_storage::TreeId;
+use iced::widget::text::{Shaping, Wrapping};
 use iced::widget::{
     Column, button, container, mouse_area, opaque, row, rule, space, stack, text, tooltip,
 };
-use iced::{Alignment, Element, Length, Padding, Theme};
+use iced::{Alignment, Element, Font, Length, Padding, Theme};
 
 use crate::app::{App, Message};
 use crate::converter::Calendar;
-use crate::{icons, theme};
+use crate::{icons, measure, theme};
 
-pub const BAR_HEIGHT: f32 = 40.0;
+/// Height of the menu bar, compact like the one of VS Code.
+pub const BAR_HEIGHT: f32 = 30.0;
+/// Space between the sides of the window and the buttons of the menu bar.
+const BAR_PADDING: f32 = 4.0;
+const BUTTON_SPACING: f32 = 2.0;
+/// Space around the icon of the navigation button.
+const TOGGLE_PADDING: f32 = 4.0;
+/// Width and height of the navigation button.
+const TOGGLE_SIDE: f32 = icons::MENU_SIZE + 2.0 * TOGGLE_PADDING;
 /// Horizontal position of the first menu, right of the navigation button.
-const FIRST_MENU_LEFT: f32 = 48.0;
-/// Width of the menus' buttons in the menu bar, the same for all, so that
-/// each menu opens under its button whatever the language.
-const BUTTON_WIDTH: f32 = 84.0;
-const BUTTON_SPACING: f32 = 4.0;
+const FIRST_MENU_LEFT: f32 = BAR_PADDING + TOGGLE_SIDE + BUTTON_SPACING;
+/// Text size of the menus' titles in the menu bar.
+const TITLE_SIZE: f32 = 13.0;
+/// Font of the menus' titles, given to them rather than left to the
+/// renderer's default, so that they are drawn as they were measured.
+const TITLE_FONT: Font = Font::DEFAULT;
+/// Space around a menu's title, inside its button.
+const TITLE_PADDING: Padding = Padding {
+    top: 3.0,
+    right: 8.0,
+    bottom: 3.0,
+    left: 8.0,
+};
 /// Width of the entries of a menu.
 const PANEL_WIDTH: f32 = 300.0;
 const PANEL_PADDING: f32 = 4.0;
+/// Text size of the entries of a menu.
+const ENTRY_SIZE: f32 = 13.0;
 /// Height of an entry of a menu, fixed so that a submenu opens beside its
 /// entry.
-const ENTRY_HEIGHT: f32 = 34.0;
+const ENTRY_HEIGHT: f32 = 28.0;
 /// Height of the rule between two sections of a menu.
 const SEPARATOR_HEIGHT: f32 = 9.0;
 
@@ -54,15 +73,32 @@ impl Menu {
         }
     }
 
-    /// Distance from the left of the window to the menu's button.
-    fn left(self) -> f32 {
-        let index = Menu::ALL
-            .iter()
-            .position(|menu| *menu == self)
-            .unwrap_or_default();
-        // At most four menus: the conversion is exact.
-        FIRST_MENU_LEFT + index as f32 * (BUTTON_WIDTH + BUTTON_SPACING)
+    /// Distance from the left of the window to the menu's button, whose
+    /// width depends on the language.
+    fn left(self, l: &Localizer) -> f32 {
+        titles(l)
+            .take_while(|title| title.menu != self)
+            .fold(FIRST_MENU_LEFT, |left, title| {
+                left + title.width + BUTTON_SPACING
+            })
     }
+}
+
+/// A menu's button in the menu bar.
+struct Title {
+    menu: Menu,
+    label: String,
+    /// The width of the button: its label's and the padding.
+    width: f32,
+}
+
+/// The menus' buttons in the menu bar, in their order.
+fn titles(l: &Localizer) -> impl Iterator<Item = Title> + '_ {
+    Menu::ALL.into_iter().map(|menu| {
+        let label = l.text(menu.title());
+        let width = measure::text_width(&label, TITLE_SIZE, TITLE_FONT).ceil() + TITLE_PADDING.x();
+        Title { menu, label, width }
+    })
 }
 
 /// Lists opened from an entry of a menu.
@@ -225,11 +261,17 @@ fn bar_text(theme: &Theme) -> iced::Color {
 
 /// The menu bar: the navigation button, then the menus' buttons.
 pub fn bar(app: &App) -> Element<'_, Message> {
-    let l = app.localizer();
-    let enabled = app.library_failure().is_none();
+    bar_of(app.localizer(), app.menu(), app.library_failure().is_none())
+}
+
+/// The menu bar with the `open` menu's button highlighted; its buttons only
+/// react when `enabled`.
+fn bar_of<'a>(l: &Localizer, open: Option<Menu>, enabled: bool) -> Element<'a, Message> {
     let toggle = button(icons::menu(bar_text))
-        .padding(8)
-        .style(theme::menu_entry(false))
+        .padding(TOGGLE_PADDING)
+        .width(Length::Fixed(TOGGLE_SIDE))
+        .height(Length::Fixed(TOGGLE_SIDE))
+        .style(theme::menu_title(false))
         .on_press_maybe(enabled.then_some(Message::ToggleNavigation));
     let toggle = tooltip(
         toggle,
@@ -238,26 +280,29 @@ pub fn bar(app: &App) -> Element<'_, Message> {
             .style(theme::panel),
         tooltip::Position::Bottom,
     );
-    let menus = Menu::ALL.into_iter().fold(
+    let menus = titles(l).fold(
         row![toggle]
             .spacing(BUTTON_SPACING)
             .align_y(Alignment::Center),
-        |menus, menu| {
-            let button = button(
-                text(l.text(menu.title()))
-                    .size(14)
-                    .width(Length::Fill)
-                    .align_x(Alignment::Center),
-            )
-            .padding([6, 12])
-            .width(Length::Fixed(BUTTON_WIDTH))
-            .style(theme::menu_entry(app.menu() == Some(menu)))
-            .on_press_maybe(enabled.then_some(Message::ToggleMenu(menu)));
-            menus.push(mouse_area(button).on_enter(Message::MenuHovered(menu)))
+        |menus, title| {
+            // Shaped and kept on one line as it was measured.
+            let label = text(title.label)
+                .size(TITLE_SIZE)
+                .font(TITLE_FONT)
+                .shaping(Shaping::Advanced)
+                .wrapping(Wrapping::None)
+                .width(Length::Fill)
+                .align_x(Alignment::Center);
+            let button = button(label)
+                .padding(TITLE_PADDING)
+                .width(Length::Fixed(title.width))
+                .style(theme::menu_title(open == Some(title.menu)))
+                .on_press_maybe(enabled.then_some(Message::ToggleMenu(title.menu)));
+            menus.push(mouse_area(button).on_enter(Message::MenuHovered(title.menu)))
         },
     );
     container(menus)
-        .padding([0, 4])
+        .padding([0.0, BAR_PADDING])
         .height(Length::Fixed(BAR_HEIGHT))
         .width(Length::Fill)
         .align_y(Alignment::Center)
@@ -268,11 +313,12 @@ pub fn bar(app: &App) -> Element<'_, Message> {
 /// An entry drawn in a menu: its label, its shortcut, and an arrow when it
 /// opens a submenu.
 fn entry_button<'a>(entry: Entry) -> button::Button<'a, Message> {
-    let mut line = row![text(entry.label).size(14).width(Length::Fill)]
+    let mut line = row![text(entry.label).size(ENTRY_SIZE).width(Length::Fill)]
         .spacing(12)
+        .height(Length::Fill)
         .align_y(Alignment::Center);
     if let Some(shortcut) = entry.shortcut {
-        line = line.push(text(shortcut).size(13).style(theme::muted));
+        line = line.push(text(shortcut).size(ENTRY_SIZE - 1.0).style(theme::muted));
     }
     let message = match entry.target {
         Target::Action(action) => Message::MenuAction(action),
@@ -283,7 +329,8 @@ fn entry_button<'a>(entry: Entry) -> button::Button<'a, Message> {
     };
     button(line)
         .width(Length::Fill)
-        .padding([8, 12])
+        .height(Length::Fixed(ENTRY_HEIGHT))
+        .padding([0, 12])
         .style(theme::menu_entry(false))
         .on_press_maybe(entry.enabled.then_some(message))
 }
@@ -317,7 +364,7 @@ pub fn panel(app: &App, menu: Menu) -> Element<'_, Message> {
                 }
                 Target::Submenu(_) | Target::Action(_) => submenu.map(|_| None),
             };
-            let button = entry_button(entry).height(Length::Fixed(ENTRY_HEIGHT));
+            let button = entry_button(entry);
             entries = match hovered {
                 Some(hovered) => {
                     entries.push(mouse_area(button).on_enter(Message::SubmenuHovered(hovered)))
@@ -327,7 +374,7 @@ pub fn panel(app: &App, menu: Menu) -> Element<'_, Message> {
             top += ENTRY_HEIGHT;
         }
     }
-    let left = menu.left();
+    let left = menu.left(app.localizer());
     let mut layers = vec![
         mouse_area(container(space()).width(Length::Fill).height(Length::Fill))
             .on_press(Message::CloseMenu)
@@ -370,4 +417,43 @@ fn floating(panel: Element<'_, Message>, left: f32, top: f32) -> Element<'_, Mes
             ..Padding::ZERO
         })
         .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use geneiced_core::settings::Language;
+    use iced_test::simulator;
+
+    use super::*;
+
+    /// The buttons are as wide as their titles, which depend on the
+    /// language, and each menu opens under its button.
+    #[test]
+    fn menus_open_under_buttons_as_wide_as_their_titles() {
+        for language in [Language::English, Language::French] {
+            let l = Localizer::new(language);
+            let mut ui = simulator(bar_of(&l, None, true));
+            for menu in Menu::ALL {
+                let label = l.text(menu.title());
+                // The title fills its button inside the padding.
+                let bounds = match ui.find(label.as_str()) {
+                    Ok(target) => target.bounds(),
+                    Err(error) => panic!("cannot find {label:?}: {error}"),
+                };
+                let width = measure::text_width(&label, TITLE_SIZE, TITLE_FONT);
+                assert!(
+                    (bounds.width - width.ceil()).abs() < 0.01,
+                    "{label:?}: {} wide for a title of {width}",
+                    bounds.width,
+                );
+                let button_left = bounds.x - TITLE_PADDING.left;
+                assert!(
+                    (button_left - menu.left(&l)).abs() < 0.01,
+                    "{label:?} is drawn at {button_left}, its menu opens at {}",
+                    menu.left(&l),
+                );
+                assert!(bounds.height + TITLE_PADDING.y() <= BAR_HEIGHT);
+            }
+        }
+    }
 }

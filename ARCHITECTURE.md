@@ -159,7 +159,7 @@ After v1: **Heredis import** of `.heredis` databases of schema 713 (Heredis PC 2
 
 ## Menu bar
 
-A menu bar at the top of the window, like the one in VS Code. Each menu's entries are grouped by kind, the groups separated by a line; an entry that cannot be used now is shown greyed out. While a menu is open, pointing at another menu's button opens that one instead. The entries do not show keyboard shortcuts yet (the menus are ready for them).
+A compact menu bar at the top of the window, like the one in VS Code. Each menu's entries are grouped by kind, the groups separated by a line; an entry that cannot be used now is shown greyed out. While a menu is open, pointing at another menu's button opens that one instead. The entries do not show keyboard shortcuts yet (the menus are ready for them).
 
 The **File** menu:
 

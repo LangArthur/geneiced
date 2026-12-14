@@ -631,6 +631,33 @@ pub fn list_entry(highlighted: bool) -> impl Fn(&Theme, button::Status) -> butto
     }
 }
 
+/// Buttons of the menu bar: plain text on the bar, highlighted under the
+/// pointer and while `open` (their menu is open).
+pub fn menu_title(open: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
+    move |theme, status| {
+        let palette = theme.extended_palette();
+        let highlighted =
+            open || matches!(status, button::Status::Hovered | button::Status::Pressed);
+        let (background, text_color) = match status {
+            button::Status::Disabled => (None, palette.background.strong.color),
+            _ if highlighted => (
+                Some(palette.background.neutral.color.into()),
+                palette.background.neutral.text,
+            ),
+            _ => (None, palette.background.weaker.text),
+        };
+        button::Style {
+            background,
+            text_color,
+            border: Border {
+                radius: 4.0.into(),
+                ..Border::default()
+            },
+            ..button::Style::default()
+        }
+    }
+}
+
 /// Entries of menus and of the navigation bar; `selected` highlights the
 /// current page.
 pub fn menu_entry(selected: bool) -> impl Fn(&Theme, button::Status) -> button::Style {

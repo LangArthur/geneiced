@@ -9,13 +9,11 @@ use std::path::Path;
 use geneiced_core::{EventKind, FamilyTree, Operation, PersonId};
 use geneiced_i18n::{Localizer, msg};
 use geneiced_storage::pictures;
-use iced::advanced::text::{self, Paragraph as _};
 use iced::widget::image;
-use iced::{Font, Pixels, alignment, font};
+use iced::{Font, font};
 
 use super::metrics;
-
-type Paragraph = <iced::Renderer as text::Renderer>::Paragraph;
+use crate::measure::text_width;
 
 /// Font of the last name line.
 pub const BOLD: Font = Font {
@@ -128,22 +126,6 @@ impl Labels {
             self.texts.insert(id, text);
         }
     }
-}
-
-/// Width of `content` on one line.
-pub fn text_width(content: &str, size: f32, font: Font) -> f32 {
-    Paragraph::with_text(text::Text {
-        content,
-        bounds: iced::Size::INFINITE,
-        size: Pixels(size),
-        line_height: text::LineHeight::default(),
-        font,
-        align_x: text::Alignment::Default,
-        align_y: alignment::Vertical::Top,
-        shaping: text::Shaping::Advanced,
-        wrapping: text::Wrapping::None,
-    })
-    .min_width()
 }
 
 const ELLIPSIS: char = '…';
