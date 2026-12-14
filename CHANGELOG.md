@@ -3,7 +3,7 @@
 The changes of each version of Geneiced. A release is made from the section
 of its version: its text becomes the notes of the GitHub release.
 
-## Unreleased
+## 0.3.0
 
 - **Menus**: the menu bar is reorganised into File, Edit, Tools and Help
   menus, their entries grouped by kind; pointing at another menu while one is
