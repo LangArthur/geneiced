@@ -408,12 +408,10 @@ pub fn view<'a, M: Clone + 'a>(
     wrap: fn(Message) -> M,
     close: M,
 ) -> Element<'a, M> {
-    let card = |title: MessageId, body: MessageId| {
+    let card = || {
         container(
             column![
-                text(l.text(title)).size(18),
-                text(l.text(body)),
-                text(l.text(msg::IMPORT_ORIGINAL)),
+                text(l.text(msg::IMPORT_ORIGINAL)).size(13),
                 text(l.text(msg::IMPORT_WARNINGS_HELP))
                     .size(13)
                     .style(theme::muted),
@@ -424,11 +422,7 @@ pub fn view<'a, M: Clone + 'a>(
         .width(Length::Fill)
         .style(theme::section_card)
     };
-    let mut content = column![
-        text(l.text(msg::IMPORT_INTRO)),
-        card(msg::IMPORT_CONTENTS_TITLE, msg::IMPORT_CONTENTS),
-    ]
-    .spacing(20);
+    let mut content = column![text(l.text(msg::IMPORT_INTRO)), card(),].spacing(20);
 
     let idle = page.activity == Activity::Idle;
     let choose_label = match page.activity {

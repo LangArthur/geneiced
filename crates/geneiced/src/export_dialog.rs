@@ -212,7 +212,7 @@ pub fn view<'a, M: Clone + 'a>(
     wrap: fn(Message) -> M,
     close: M,
 ) -> Element<'a, M> {
-    let mut content = column![text(l.text(msg::EXPORT_INTRO))].spacing(20);
+    let mut content = column![].spacing(20);
     if let Some(contents) = &page.contents {
         content = content.push(contents_card(contents, l));
     }

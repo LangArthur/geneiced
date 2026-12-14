@@ -151,7 +151,6 @@ republican-complementary-date = { $day ->
 ## Export dialog
 
 export-title = Exporter l’arbre
-export-intro = Tout l’arbre est exporté en GEDCOM 7, le format standard lu par la plupart des logiciels de généalogie. Rien n’est filtré : les personnes vivantes sont incluses.
 export-contents = Contenu de l’export
 export-persons = Personnes
 export-families = Familles
@@ -159,8 +158,8 @@ export-events = Événements
 export-sources = Sources
 export-pictures = Photos
 export-format = Format
-export-format-gedcom = Fichier GEDCOM 7 (.ged)
-export-format-gedcom-help = L’arbre dans un fichier texte, sans les photos.
+export-format-gedcom = GEDCOM 7 (.ged)
+export-format-gedcom-help = Format standard lu par la plupart des logiciels de généalogie. Les photos ne sont pas exportées, seulement le texte.
 export-format-gedzip = Archive GEDZIP (.gdz)
 export-format-gedzip-help = Le fichier GEDCOM 7 et les photos de profil dans un seul fichier zip. Tous les logiciels de généalogie ne savent pas encore le lire.
 export-button = Exporter…
@@ -1009,10 +1008,8 @@ import-report-event-without-person = « { $event } » sans personne dans le fich
 ## Import dialog, its summary and the import warnings.
 
 import-title = Importer un fichier Heredis
-import-intro = Créez un nouvel arbre à partir d’un fichier Heredis. Seuls les fichiers de Heredis 20.2 (version de base 713) peuvent être importés.
-import-contents-title = Ce qui est importé
-import-contents = Toutes les personnes, avec leurs noms, sexe, profession, titre de noblesse et notes ; les parents et les enfants ; les mariages et les autres événements, avec leurs dates, lieux, sources et les personnes qui leur sont liées ; les photos. Les personnes qui ne sont pas reliées à la personne racine par des parents et des enfants deviennent des personnes extérieures.
-import-original = Le fichier Heredis n’est pas modifié. Une copie est gardée avec le nouvel arbre, à côté d’un rapport de ce qui a été modifié ou non importé.
+import-intro = Créez un nouvel arbre à partir d’un fichier Heredis. Seuls les fichiers de Heredis 20.2 peuvent être importés pour le moment.
+import-original = Le fichier Heredis n’est pas modifié. Une copie est gardée avec le nouvel arbre, à côté d’un rapport d'import.
 import-warnings-help = Chaque valeur que l’import a modifiée ou n’a pas pu lire (calendriers, dates approximatives, photos) reçoit un avertissement d’import sur la fiche de sa personne.
 import-choose = Choisir un fichier…
 import-checking = Vérification du fichier…

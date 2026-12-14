@@ -2734,7 +2734,7 @@ mod tests {
         assert!(shows(&app, "What the export holds"));
         assert!(shows(
             &app,
-            "The tree in one text file, without the pictures."
+            "The standard format read by most genealogy software. The pictures are not exported, only the text."
         ));
 
         add_father(&mut app);

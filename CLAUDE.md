@@ -56,7 +56,7 @@ Answers from the user (2026-11-15, milestone 7):
 - **Formats**: GEDCOM 7 (`.ged`) and GEDZIP (`.gdz`, the `.ged` plus the original pictures in one zip), chosen on the export page.
 - **Pictures in a plain `.ged`**: left out; GEDZIP is the way to export them, and the page says so.
 - **Sources**: one GEDCOM source record (`SOUR` with its text as `TITL`) per distinct source text, cited by every event using it.
-- **Export page** (a dialog of the File menu since 2026-12-11): a simple form: title, a line saying the whole tree is exported with no filtering (living persons included), what the export holds (persons, families, events, sources, pictures), the format choice and an Export… button opening the save dialog; a notification gives the outcome.
+- **Export page** (a dialog of the File menu since 2026-12-11): a simple form: title, what the export holds (persons, families, events, sources, pictures), the format choice and an Export… button opening the save dialog; a notification gives the outcome.
 
 Answers from the user (2026-11-15, Heredis import research; the import is not scheduled):
 
@@ -134,7 +134,7 @@ Answers from the user (2026-11-29, linked events):
 
 Answers from the user (2026-11-29, Heredis import):
 
-- **Import page**: an "Import" entry of the navigation bar, before Settings, available whether or not a tree is open (a dialog of the File menu since 2026-12-11). A short form says that it creates a new tree from a Heredis file (Heredis 20.2, schema 713), what is imported, and that the original file is not modified and a copy is kept with the new tree; "Choose a file…", then the tree name (the file name without its extension, as a default the user can change) and an Import button. The import never merges into an open tree: the new tree opens like "Open tree" does. Its root person is Heredis' de cujus.
+- **Import page**: an "Import" entry of the navigation bar, before Settings, available whether or not a tree is open (a dialog of the File menu since 2026-12-11). A short form says that it creates a new tree from a Heredis file (only Heredis 20.2 for now), and that the original file is not modified and a copy is kept with the new tree beside an import report (since 2026-12-14 it no longer names the schema nor lists what is imported); "Choose a file…", then the tree name (the file name without its extension, as a default the user can change) and an Import button. The import never merges into an open tree: the new tree opens like "Open tree" does. Its root person is Heredis' de cujus.
 - **Files**: `.heredis` first; `.hmwsav` archives later, once a sample has been examined.
 - **Summary**: a dialog after the import (persons of the family tree and outside persons, events, places, pictures, import warnings, what was left out) with "Open the report", which opens the plain-text leftover report with the system's default application. The report (in the language of the application at import time) and the copy of the original file are kept in the tree's folder, under `import/`.
 - **Import warnings**: as many as possible, even if the list is long: every value the import could not read or had to change, qualifier changes (`CAL`, `EST`, `INT`, `FROM … TO`) and Julian dates kept as they are included, and pictures taken from the thumbnail or not imported. Each has a Dismiss button in the full card (undoable) besides the orange badge, and the statistics page lists them all like the incomplete cards, each opening the person.

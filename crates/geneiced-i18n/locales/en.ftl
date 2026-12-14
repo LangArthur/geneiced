@@ -145,7 +145,6 @@ republican-complementary-date = Complementary day { $day }, Year { $year }
 ## Export dialog
 
 export-title = Export the tree
-export-intro = The whole tree is exported to GEDCOM 7, the standard format read by most genealogy software. Nothing is filtered out: living persons are included.
 export-contents = What the export holds
 export-persons = Persons
 export-families = Families
@@ -153,8 +152,8 @@ export-events = Events
 export-sources = Sources
 export-pictures = Pictures
 export-format = Format
-export-format-gedcom = GEDCOM 7 file (.ged)
-export-format-gedcom-help = The tree in one text file, without the pictures.
+export-format-gedcom = GEDCOM 7 (.ged)
+export-format-gedcom-help = The standard format read by most genealogy software. The pictures are not exported, only the text.
 export-format-gedzip = GEDZIP archive (.gdz)
 export-format-gedzip-help = The GEDCOM 7 file and the profile pictures in one zip file. Not all genealogy software can read it yet.
 export-button = Export…
@@ -978,10 +977,8 @@ import-report-event-without-person = “{ $event }” of nobody in the file, not
 ## Import dialog, its summary and the import warnings.
 
 import-title = Import a Heredis file
-import-intro = Create a new tree from a Heredis file. Only files of Heredis 20.2 (database version 713) can be imported.
-import-contents-title = What is imported
-import-contents = Every person, with their names, sex, profession, title of nobility and notes; parents and children; marriages and the other events, with their dates, places, sources and the persons linked to them; profile pictures. Persons not linked to the root person by parents and children become outside persons.
-import-original = The Heredis file is not modified. A copy of it is kept with the new tree, beside a report of what was changed or not imported.
+import-intro = Create a new tree from a Heredis file. Only files of Heredis 20.2 can be imported for now.
+import-original = The Heredis file is not modified. A copy of it is kept with the new tree, beside an import report.
 import-warnings-help = Every value the import changed or could not read (calendars, vague dates, pictures) gets an import warning on the card of its person.
 import-choose = Choose a file…
 import-checking = Checking the file…
