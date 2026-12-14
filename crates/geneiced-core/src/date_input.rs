@@ -79,12 +79,16 @@ impl From<DateError> for DateInputError {
     }
 }
 
-/// Parses one numeric date. Returns `None` for an empty text.
-pub fn parse_partial(text: &str) -> Result<Option<PartialDate>, DateInputError> {
-    let text = text.trim();
-    if text.is_empty() {
-        return Ok(None);
-    }
+/// The numbers of a numeric date, split on its separators: a year, a month
+/// and a year, or a day, a month and a year. Days and months have one or two
+/// digits, years up to four. Nothing is checked against a calendar.
+enum Numbers {
+    Year(i32),
+    MonthYear(u8, i32),
+    DayMonthYear(u8, u8, i32),
+}
+
+fn numbers(text: &str) -> Result<Numbers, DateInputError> {
     let parts: Vec<&str> = text.split(['/', '.', '-']).map(str::trim).collect();
     let number = |part: &str, max_digits: usize| -> Result<u32, DateInputError> {
         let valid = !part.is_empty()
@@ -101,13 +105,42 @@ pub fn parse_partial(text: &str) -> Result<Option<PartialDate>, DateInputError> 
     let year = |part: &str| -> Result<i32, DateInputError> {
         i32::try_from(number(part, 4)?).map_err(|_| DateInputError::Format)
     };
-    let date = match parts.as_slice() {
-        [y] => PartialDate::year_only(year(y)?)?,
-        [m, y] => PartialDate::month_year(year(y)?, small(m)?)?,
-        [d, m, y] => PartialDate::exact(year(y)?, small(m)?, small(d)?)?,
-        _ => return Err(DateInputError::Format),
+    match parts.as_slice() {
+        [y] => Ok(Numbers::Year(year(y)?)),
+        [m, y] => Ok(Numbers::MonthYear(small(m)?, year(y)?)),
+        [d, m, y] => Ok(Numbers::DayMonthYear(small(d)?, small(m)?, year(y)?)),
+        _ => Err(DateInputError::Format),
+    }
+}
+
+/// Parses one numeric date. Returns `None` for an empty text.
+pub fn parse_partial(text: &str) -> Result<Option<PartialDate>, DateInputError> {
+    let text = text.trim();
+    if text.is_empty() {
+        return Ok(None);
+    }
+    let date = match numbers(text)? {
+        Numbers::Year(year) => PartialDate::year_only(year)?,
+        Numbers::MonthYear(month, year) => PartialDate::month_year(year, month)?,
+        Numbers::DayMonthYear(day, month, year) => PartialDate::exact(year, month, day)?,
     };
     Ok(Some(date))
+}
+
+/// The year, month and day of a date written in full, `DD/MM/YYYY` with
+/// the separators and digits of [`parse_partial`], not checked against any
+/// calendar: a day of another calendar, such as the Julian 29 February
+/// 1700, is read too. Returns `None` for an empty text; a date without its
+/// day is a [`DateInputError::Format`] error.
+pub fn parse_day(text: &str) -> Result<Option<(i32, u8, u8)>, DateInputError> {
+    let text = text.trim();
+    if text.is_empty() {
+        return Ok(None);
+    }
+    match numbers(text)? {
+        Numbers::DayMonthYear(day, month, year) => Ok(Some((year, month, day))),
+        Numbers::Year(_) | Numbers::MonthYear(..) => Err(DateInputError::Format),
+    }
 }
 
 /// Why a numeric date written in full does not exist, such as `36/18/1998`:
@@ -222,6 +255,16 @@ mod tests {
         ] {
             assert_eq!(parse_partial(text), Err(DateInputError::Format), "{text}");
         }
+    }
+
+    #[test]
+    fn days_of_any_calendar_are_read() {
+        assert_eq!(parse_day("29/2/1700"), Ok(Some((1700, 2, 29))));
+        assert_eq!(parse_day(" 01.10.1582 "), Ok(Some((1582, 10, 1))));
+        assert_eq!(parse_day(""), Ok(None));
+        assert_eq!(parse_day("10/1582"), Err(DateInputError::Format));
+        assert_eq!(parse_day("1582"), Err(DateInputError::Format));
+        assert_eq!(parse_day("1/1/15822"), Err(DateInputError::Format));
     }
 
     #[test]

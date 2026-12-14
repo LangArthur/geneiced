@@ -18,7 +18,8 @@ use crate::error::{Result, StorageError};
 use crate::library::{Library, OpenedTree, PARTIAL_SUFFIX, PICTURES_DIR, TREE_FILE, TreeId};
 use crate::{pictures, tree_file};
 
-const IMPORT_DIR: &str = "import";
+/// The folder of a tree holding the imported file and the import report.
+pub(crate) const IMPORT_DIR: &str = "import";
 const REPORT_FILE: &str = "import-report.txt";
 /// The thumbnail of a picture, written while it is imported.
 const THUMBNAIL_FILE: &str = "thumbnail.partial";

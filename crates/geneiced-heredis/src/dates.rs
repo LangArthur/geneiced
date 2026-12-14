@@ -15,8 +15,7 @@
 //!   the common era, an impossible day) is not understood: the date is
 //!   unknown.
 
-use geneiced_core::date::days_from_civil;
-use geneiced_core::{Date, ImportIssue, PartialDate, Qualifier};
+use geneiced_core::{Date, ImportIssue, JulianDate, PartialDate, Qualifier, RepublicanDate};
 
 /// A date read from a Heredis file.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -194,7 +193,7 @@ fn point(tokens: &[&str], issues: &mut Issues) -> Option<Point> {
         }
         Calendar::Republican => {
             issues.add(ImportIssue::RepublicanDateConverted);
-            let year: i64 = digits(year)?;
+            let year: u16 = digits(year)?;
             let month = match month {
                 Some(name) => Some(republican_month(name)?),
                 None => None,
@@ -262,76 +261,25 @@ fn month_index(months: &[&str], name: &str) -> Option<u8> {
 /// The Gregorian day of a Julian date, or `None` when the day does not exist
 /// in the Julian calendar or the result is out of the supported years.
 fn julian_to_gregorian(year: i32, month: u8, day: u8) -> Option<PartialDate> {
-    let leap = year % 4 == 0;
-    let days_in_month = match month {
-        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
-        4 | 6 | 9 | 11 => 30,
-        2 if leap => 29,
-        2 => 28,
-        _ => return None,
-    };
-    if day == 0 || day > days_in_month {
-        return None;
-    }
-    // Julian day number of the date (valid for years after -4800), then the
-    // day number since 1970-01-01, Julian day 2,440,588.
-    let (year, month, day) = (i64::from(year), i64::from(month), i64::from(day));
-    let shift = (14 - month) / 12;
-    let shifted_year = year + 4800 - shift;
-    let shifted_month = month + 12 * shift - 3;
-    let julian_day =
-        day + (153 * shifted_month + 2) / 5 + 365 * shifted_year + shifted_year / 4 - 32_083;
-    PartialDate::from_day_number(julian_day - 2_440_588)
+    JulianDate::new(year, month, day).ok()?.to_gregorian()
 }
 
-/// Whether a republican year has six complementary days. The calendar was
-/// in use from year I to year XIV, when years III, VII and XI were leap
-/// years; later years (the Paris Commune used year LXXIX) follow the rule
-/// proposed by Romme, like the Gregorian one.
-fn republican_leap(year: i64) -> bool {
-    if year <= 14 {
-        matches!(year, 3 | 7 | 11)
-    } else {
-        year % 4 == 0 && (year % 100 != 0 || year % 400 == 0) && year % 4000 != 0
-    }
-}
-
-/// Day number (since 1970-01-01) of the first day of a republican year.
-fn republican_year_start(year: i64) -> Option<i64> {
-    // Year I began on 22 September 1792. The calendar has no year before.
-    if !(1..=2000).contains(&year) {
-        return None;
-    }
-    let mut start = days_from_civil(1792, 9, 22);
-    for earlier in 1..year {
-        start += if republican_leap(earlier) { 366 } else { 365 };
-    }
-    Some(start)
-}
-
-fn republican(year: i64, month: Option<u8>, day: Option<u8>) -> Option<Point> {
-    let start = republican_year_start(year)?;
-    let complementary_days = if republican_leap(year) { 6 } else { 5 };
-    let days_in = |month: u8| {
-        if month == 13 { complementary_days } else { 30 }
-    };
-    let day_of_year = |month: u8, day: u8| i64::from(month - 1) * 30 + i64::from(day) - 1;
-    let exact = |offset: i64| PartialDate::from_day_number(start + offset);
+fn republican(year: u16, month: Option<u8>, day: Option<u8>) -> Option<Point> {
+    let exact = |month: u8, day: u8| RepublicanDate::new(year, month, day).ok()?.to_gregorian();
+    let last_day = |month: u8| RepublicanDate::days_in_month(year, month);
     match (month, day) {
-        (Some(month), Some(day)) => {
-            if day == 0 || day > days_in(month) {
-                return None;
-            }
-            exact(day_of_year(month, day)).map(Point::Partial)
-        }
+        (Some(month), Some(day)) => exact(month, day).map(Point::Partial),
         (Some(month), None) => Some(Point::Span(
-            exact(day_of_year(month, 1))?,
-            exact(day_of_year(month, days_in(month)))?,
+            exact(month, 1)?,
+            exact(month, last_day(month))?,
         )),
-        (None, None) => Some(Point::Span(
-            exact(0)?,
-            exact(day_of_year(13, complementary_days))?,
-        )),
+        (None, None) => {
+            let complementary = RepublicanDate::COMPLEMENTARY;
+            Some(Point::Span(
+                exact(1, 1)?,
+                exact(complementary, last_day(complementary))?,
+            ))
+        }
         (None, Some(_)) => None,
     }
 }

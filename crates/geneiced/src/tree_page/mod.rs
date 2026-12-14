@@ -45,8 +45,9 @@ use geneiced_layout::{
 use geneiced_storage::{StorageError, pictures};
 use iced::{Size, Subscription, Task, Vector, time, window};
 
-pub use editor::{EditorMessage, Field, TypingStep};
-pub use view::view;
+pub use editor::{EditorMessage, Field, TypingStep, date_error};
+pub use outside::SEARCH_INPUT as OUTSIDE_SEARCH_INPUT;
+pub use view::{SEARCH_INPUT, view};
 
 use editor::{Editor, EditorOutput, Lookup};
 use fan::FanCache;
@@ -1699,7 +1700,7 @@ impl TreeView {
             for error in errors {
                 outcome.notices.push(Notice::Error(localizer.format(
                     msg::NOTIFY_DATE_NOT_SAVED,
-                    &[("error", editor::date_error(localizer, error).into())],
+                    &[("error", date_error(localizer, error).into())],
                 )));
             }
             if let Some(change) = change {

@@ -14,6 +14,7 @@ use iced::{Alignment, Element, Length};
 use super::card::{self, CardInfo};
 use super::labels::BOLD;
 use super::{FullCard, Message, TreeView, metrics};
+use crate::band::Band;
 use crate::person_search;
 use crate::theme;
 
@@ -25,11 +26,15 @@ const GAP: f32 = 12.0;
 /// Space between the first names and the dates of a card.
 const DATES_GAP: f32 = 6.0;
 
-pub fn view<'a>(
+/// The section, with `band` under its toolbar; `wrap` turns its messages
+/// into the application's.
+pub fn view<'a, M: 'a>(
     page: &'a TreeView,
     tree: &'a FamilyTree,
     l: &'a Localizer,
-) -> Element<'a, Message> {
+    band: Option<Band<'a, M>>,
+    wrap: fn(Message) -> M,
+) -> Element<'a, M> {
     let total = page.membership.outside_count();
     let search = text_input(
         &l.text(msg::OUTSIDE_SEARCH_PLACEHOLDER),
@@ -65,11 +70,13 @@ pub fn view<'a>(
     if let Some(open) = open {
         layers.push(card_panel(page, open, tree, l));
     }
-    column![
-        toolbar,
-        stack(layers).width(Length::Fill).height(Length::Fill)
-    ]
-    .into()
+    let mut content = column![Element::from(toolbar).map(wrap)];
+    if let Some(band) = band {
+        content = content.push(band.content);
+    }
+    content
+        .push(Element::from(stack(layers).width(Length::Fill).height(Length::Fill)).map(wrap))
+        .into()
 }
 
 /// The cards of the outside persons listed (matching the search, or all of
