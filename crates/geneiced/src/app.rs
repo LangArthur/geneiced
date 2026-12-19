@@ -2118,7 +2118,7 @@ mod tests {
 
         assert_eq!(app.page(), Page::FamilyTree);
         assert_eq!(app.title(), "Valbrume — Geneiced");
-        assert!(shows(&app, "Fit to screen"));
+        assert!(shows(&app, "Root person"));
         assert!(shows(&app, "Generations"));
         assert!(shows(&app, "The tree “Valbrume” was created."));
         let TreeState::Open(workspace) = app.tree() else {
@@ -3337,7 +3337,7 @@ mod tests {
     }
 
     #[test]
-    fn a_converter_opens_under_the_toolbar_until_escape() {
+    fn a_converter_opens_in_a_band_until_escape() {
         let dir = tempfile::tempdir().unwrap();
         let (mut app, library) = start(dir.path());
         // Available without a tree.
@@ -3360,7 +3360,7 @@ mod tests {
         let _ = app.update(Message::MenuAction(menu::Action::Converter(
             converter::Calendar::Julian,
         )));
-        assert!(shows(&app, "Fit to screen"));
+        assert!(shows(&app, "Root person"));
         assert!(shows(&app, "Julian calendar"));
         let _ = app.update(Message::Converter(converter::Message::Julian(
             "25/10/1917".into(),

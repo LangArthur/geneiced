@@ -345,6 +345,7 @@ pub mod msg {
         ABOUT_ICONS => "about-icons",
         ABOUT_ICON_APPLICATION => "about-icon-application",
         ABOUT_ICON_FAN_CHART => "about-icon-fan-chart",
+        ABOUT_ICON_FIT => "about-icon-fit",
         ABOUT_ICON_TREE_VIEW => "about-icon-tree-view",
         LANGUAGE_ENGLISH => "language-english",
         LANGUAGE_FRENCH => "language-french",

@@ -208,6 +208,24 @@ pub fn panel(theme: &Theme) -> container::Style {
     }
 }
 
+/// Controls floating over a chart: a panel with tiny rounded corners and a
+/// lighter shadow.
+pub fn floating(theme: &Theme) -> container::Style {
+    let panel = panel(theme);
+    container::Style {
+        border: Border {
+            radius: 4.0.into(),
+            ..panel.border
+        },
+        shadow: Shadow {
+            color: Color::from_rgba(0.0, 0.0, 0.0, 0.2),
+            offset: Vector::new(0.0, 2.0),
+            blur_radius: 8.0,
+        },
+        ..panel
+    }
+}
+
 /// Menu bar and navigation bar.
 pub fn bar(theme: &Theme) -> container::Style {
     let palette = theme.extended_palette();

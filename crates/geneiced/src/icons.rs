@@ -22,6 +22,8 @@ const UNLINK: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2
 const TREE_VIEW: &[u8] = include_bytes!("../assets/tree-view.svg");
 /// A half fan of cells in rings around a disc.
 const FAN_CHART: &[u8] = include_bytes!("../assets/fan-chart.svg");
+/// Four corner brackets around the screen.
+const FIT_TO_SCREEN: &[u8] = include_bytes!("../assets/fit-to-screen.svg");
 
 /// The application icon, 512 pixels a side.
 const APPLICATION: &[u8] = include_bytes!("../assets/geneiced.png");
@@ -64,6 +66,11 @@ pub fn tree_view<'a>(color: fn(&Theme) -> Color) -> Svg<'a> {
 /// The fan chart of the family tree page.
 pub fn fan_chart<'a>(color: fn(&Theme) -> Color) -> Svg<'a> {
     icon(FAN_CHART, 20.0, color)
+}
+
+/// Fits the chart of the family tree page to the screen.
+pub fn fit_to_screen<'a>(color: fn(&Theme) -> Color) -> Svg<'a> {
+    icon(FIT_TO_SCREEN, 20.0, color)
 }
 
 /// The application icon of the window, `None` (logged) if it cannot be

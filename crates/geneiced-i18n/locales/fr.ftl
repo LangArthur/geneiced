@@ -793,6 +793,7 @@ about-third-party-missing = Les licences tierces sont installées avec le progra
 about-icons = Icônes
 about-icon-application = Icône de l’application :
 about-icon-fan-chart = Bouton de l’éventail :
+about-icon-fit = Bouton d’ajustement à l’écran :
 about-icon-tree-view = Bouton de la vue en arbre :
 language-english = English
 language-french = Français

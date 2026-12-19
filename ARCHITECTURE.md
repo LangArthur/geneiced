@@ -189,7 +189,7 @@ Choosing an entry that leaves the field being typed (a dialog, another tree, Fin
 
 ## Calendar converters
 
-- The Tools menu opens a converter in a band at the end of the page's toolbar: under the search bar on the family tree page and in the outside persons section, under the toolbar of the timeline, at the top of the pages without a toolbar. It stays open on every page until its "×" or Escape (once the page has nothing else open to close).
+- The Tools menu opens a converter in a band at the top of the family tree (its controls float under it), under the toolbar of the outside persons section and of the timeline, at the top of the pages without a toolbar. It stays open on every page until its "×" or Escape (once the page has nothing else open to close).
 - A converter has two sides: the republican or Julian date, and the Gregorian date. Both can be edited, and each follows the other at once: there is no button to press. A date that is incomplete, impossible or without equivalent clears the other side and says why.
 - In the republican converter, the republican date is chosen in a day list, a month list (Vendémiaire to Fructidor, then the complementary days) and a year list (I to XIV). A Gregorian date outside these years leaves the lists blank and says which dates can be converted.
 - Julian and Gregorian dates are typed `DD/MM/YYYY` and written so when converted (for example 07/11/1917), so that they can be copied as they are.
@@ -237,13 +237,23 @@ A dialog opened from the File menu, available whether or not a tree is open. Eve
 
 # Family tree page
 
-The most important page of the application. It offers several views of the tree: the tree view (default) and the fan chart, chosen with two icon buttons on the toolbar, named by their tooltips. The graph view comes in V2.
+The most important page of the application. It offers several views of the tree: the tree view (default) and the fan chart, chosen with two icon buttons, named by their tooltips. The graph view comes in V2.
+
+## Controls
+
+The page has no toolbar: the tree view and the fan chart take all its space, and their controls float over them, in boxes with tiny rounded corners.
+
+- The search bar floats at the top centre (see [Search](#search)), its results under it.
+- At the bottom left, one box holds the settings of the chart, the "Close relatives" tick (tree view only) and the number of generations, above the "Root person" and "Previous person" buttons. When the tree is too large to show completely, a note above them says how many generations are shown.
+- At the bottom right, icon buttons named by their tooltips: the tree view and the fan chart (the active one filled), then Fit to screen.
+- The chart does not get the pointer over a box: clicking or scrolling there does not move it.
+- Fitting the tree or the fan to the screen keeps it under the search bar. A full card opens over the boxes at the bottom, but stays under the search bar.
 
 ## Tree view
 
 - Shows the selected person, all their ancestors, and a single generation of descendants: their children.
 - The selected person's partner (the other parent of the child shown below them) is shown next to them. The partner's own ancestors are not shown until the partner becomes the selected person.
-- A "Close relatives" tick on the toolbar, saved per tree, shows the selected person's close relatives:
+- A "Close relatives" tick (see [Controls](#controls)), saved per tree, shows the selected person's close relatives:
   - their full and half siblings beside them, in birth order, with the partners on the outside;
   - their uncles and aunts (the full and half siblings of their parents) beside the parents: those of the parent in the first slot on that parent's left, those of the parent in the second slot on that parent's right, in birth order.
   Only the selected person's close relatives are shown, never those of other ancestors; the partners and children of a sibling, an uncle or an aunt appear when that person is selected. The selected person's children are always shown, ticked or not.
@@ -314,7 +324,7 @@ Each person in the tree is shown as a summary card with:
 
 ## Search
 
-- A search bar on the family tree page focuses the tree on a person. It lists the persons of the family tree only.
+- A search bar floating at the top of the family tree page focuses the tree on a person. It lists the persons of the family tree only.
 - Matches first names, last name (maiden name) and married name.
 - Partial matches. Case and accents are ignored (`e` matches `é`). No spelling variants.
 - Each result shows the person's name and birth date, to tell apart persons with the same name.

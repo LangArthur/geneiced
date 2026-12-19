@@ -17,7 +17,7 @@ pub mod geometry;
 pub mod timeline;
 pub mod tree_view;
 
-pub use camera::{Camera, Transition};
+pub use camera::{Camera, Insets, Transition};
 pub use chain::{ChainConfig, ChainLayout, layout_chain};
 pub use fan_chart::{
     Cell, EmptySlot, FanChartConfig, FanHit, FanLayout, FanNode, LabelBox, Orientation,

@@ -40,8 +40,8 @@ use geneiced_core::{
 };
 use geneiced_i18n::{Localizer, msg};
 use geneiced_layout::{
-    Camera, FanChartConfig, FanLayout, NodeId, Point, Rect, Transition, TreeLayout, TreeViewConfig,
-    TreeViewRequest,
+    Camera, FanChartConfig, FanLayout, Insets, NodeId, Point, Rect, Transition, TreeLayout,
+    TreeViewConfig, TreeViewRequest,
 };
 use geneiced_storage::{StorageError, pictures};
 use iced::{Size, Subscription, Task, Vector, time, window};
@@ -115,6 +115,16 @@ const STEP_DURATION: Duration = Duration::from_millis(150);
 const ARROW_STEP: f32 = 120.0;
 /// Margin around the tree when it is fitted to the screen, in pixels.
 const FIT_PADDING: f32 = 32.0;
+/// Space kept free when the chart is fitted to the screen: the margin,
+/// below the floating search bar at the top. The controls at the bottom
+/// float in the corners, which the bottom of a tree or a fan rarely
+/// reaches.
+const FIT_INSETS: Insets = Insets {
+    top: view::SEARCH_REACH + FIT_PADDING,
+    right: FIT_PADDING,
+    bottom: FIT_PADDING,
+    left: FIT_PADDING,
+};
 /// Generations of the fan shown when switching to it.
 const FAN_OPENING_GENERATIONS: u32 = 5;
 /// Side of the square, around a fan cell's centre, that its full card is
@@ -881,7 +891,7 @@ impl TreeView {
             }
             Message::Fit => {
                 if let (Some(chart), Some(viewport)) = (self.chart(), self.viewport) {
-                    let target = Camera::fit(chart.bounds(), layout_size(viewport), FIT_PADDING);
+                    let target = Camera::fit(chart.bounds(), layout_size(viewport), FIT_INSETS);
                     self.settle(now);
                     self.animate(Transition::new(self.camera, target), MOVE_DURATION, now);
                     self.close_unpinned_card();
@@ -1636,7 +1646,7 @@ impl TreeView {
                 let generations = fan.rings().min(FAN_OPENING_GENERATIONS);
                 let (_, radius) = fan.config().ring(generations);
                 let disc = Rect::new(-radius, -radius, 2.0 * radius, 2.0 * radius);
-                Camera::fit(disc, layout_size(viewport), FIT_PADDING)
+                Camera::fit(disc, layout_size(viewport), FIT_INSETS)
             }
             _ => Camera::new(self.selected_center(), 1.0),
         }

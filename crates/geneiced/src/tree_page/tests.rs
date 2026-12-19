@@ -281,15 +281,53 @@ fn dragging_and_arrow_keys_move_the_tree() {
 #[test]
 fn fitting_shows_the_whole_tree() {
     let mut fixture = Fixture::new();
+    // An icon button, named by its tooltip.
+    assert!(!shows(&fixture, "Fit to screen"));
+    assert!(matches!(
+        click_id(&fixture, view::FIT_BUTTON)[..],
+        [Message::Fit]
+    ));
     fixture.send(Message::Fit);
     fixture.finish_animation();
-    let visible = fixture
-        .view
-        .camera
-        .visible(layout_size(Size::new(1000.0, 700.0)));
+    let viewport = layout_size(Size::new(1000.0, 700.0));
+    let visible = fixture.view.camera.visible(viewport);
     let bounds = fixture.layout().bounds();
     assert!(visible.x <= bounds.x && visible.right() >= bounds.right());
     assert!(visible.y <= bounds.y && visible.bottom() >= bounds.bottom());
+    // Under the floating search bar.
+    let screen = fixture.view.camera.rect_to_screen(bounds, viewport);
+    assert!(screen.y >= view::SEARCH_REACH);
+}
+
+#[test]
+fn the_controls_float_over_the_chart() {
+    let mut fixture = Fixture::new();
+    for label in [
+        "Close relatives",
+        "Generations",
+        "Root person",
+        "Previous person",
+    ] {
+        assert!(shows(&fixture, label), "{label}");
+    }
+    let mut ui = iced_test::simulator(view(
+        &fixture.view,
+        fixture.tree(),
+        &fixture.localizer,
+        None,
+        std::convert::identity,
+    ));
+    ui.click(iced_test::selector::id(SEARCH_INPUT)).unwrap();
+    ui.typewrite("Val");
+    assert!(
+        ui.into_messages()
+            .any(|message| matches!(message, Message::SearchChanged(query) if query == "Val"))
+    );
+    // The results are listed under the search bar.
+    fixture.send(Message::SearchChanged("Val".into()));
+    assert!(shows(&fixture, "Aube Valbrume"));
+    // The tree is shown completely: no note says otherwise.
+    assert!(!shows(&fixture, "The tree is too large"));
 }
 
 #[test]
@@ -1198,9 +1236,9 @@ impl Fixture {
     }
 }
 
-/// The messages published by a click on the toolbar button showing the
-/// view `mode`.
-fn click_view_button(fixture: &Fixture, mode: ViewMode) -> Vec<Message> {
+/// The messages published by a click on the button with the identifier
+/// `id`, such as the buttons showing a view, which have no text.
+fn click_id(fixture: &Fixture, id: &'static str) -> Vec<Message> {
     let mut ui = iced_test::simulator(view(
         &fixture.view,
         fixture.tree(),
@@ -1208,8 +1246,7 @@ fn click_view_button(fixture: &Fixture, mode: ViewMode) -> Vec<Message> {
         None,
         std::convert::identity,
     ));
-    ui.click(iced_test::selector::id(view::view_button_id(mode)))
-        .unwrap();
+    ui.click(iced_test::selector::id(id)).unwrap();
     ui.into_messages().collect()
 }
 
@@ -1222,7 +1259,7 @@ fn the_fan_chart_shows_the_ancestors_around_the_selected_person() {
     // The views are chosen with icon buttons, named by their tooltips.
     assert!(!shows(&fixture, "Fan chart"));
     assert!(matches!(
-        click_view_button(&fixture, ViewMode::Fan)[..],
+        click_id(&fixture, view::view_button_id(ViewMode::Fan))[..],
         [Message::ShowView(ViewMode::Fan)]
     ));
     fixture.show_fan();
@@ -1235,14 +1272,19 @@ fn the_fan_chart_shows_the_ancestors_around_the_selected_person() {
     assert_eq!(fan.nodes().len(), 5);
     // The grandmother is reached through both parents.
     assert_eq!(fan.occurrences(id(4)).len(), 2);
-    // The fan opens centred on the selected person, its rings in view.
-    let camera = fixture.view.camera;
-    assert!(close(camera.center, Point::ORIGIN));
+    // The fan opens on the selected person, centred across the screen, its
+    // rings in view under the floating search bar.
+    let viewport = layout_size(fixture.view.viewport.unwrap());
     let (_, radius) = fan.config().ring(fan.rings());
-    let visible = camera.visible(layout_size(fixture.view.viewport.unwrap()));
-    assert!(visible.height >= 2.0 * radius);
+    let disc = fixture.view.camera.rect_to_screen(
+        Rect::new(-radius, -radius, 2.0 * radius, 2.0 * radius),
+        viewport,
+    );
+    assert!((disc.center().x - viewport.width / 2.0).abs() < 1e-3);
+    assert!(disc.y >= view::SEARCH_REACH);
+    assert!(disc.bottom() <= viewport.height);
     assert!(matches!(
-        click_view_button(&fixture, ViewMode::Tree)[..],
+        click_id(&fixture, view::view_button_id(ViewMode::Tree))[..],
         [Message::ShowView(ViewMode::Tree)]
     ));
 

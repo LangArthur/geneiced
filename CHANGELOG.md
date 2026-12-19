@@ -29,6 +29,11 @@ has be rephrased and simplified.
   right-click offers Add parent, Add child and Delete.
 - **Titles of nobility** are shown on the cards, under the first name, and in
   the fan chart cells that have room for them.
+- **Family tree page**: the toolbar gives way to controls floating over the
+  tree, which now takes the whole page: the search at the top, the close
+  relatives, the number of generations and the Root person and Previous person
+  buttons together at the bottom left, and the tree view, fan chart and fit to
+  screen buttons at the bottom right. Fit to screen is now an icon.
 - **Dialogs** close with the × at their top right, Escape or a click outside
   them; their Close and Cancel buttons are gone. The form of a new person
   closes with its × or Escape only, so that a stray click does not lose what

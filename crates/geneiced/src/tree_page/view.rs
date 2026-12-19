@@ -6,7 +6,7 @@ use geneiced_core::{FamilyTree, PersonId, Sosa, TreeViewSettings};
 use geneiced_i18n::{Localizer, msg};
 use iced::widget::{
     Column, button, canvas, center, column, container, mouse_area, opaque, pick_list, pin, row,
-    rule, scrollable, space, stack, text, text_input, tooltip,
+    rule, scrollable, space, stack, svg, text, text_input, tooltip,
 };
 use iced::{Alignment, Color, Element, Length, Rectangle, Size, Theme};
 
@@ -28,7 +28,27 @@ use crate::theme;
 
 pub const SEARCH_INPUT: &str = "tree-search";
 pub const COPY_SEARCH_INPUT: &str = "parent-copy-search";
-const TOOLBAR_HEIGHT: f32 = 52.0;
+/// The button fitting the chart to the screen, which has an icon and no
+/// text.
+pub const FIT_BUTTON: &str = "fit-button";
+/// Space between the controls floating over the chart and its edges.
+const FLOATING_MARGIN: f32 = 12.0;
+/// Space between a box of floating controls and its contents.
+const FLOATING_PADDING: f32 = 4.0;
+/// Space around the floating box of the tree settings, which holds texts.
+const SETTINGS_PADDING: f32 = 8.0;
+/// Width of the floating search bar, as wide as its results.
+const SEARCH_WIDTH: f32 = person_search::RESULTS_WIDTH;
+const SEARCH_TEXT_SIZE: f32 = 15.0;
+const SEARCH_LINE_HEIGHT: f32 = 20.0;
+/// Space above and below the text of the search field.
+const SEARCH_FIELD_PADDING: f32 = 6.0;
+/// Height of the floating search bar: its box around the field.
+const SEARCH_HEIGHT: f32 = SEARCH_LINE_HEIGHT + 2.0 * SEARCH_FIELD_PADDING + 2.0 * FLOATING_PADDING;
+/// How far the floating search bar reaches from the top of the chart.
+pub(super) const SEARCH_REACH: f32 = FLOATING_MARGIN + SEARCH_HEIGHT;
+/// Widest line of the note saying that the tree is not shown completely.
+const TRUNCATED_WIDTH: f32 = 300.0;
 /// Space between a summary card and its full card, and around the view.
 const CARD_MARGIN: f32 = 12.0;
 /// Height kept available for a full card near the bottom of the view.
@@ -110,8 +130,9 @@ fn generation_choices(
     (choices, current)
 }
 
-/// The family tree page, with `band` under its toolbar; `wrap` turns its
-/// messages into the application's.
+/// The family tree page, with `band` at the top of the family tree (under
+/// the toolbar of the outside persons section); `wrap` turns its messages
+/// into the application's.
 pub fn view<'a, M: 'a>(
     page: &'a TreeView,
     tree: &'a FamilyTree,
@@ -120,10 +141,10 @@ pub fn view<'a, M: 'a>(
     wrap: fn(Message) -> M,
 ) -> Element<'a, M> {
     // What floats at the pointer over the chart is placed from its top.
-    let chart_top = TOOLBAR_HEIGHT + band.as_ref().map_or(0.0, |band| band.height);
+    let chart_top = band.as_ref().map_or(0.0, |band| band.height);
     let page_content: Element<'a, M> = match page.section {
         Section::Tree => {
-            let mut content = column![toolbar(page, l).map(wrap)];
+            let mut content = column![];
             if let Some(band) = band {
                 content = content.push(band.content);
             }
@@ -132,19 +153,6 @@ pub fn view<'a, M: 'a>(
         Section::Outside => outside::view(page, tree, l, band, wrap),
     };
     let mut layers: Vec<Element<'a, Message>> = Vec::new();
-    if page.search.open {
-        layers.push(
-            pin(person_search::results(
-                &page.search,
-                tree,
-                l,
-                Message::Select,
-            ))
-            .x(CARD_MARGIN)
-            .y(TOOLBAR_HEIGHT - 4.0)
-            .into(),
-        );
-    }
     // The outside persons section draws the menu over its gallery.
     if let Some(menu) = page.menu.as_ref().filter(|_| page.section == Section::Tree) {
         layers.push(context_menu(
@@ -178,20 +186,46 @@ pub fn view<'a, M: 'a>(
         .into()
 }
 
-fn toolbar<'a>(page: &'a TreeView, l: &'a Localizer) -> Element<'a, Message> {
-    let search = text_input(&l.text(msg::TREE_SEARCH_PLACEHOLDER), &page.search.query)
-        .id(SEARCH_INPUT)
-        .on_input(Message::SearchChanged)
-        .on_submit(Message::SearchSubmitted)
-        .padding([6, 10])
-        .width(Length::Fixed(person_search::RESULTS_WIDTH));
-    let (choices, current) = generation_choices(l, page.settings);
-    let generations = pick_list(choices, Some(current), |choice: GenerationChoice| {
-        Message::GenerationsSelected(choice.limit)
-    })
-    .padding([5, 10])
-    .text_size(14);
-    // Icons named by their tooltip, the active view's button filled.
+/// A box of controls floating over the chart; the chart does not get the
+/// pointer over it.
+fn floating<'a>(content: impl Into<Element<'a, Message>>, padding: f32) -> Element<'a, Message> {
+    opaque(container(content).padding(padding).style(theme::floating))
+}
+
+/// `content` in a layer as large as the chart, at the `x` and `y` side of
+/// it, away from its edges.
+fn placed<'a>(content: Element<'a, Message>, x: Alignment, y: Alignment) -> Element<'a, Message> {
+    container(content)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .align_x(x)
+        .align_y(y)
+        .padding(FLOATING_MARGIN)
+        .into()
+}
+
+/// A button showing `icon` only, named by a tooltip saying `label`.
+fn icon_button<'a>(
+    icon: svg::Svg<'a>,
+    label: String,
+    style: fn(&Theme, button::Status) -> button::Style,
+    message: Message,
+) -> Element<'a, Message> {
+    tooltip(
+        // As high as the text buttons: a 20-pixel icon.
+        button(icon).padding([5, 10]).style(style).on_press(message),
+        container(text(label).size(13))
+            .padding(6)
+            .style(theme::panel),
+        tooltip::Position::Top,
+    )
+    .gap(4)
+    .into()
+}
+
+/// The buttons choosing the view, the active one filled, and the button
+/// fitting the chart to the screen.
+fn view_buttons<'a>(page: &'a TreeView, l: &'a Localizer) -> Element<'a, Message> {
     let mode_button = |mode: ViewMode| {
         let active = page.mode == mode;
         let style = if active {
@@ -204,35 +238,38 @@ fn toolbar<'a>(page: &'a TreeView, l: &'a Localizer) -> Element<'a, Message> {
             ViewMode::Tree => (icons::tree_view(color), msg::TREE_VIEW_TREE),
             ViewMode::Fan => (icons::fan_chart(color), msg::TREE_VIEW_FAN),
         };
-        let button = tooltip(
-            // As high as the text buttons: a 20-pixel icon.
-            button(icon)
-                .padding([5, 10])
-                .style(style)
-                .on_press(Message::ShowView(mode)),
-            container(text(l.text(label)).size(13))
-                .padding(6)
-                .style(theme::panel),
-            tooltip::Position::Bottom,
-        );
-        container(button).id(view_button_id(mode))
+        container(icon_button(
+            icon,
+            l.text(label),
+            style,
+            Message::ShowView(mode),
+        ))
+        .id(view_button_id(mode))
     };
+    let fit = container(icon_button(
+        icons::fit_to_screen(on_secondary),
+        l.text(msg::TREE_FIT),
+        button::secondary,
+        Message::Fit,
+    ))
+    .id(FIT_BUTTON);
     let modes = row![mode_button(ViewMode::Tree), mode_button(ViewMode::Fan)].spacing(2);
-    let mut bar = row![search, modes, space::horizontal()]
-        .spacing(10)
-        .align_y(Alignment::Center);
-    if let Some(chart) = page.chart().filter(|chart| chart.truncated()) {
-        bar = bar.push(
-            text(l.format(
-                msg::TREE_TRUNCATED,
-                &[("count", i64::from(chart.generations()).into())],
-            ))
-            .size(13)
-            .style(theme::muted),
-        );
-    }
+    floating(row![modes, fit].spacing(8), FLOATING_PADDING)
+}
+
+/// The settings of the chart (close relatives, generation limit) above the
+/// buttons selecting the root person and the person selected before.
+fn tree_settings<'a>(page: &'a TreeView, l: &'a Localizer) -> Element<'a, Message> {
+    let (choices, current) = generation_choices(l, page.settings);
+    let generations = pick_list(choices, Some(current), |choice: GenerationChoice| {
+        Message::GenerationsSelected(choice.limit)
+    })
+    .padding([5, 10])
+    .text_size(14);
+    let mut settings = row![].spacing(16).align_y(Alignment::Center);
+    // The fan chart shows no close relatives.
     if page.mode == ViewMode::Tree {
-        bar = bar.push(
+        settings = settings.push(
             check(
                 l.text(msg::TREE_CLOSE_RELATIVES),
                 page.settings.show_close_relatives(),
@@ -242,36 +279,79 @@ fn toolbar<'a>(page: &'a TreeView, l: &'a Localizer) -> Element<'a, Message> {
             .text_size(14),
         );
     }
-    bar = bar
-        .push(text(l.text(msg::TREE_GENERATIONS)).size(14))
-        .push(generations)
-        .push(
-            button(text(l.text(msg::TREE_FIT)).size(14))
-                .padding([6, 12])
-                .style(button::secondary)
-                .on_press(Message::Fit),
-        )
-        .push(
-            button(text(l.text(msg::TREE_SHOW_ROOT)).size(14))
-                .padding([6, 12])
-                .style(button::secondary)
-                .on_press(Message::ShowRoot),
-        )
-        .push(
-            button(text(l.text(msg::TREE_SHOW_PREVIOUS)).size(14))
-                .padding([6, 12])
-                .style(button::secondary)
-                .on_press_maybe(page.has_previous().then_some(Message::ShowPrevious)),
+    settings = settings.push(
+        row![text(l.text(msg::TREE_GENERATIONS)).size(14), generations]
+            .spacing(8)
+            .align_y(Alignment::Center),
+    );
+    let selections = row![
+        button(text(l.text(msg::TREE_SHOW_ROOT)).size(14))
+            .padding([6, 12])
+            .style(button::secondary)
+            .on_press(Message::ShowRoot),
+        button(text(l.text(msg::TREE_SHOW_PREVIOUS)).size(14))
+            .padding([6, 12])
+            .style(button::secondary)
+            .on_press_maybe(page.has_previous().then_some(Message::ShowPrevious)),
+    ]
+    .spacing(6);
+    let mut content = column![].spacing(8);
+    // Above the controls, so that they stay in place when it shows.
+    if let Some(chart) = page.chart().filter(|chart| chart.truncated()) {
+        content = content.push(
+            container(
+                text(l.format(
+                    msg::TREE_TRUNCATED,
+                    &[("count", i64::from(chart.generations()).into())],
+                ))
+                .size(13)
+                .style(theme::muted),
+            )
+            .max_width(TRUNCATED_WIDTH),
         );
-    container(bar)
-        .padding([0, 12])
-        .height(Length::Fixed(TOOLBAR_HEIGHT))
-        .width(Length::Fill)
-        .align_y(Alignment::Center)
-        .style(theme::bar)
-        .into()
+    }
+    floating(content.push(settings).push(selections), SETTINGS_PADDING)
 }
 
+/// The search bar floating at the top of the chart, with its results under
+/// it.
+fn search_bar<'a>(
+    page: &'a TreeView,
+    tree: &'a FamilyTree,
+    l: &'a Localizer,
+) -> Element<'a, Message> {
+    let input = text_input(&l.text(msg::TREE_SEARCH_PLACEHOLDER), &page.search.query)
+        .id(SEARCH_INPUT)
+        .on_input(Message::SearchChanged)
+        .on_submit(Message::SearchSubmitted)
+        .size(SEARCH_TEXT_SIZE)
+        .line_height(text::LineHeight::Absolute(SEARCH_LINE_HEIGHT.into()))
+        .padding([SEARCH_FIELD_PADDING, 10.0])
+        .width(Length::Fixed(SEARCH_WIDTH - 2.0 * FLOATING_PADDING));
+    let mut bar = column![floating(input, FLOATING_PADDING)].spacing(4);
+    if page.search.open {
+        bar = bar.push(person_search::results(
+            &page.search,
+            tree,
+            l,
+            Message::Select,
+        ));
+    }
+    placed(bar.into(), Alignment::Center, Alignment::Start)
+}
+
+/// Where the floating search bar is in a chart of `area` size.
+fn search_bounds(area: Size) -> Rectangle {
+    Rectangle::new(
+        iced::Point::new((area.width - SEARCH_WIDTH) / 2.0, FLOATING_MARGIN),
+        Size::new(SEARCH_WIDTH, SEARCH_HEIGHT),
+    )
+}
+
+/// The chart, with the controls floating over it: the search bar at the
+/// top, the tree settings at the bottom left and the view buttons at the
+/// bottom right. The full card is drawn over them, except the search bar,
+/// which it stays under, and the search results.
 fn body<'a>(page: &'a TreeView, tree: &'a FamilyTree, l: &'a Localizer) -> Element<'a, Message> {
     let chart: Element<'a, Message> = match (page.mode, &page.layout, &page.fan) {
         (ViewMode::Tree, Some(layout), _) => canvas(TreeCanvas {
@@ -315,13 +395,16 @@ fn body<'a>(page: &'a TreeView, tree: &'a FamilyTree, l: &'a Localizer) -> Eleme
             .height(Length::Fill)
             .into()
         }
-        _ => return center(text(l.text(msg::TREE_UNAVAILABLE)).style(theme::muted)).into(),
+        _ => center(text(l.text(msg::TREE_UNAVAILABLE)).style(theme::muted)).into(),
     };
 
-    let mut layers: Vec<Element<'a, Message>> = vec![chart];
-    if let Some(card) = full_card(page, tree, l) {
-        layers.push(card);
-    }
+    let mut layers: Vec<Element<'a, Message>> = vec![
+        chart,
+        placed(tree_settings(page, l), Alignment::Start, Alignment::End),
+        placed(view_buttons(page, l), Alignment::End, Alignment::End),
+    ];
+    layers.extend(full_card(page, tree, l));
+    layers.push(search_bar(page, tree, l));
     stack(layers)
         .width(Length::Fill)
         .height(Length::Fill)
@@ -355,18 +438,11 @@ fn full_card<'a>(
     ))
 }
 
-/// The full card `open` beside `summary`, its summary card, in an area of
-/// `area` size: on the right of the summary card if it fits, else on its
-/// left, as high as the area allows.
-pub(super) fn full_card_beside<'a>(
-    page: &'a TreeView,
-    open: &'a FullCard,
-    tree: &'a FamilyTree,
-    l: &'a Localizer,
-    summary: Rectangle,
-    area: Size,
-    sosa: Option<&'a Sosa>,
-) -> Element<'a, Message> {
+/// Where a full card goes beside `summary`, its summary card, in an area
+/// of `area` size, and the height it may take: on the right of the summary
+/// card if it fits, else on its left, as high as the area allows, and under
+/// `clear` (a part of the area kept visible) when it would be over it.
+fn card_place(summary: Rectangle, area: Size, clear: Option<Rectangle>) -> (iced::Point, f32) {
     let right_side = summary.x + summary.width + CARD_MARGIN;
     let x = if right_side + card::WIDTH + CARD_MARGIN <= area.width {
         right_side
@@ -377,12 +453,28 @@ pub(super) fn full_card_beside<'a>(
         CARD_MARGIN,
         (area.width - card::WIDTH - CARD_MARGIN).max(CARD_MARGIN),
     );
-    let y = summary
-        .y
-        .min(area.height - CARD_MIN_HEIGHT)
-        .max(CARD_MARGIN);
+    let top = clear
+        .filter(|clear| x < clear.x + clear.width && clear.x < x + card::WIDTH)
+        .map_or(CARD_MARGIN, |clear| clear.y + clear.height + CARD_MARGIN);
+    let y = summary.y.min(area.height - CARD_MIN_HEIGHT).max(top);
     let max_height = (area.height - y - CARD_MARGIN).max(CARD_MIN_HEIGHT / 2.0);
+    (iced::Point::new(x, y), max_height)
+}
 
+/// The full card `open` beside `summary`, its summary card, in an area of
+/// `area` size (see [`card_place`]). On the chart, it stays under the
+/// floating search bar.
+pub(super) fn full_card_beside<'a>(
+    page: &'a TreeView,
+    open: &'a FullCard,
+    tree: &'a FamilyTree,
+    l: &'a Localizer,
+    summary: Rectangle,
+    area: Size,
+    sosa: Option<&'a Sosa>,
+) -> Element<'a, Message> {
+    let search = matches!(open.anchor, Anchor::Node(_)).then(|| search_bounds(area));
+    let (position, max_height) = card_place(summary, area, search);
     let info = card::CardInfo {
         sosa,
         warnings: geneiced_core::warnings::warnings_of(tree, open.person, page.warnings.checks()),
@@ -402,7 +494,7 @@ pub(super) fn full_card_beside<'a>(
     let tracked = mouse_area(content)
         .on_enter(Message::CardPointer(true))
         .on_exit(Message::CardPointer(false));
-    pin(opaque(tracked)).x(x).y(y).into()
+    pin(opaque(tracked)).x(position.x).y(position.y).into()
 }
 
 /// The menu of a right-clicked card, at `position` of an area of `area`
@@ -786,5 +878,33 @@ mod tests {
                 .skip(1)
                 .all(|pair| pair[0].limit < pair[1].limit)
         );
+    }
+
+    #[test]
+    fn a_full_card_stays_under_the_search_bar() {
+        let area = Size::new(1400.0, 800.0);
+        let search = search_bounds(area);
+        assert!((search.center_x() - area.width / 2.0).abs() < 1e-3);
+        assert_eq!(search.y + search.height, SEARCH_REACH);
+        let card_size = Size::new(248.0, 104.0);
+
+        // Beside a summary card at the top, under the search bar.
+        let summary = Rectangle::new(iced::Point::new(500.0, 20.0), card_size);
+        let (position, max_height) = card_place(summary, area, Some(search));
+        assert_eq!(position.x, summary.x + summary.width + CARD_MARGIN);
+        assert_eq!(position.y, SEARCH_REACH + CARD_MARGIN);
+        assert_eq!(max_height, area.height - position.y - CARD_MARGIN);
+        // Without the search bar, it is level with its summary card.
+        let (position, _) = card_place(summary, area, None);
+        assert_eq!(position.y, summary.y);
+        // Beside the search bar, it goes as high as its summary card.
+        let right = Rectangle::new(iced::Point::new(640.0, 20.0), card_size);
+        let (position, _) = card_place(right, area, Some(search));
+        assert!(position.x > search.x + search.width);
+        assert_eq!(position.y, right.y);
+        // Lower summary cards are not moved.
+        let low = Rectangle::new(iced::Point::new(500.0, 300.0), card_size);
+        let (position, _) = card_place(low, area, Some(search));
+        assert_eq!(position.y, low.y);
     }
 }

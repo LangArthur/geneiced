@@ -768,6 +768,7 @@ about-third-party-missing = The third-party licences are installed with the prog
 about-icons = Icons
 about-icon-application = Application icon:
 about-icon-fan-chart = Fan chart button:
+about-icon-fit = Fit to screen button:
 about-icon-tree-view = Tree view button:
 language-english = English
 language-french = Français

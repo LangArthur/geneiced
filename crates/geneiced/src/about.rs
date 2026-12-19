@@ -28,7 +28,7 @@ struct Credit {
     url: &'static str,
 }
 
-const CREDITS: [Credit; 3] = [
+const CREDITS: [Credit; 4] = [
     Credit {
         label: msg::ABOUT_ICON_APPLICATION,
         text: "Dna icons created by Smashicons - Flaticon",
@@ -38,6 +38,11 @@ const CREDITS: [Credit; 3] = [
         label: msg::ABOUT_ICON_FAN_CHART,
         text: "Chart analysis icons created by Ida Desi Mariana - Flaticon",
         url: "https://www.flaticon.com/free-icons/chart-analysis",
+    },
+    Credit {
+        label: msg::ABOUT_ICON_FIT,
+        text: "1080p full hd icons created by creative_designer - Flaticon",
+        url: "https://www.flaticon.com/free-icons/1080p-full-hd",
     },
     Credit {
         label: msg::ABOUT_ICON_TREE_VIEW,
