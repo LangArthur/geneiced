@@ -59,8 +59,8 @@ const CREDITS: [Credit; 8] = [
     },
     Credit {
         label: msg::ABOUT_ICON_OUTSIDE_PERSONS,
-        text: "Create profile icons created by Amazona Adorada - Flaticon",
-        url: "https://www.flaticon.com/free-icons/create-profile",
+        text: "Unknown icons created by Luch Phou - Flaticon",
+        url: "https://www.flaticon.com/free-icons/unknown",
     },
     Credit {
         label: msg::ABOUT_ICON_TIMELINE,

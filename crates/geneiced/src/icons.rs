@@ -38,7 +38,8 @@ const TREE_VIEW: &[u8] = include_bytes!("../assets/tree-view.svg");
 const FAN_CHART: &[u8] = include_bytes!("../assets/fan-chart.svg");
 /// Four corner brackets around the screen.
 const FIT_TO_SCREEN: &[u8] = include_bytes!("../assets/fit-to-screen.svg");
-/// A person with a plus sign beside them.
+/// A person with a question mark beside them: known, but not yet placed
+/// in the family tree.
 const OUTSIDE_PERSONS: &[u8] = include_bytes!("../assets/outside-persons.svg");
 /// Events hanging above and below a line of time.
 const TIMELINE: &[u8] = include_bytes!("../assets/timeline.svg");
