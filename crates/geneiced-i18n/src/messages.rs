@@ -473,7 +473,6 @@ pub mod msg {
         SPOUSE_FORM_NOTE => "spouse-form-note",
         SPOUSE_FORM_SAVE => "spouse-form-save",
         OUTSIDE_SEARCH_PLACEHOLDER => "outside-search-placeholder",
-        OUTSIDE_COUNT => "outside-count",
         OUTSIDE_NEW => "outside-new",
         OUTSIDE_EMPTY => "outside-empty",
         OUTSIDE_NO_MATCH => "outside-no-match",

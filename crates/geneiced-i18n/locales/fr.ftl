@@ -706,15 +706,15 @@ child-form-title = Nouvel enfant de { $name }
 child-form-other-parent = Autre parent
 child-form-copy-help = Choisissez une personne : elle devient cet enfant. Une personne sans parents rejoint la famille des deux parents, une personne avec un seul parent reçoit l’autre.
 child-form-save = Ajouter l’enfant
-outside-form-title = Nouvelle personne extérieure
+outside-form-title = Nouvelle personne
 outside-form-save = Ajouter la personne
 spouse-form-title = Nouveau conjoint de { $name }
 spouse-form-note = Partage ce mariage avec { $name }. Sans enfant dans l’arbre, c’est une personne extérieure.
 spouse-form-save = Ajouter le conjoint
-outside-search-placeholder = Rechercher une personne extérieure…
-outside-count = { $count ->
-    [one] { $count } personne extérieure
-   *[other] { $count } personnes extérieures
+outside-search-placeholder = { $count ->
+    [0] Rechercher une personne extérieure…
+    [one] Rechercher parmi { $count } personne…
+   *[other] Rechercher parmi { $count } personnes…
 }
 outside-new = Nouvelle personne extérieure
 outside-empty = Aucune personne extérieure pour l’instant. Les personnes extérieures sont liées à la famille, sans que l’on sache encore comment : ajoutez-en une, décrivez-la dans ses notes, et donnez-lui un parent ou un enfant de l’arbre une fois le lien trouvé.

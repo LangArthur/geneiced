@@ -2161,13 +2161,11 @@ mod tests {
         let (mut app, library) = start(dir.path());
         open_new_tree(&mut app, &library);
         let _ = app.update(Message::Navigate(Page::OutsidePersons));
-        assert!(shows(&app, "0 outside persons"));
         let _ = app.update(Message::Tree(tree_page::Message::NewOutsidePerson));
         let _ = app.update(Message::Tree(tree_page::Message::Editor(
             tree_page::EditorMessage::Input(tree_page::Field::FirstNames, "Rozenn".into()),
         )));
         let _ = app.update(Message::Tree(tree_page::Message::SaveForm));
-        assert!(shows(&app, "1 outside person"));
         let TreeState::Open(workspace) = &app.tree else {
             panic!("the tree should be open");
         };
@@ -2178,6 +2176,7 @@ mod tests {
             .find(|person| person.first_names == ["Rozenn"])
             .unwrap()
             .id;
+        assert!(workspace.view.is_outside(rozenn));
 
         // From another page, a link to an outside person opens their card
         // in their section.
@@ -2190,7 +2189,7 @@ mod tests {
         assert!(shows(&app, "Notes"));
         // And back to the family tree.
         let _ = app.update(Message::Navigate(Page::FamilyTree));
-        assert!(!shows(&app, "1 outside person"));
+        assert!(!shows(&app, "Rozenn"));
     }
 
     #[test]

@@ -7,75 +7,33 @@
 
 use geneiced_core::{FamilyTree, PersonId};
 use geneiced_i18n::{Localizer, msg};
-use iced::widget::{
-    button, canvas, column, container, responsive, row, scrollable, space, stack, text, text_input,
-};
-use iced::{Alignment, Element, Length, Point, Rectangle, Size};
+use iced::widget::{button, canvas, container, responsive, scrollable, stack, text};
+use iced::{Alignment, Element, Length, Padding, Point, Rectangle, Size};
 
-use super::gallery::{GalleryCanvas, Grid};
-use super::view::{context_menu, full_card_beside};
+use super::gallery::{self, GalleryCanvas, Grid};
+use super::view::{
+    CONTROL_MARGIN, context_menu, full_card_beside, icon_button, on_primary, placed, search_field,
+};
 use super::{Anchor, Message, Section, TreeView};
-use crate::band::Band;
-use crate::person_search;
-use crate::theme;
+use crate::{icons, theme};
 
 pub const SEARCH_INPUT: &str = "outside-search";
 /// The scrollable holding the gallery.
 pub const GALLERY: &str = "outside-gallery";
-const TOOLBAR_HEIGHT: f32 = 52.0;
+/// The "+" button adding an outside person.
+pub const NEW_BUTTON: &str = "new-outside-person";
 /// Space around the texts of the section.
 const PANEL_PADDING: f32 = 16.0;
 
-/// The section, with `band` under its toolbar; `wrap` turns its messages
-/// into the application's.
-pub fn view<'a, M: 'a>(
+/// The section: the gallery of the outside persons listed (matching the
+/// search, or all of them by name), or a text saying why it is empty, with
+/// the search field floating at the top and the button adding a person at
+/// the bottom right.
+pub(super) fn body<'a>(
     page: &'a TreeView,
     tree: &'a FamilyTree,
     l: &'a Localizer,
-    band: Option<Band<'a, M>>,
-    wrap: fn(Message) -> M,
-) -> Element<'a, M> {
-    let total = page.membership.outside_count();
-    let search = text_input(
-        &l.text(msg::OUTSIDE_SEARCH_PLACEHOLDER),
-        &page.outside_query,
-    )
-    .id(SEARCH_INPUT)
-    .on_input(Message::OutsideQuery)
-    .padding([6, 10])
-    .width(Length::Fixed(person_search::RESULTS_WIDTH));
-    let toolbar = container(
-        row![
-            search,
-            text(l.format(msg::OUTSIDE_COUNT, &[("count", total.into())]))
-                .size(13)
-                .style(theme::muted),
-            space::horizontal(),
-            button(text(l.text(msg::OUTSIDE_NEW)).size(14))
-                .padding([6, 12])
-                .style(button::primary)
-                .on_press(Message::NewOutsidePerson),
-        ]
-        .spacing(10)
-        .align_y(Alignment::Center),
-    )
-    .padding([0, 12])
-    .height(Length::Fixed(TOOLBAR_HEIGHT))
-    .width(Length::Fill)
-    .align_y(Alignment::Center)
-    .style(theme::bar);
-
-    let mut content = column![Element::from(toolbar).map(wrap)];
-    if let Some(band) = band {
-        content = content.push(band.content);
-    }
-    content.push(body(page, tree, l).map(wrap)).into()
-}
-
-/// The gallery of the outside persons listed (matching the search, or all
-/// of them by name), under a line of help, or a text saying why it is
-/// empty.
-fn body<'a>(page: &'a TreeView, tree: &'a FamilyTree, l: &'a Localizer) -> Element<'a, Message> {
+) -> Element<'a, Message> {
     let persons = page.outside_persons(tree);
     if persons.is_empty() {
         let empty = if page.membership.outside_count() == 0 {
@@ -83,22 +41,45 @@ fn body<'a>(page: &'a TreeView, tree: &'a FamilyTree, l: &'a Localizer) -> Eleme
         } else {
             msg::OUTSIDE_NO_MATCH
         };
-        return container(text(l.text(empty)).size(14).style(theme::muted))
-            .padding(PANEL_PADDING)
+        let why = container(text(l.text(empty)).size(14).style(theme::muted))
+            .padding(Padding::new(PANEL_PADDING).top(gallery::TOP));
+        return stack![why, new_button(l), search_bar(page, l)]
+            .width(Length::Fill)
+            .height(Length::Fill)
             .into();
     }
-    column![responsive(move |size| gallery(
-        page,
-        tree,
-        l,
-        persons.clone(),
-        size
-    ))]
-    .into()
+    responsive(move |size| gallery(page, tree, l, persons.clone(), size)).into()
 }
 
-/// The cards of `persons` in a gallery of `size`, with the full card and
-/// the menu of a card over them.
+/// The search field, floating at the top centre, its placeholder giving
+/// the number of outside persons.
+fn search_bar<'a>(page: &'a TreeView, l: &'a Localizer) -> Element<'a, Message> {
+    let total = page.membership.outside_count();
+    let input = search_field(
+        &l.format(msg::OUTSIDE_SEARCH_PLACEHOLDER, &[("count", total.into())]),
+        &page.outside_query,
+        SEARCH_INPUT,
+    )
+    .on_input(Message::OutsideQuery);
+    placed(input, Alignment::Center, Alignment::Start, CONTROL_MARGIN)
+}
+
+/// The button adding an outside person, at the bottom right, named by its
+/// tooltip.
+fn new_button<'a>(l: &'a Localizer) -> Element<'a, Message> {
+    let add = container(icon_button(
+        icons::add(on_primary),
+        l.text(msg::OUTSIDE_NEW),
+        button::primary,
+        Message::NewOutsidePerson,
+    ))
+    .id(NEW_BUTTON);
+    placed(add, Alignment::End, Alignment::End, CONTROL_MARGIN)
+}
+
+/// The cards of `persons` in a gallery of `size`, with the button adding
+/// a person, the full card, the search field and the menu of a card over
+/// them, in this order (as on the family tree).
 fn gallery<'a>(
     page: &'a TreeView,
     tree: &'a FamilyTree,
@@ -148,8 +129,9 @@ fn gallery<'a>(
         .width(Length::Fill)
         .height(Length::Fill);
 
-    let mut layers: Vec<Element<'a, Message>> = vec![scrolled.into()];
+    let mut layers: Vec<Element<'a, Message>> = vec![scrolled.into(), new_button(l)];
     layers.extend(full_card);
+    layers.push(search_bar(page, l));
     if let Some(menu) = page
         .menu
         .as_ref()

@@ -16,12 +16,15 @@ use super::Message;
 use super::canvas::{CardMarks, CardStyle, draw_card_body, draw_card_marks, draw_card_texts};
 use super::labels::Labels;
 use super::metrics;
+use super::view::SEARCH_REACH;
 use crate::click::PendingClick;
 use crate::pictures::Pictures;
 use crate::theme;
 
 /// Space around the cards.
 pub const PADDING: f32 = 16.0;
+/// Space above the first row: it starts under the floating search field.
+pub const TOP: f32 = SEARCH_REACH + PADDING;
 /// Space between the cards of a row.
 pub const COLUMN_GAP: f32 = 16.0;
 /// Space between the rows: the badges across the top edge of a card and
@@ -57,7 +60,7 @@ impl Grid {
             0 => 0.0,
             rows => {
                 let rows = rows as f32;
-                2.0 * PADDING + rows * metrics::CARD_HEIGHT + (rows - 1.0) * ROW_GAP
+                TOP + PADDING + rows * metrics::CARD_HEIGHT + (rows - 1.0) * ROW_GAP
             }
         }
     }
@@ -68,7 +71,7 @@ impl Grid {
         Rectangle::new(
             Point::new(
                 PADDING + column as f32 * (metrics::CARD_WIDTH + COLUMN_GAP),
-                PADDING + row as f32 * (metrics::CARD_HEIGHT + ROW_GAP),
+                TOP + row as f32 * (metrics::CARD_HEIGHT + ROW_GAP),
             ),
             Size::new(metrics::CARD_WIDTH, metrics::CARD_HEIGHT),
         )
@@ -78,7 +81,7 @@ impl Grid {
     /// coordinates.
     pub fn index_at(self, position: Point) -> Option<usize> {
         let x = position.x - PADDING;
-        let y = position.y - PADDING;
+        let y = position.y - TOP;
         if x < 0.0 || y < 0.0 {
             return None;
         }
@@ -271,14 +274,13 @@ mod tests {
         assert_eq!(Grid::new(100.0, 7).columns, 1);
 
         let fourth = grid.card(3);
-        assert_eq!(
-            fourth.position(),
-            Point::new(PADDING, PADDING + 104.0 + 28.0)
-        );
+        assert_eq!(fourth.position(), Point::new(PADDING, TOP + 104.0 + 28.0));
         let sixth = grid.card(5);
         assert_eq!(sixth.x, PADDING + 2.0 * (248.0 + 16.0));
-        // Three rows.
-        assert_eq!(grid.height(), 2.0 * PADDING + 3.0 * 104.0 + 2.0 * 28.0);
+        // Three rows, the first under the search field.
+        assert_eq!(grid.card(0).y, TOP);
+        assert!(grid.card(0).y > SEARCH_REACH);
+        assert_eq!(grid.height(), TOP + PADDING + 3.0 * 104.0 + 2.0 * 28.0);
         assert_eq!(Grid::new(808.0, 0).height(), 0.0);
     }
 
@@ -296,7 +298,11 @@ mod tests {
             grid.index_at(Point::new(first.x + first.width + 4.0, first.y + 10.0)),
             None
         );
-        assert_eq!(grid.index_at(Point::new(4.0, 40.0)), None);
+        assert_eq!(grid.index_at(Point::new(4.0, first.y + 10.0)), None);
+        assert_eq!(
+            grid.index_at(Point::new(first.x + 10.0, first.y - 10.0)),
+            None
+        );
         assert_eq!(
             grid.index_at(Point::new(first.x + 10.0, first.y + first.height + 10.0)),
             None
@@ -304,6 +310,6 @@ mod tests {
         let missing = grid.card(8);
         assert_eq!(grid.index_at(missing.center()), None);
         // Right of the last column.
-        assert_eq!(grid.index_at(Point::new(805.0, 40.0)), None);
+        assert_eq!(grid.index_at(Point::new(805.0, first.y + 10.0)), None);
     }
 }

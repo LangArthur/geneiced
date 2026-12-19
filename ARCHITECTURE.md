@@ -189,7 +189,7 @@ Choosing an entry that leaves the field being typed (a dialog, another tree, Fin
 
 ## Calendar converters
 
-- The Tools menu opens a converter in a band at the top of the family tree (its controls float under it), under the toolbar of the outside persons section and of the timeline, at the top of the pages without a toolbar. It stays open on every page until its "×" or Escape (once the page has nothing else open to close).
+- The Tools menu opens a converter in a band under the toolbar It stays open on every page until its "×" or Escape (once the page has nothing else open to close).
 - A converter has two sides: the republican or Julian date, and the Gregorian date. Both can be edited, and each follows the other at once: there is no button to press. A date that is incomplete, impossible or without equivalent clears the other side and says why.
 - In the republican converter, the republican date is chosen in a day list, a month list (Vendémiaire to Fructidor, then the complementary days) and a year list (I to XIV). A Gregorian date outside these years leaves the lists blank and says which dates can be converted.
 - Julian and Gregorian dates are typed `DD/MM/YYYY` and written so when converted (for example 07/11/1917), so that they can be copied as they are.
@@ -340,7 +340,8 @@ Each person in the tree is shown as a summary card with:
 
 # Outside persons section
 
-- An entry of the navigation bar. A searchable gallery of the outside persons as cards drawn like the summary cards of the tree (picture, name, dates), with a "New outside person" button opening the same form as Add parent.
+- An entry of the navigation bar. A gallery of the outside persons as cards drawn like the summary cards of the tree (picture, name, dates).
+- Its controls float over the gallery: the search field, a "New person" button, opening the same form as Add parent. A full card stays under the search field.
 - Pointing at an outside person or clicking them opens their full card over the gallery, beside their card, with the same behaviour as on the family tree: the same editable card, with the usual notes to describe how they may be related.
 - Right-clicking an outside person offers Add parent, Add child and Delete. Choosing a person of the family tree as their parent or child makes them join the family tree (a notification says so), and they leave this section.
 - A link to an outside person from another page (timeline, relationship calculator...) opens their card in this section.

@@ -53,7 +53,7 @@ const SETTINGS_ICON_GAP: f32 = 6.0;
 const SETTINGS_BUTTON_SPACING: f32 = 6.0;
 /// Space between the controls floating without a box (the search field, the
 /// view buttons) and the edges of the chart.
-const CONTROL_MARGIN: f32 = 16.0;
+pub(super) const CONTROL_MARGIN: f32 = 16.0;
 /// Width of the floating search field, as wide as its results.
 const SEARCH_WIDTH: f32 = person_search::RESULTS_WIDTH;
 const SEARCH_TEXT_SIZE: f32 = 15.0;
@@ -108,7 +108,7 @@ pub fn view_button_id(mode: ViewMode) -> &'static str {
 }
 
 /// The colour of texts and icons on a primary button.
-fn on_primary(theme: &Theme) -> Color {
+pub(super) fn on_primary(theme: &Theme) -> Color {
     theme.extended_palette().primary.base.text
 }
 
@@ -145,9 +145,8 @@ fn generation_choices(
     (choices, current)
 }
 
-/// The family tree page, with `band` at the top of the family tree (under
-/// the toolbar of the outside persons section); `wrap` turns its messages
-/// into the application's.
+/// The family tree page, with `band` at the top of its section; `wrap`
+/// turns its messages into the application's.
 pub fn view<'a, M: 'a>(
     page: &'a TreeView,
     tree: &'a FamilyTree,
@@ -157,16 +156,15 @@ pub fn view<'a, M: 'a>(
 ) -> Element<'a, M> {
     // What floats at the pointer over the chart is placed from its top.
     let chart_top = band.as_ref().map_or(0.0, |band| band.height);
-    let page_content: Element<'a, M> = match page.section {
-        Section::Tree => {
-            let mut content = column![];
-            if let Some(band) = band {
-                content = content.push(band.content);
-            }
-            content.push(body(page, tree, l).map(wrap)).into()
-        }
-        Section::Outside => outside::view(page, tree, l, band, wrap),
+    let section = match page.section {
+        Section::Tree => body(page, tree, l),
+        Section::Outside => outside::body(page, tree, l),
     };
+    let mut content = column![];
+    if let Some(band) = band {
+        content = content.push(band.content);
+    }
+    let page_content: Element<'a, M> = content.push(section.map(wrap)).into();
     let mut layers: Vec<Element<'a, Message>> = Vec::new();
     // The outside persons section draws the menu over its gallery.
     if let Some(menu) = page.menu.as_ref().filter(|_| page.section == Section::Tree) {
@@ -204,7 +202,7 @@ pub fn view<'a, M: 'a>(
 /// Controls floating over the chart in a layer as large as it, at the `x`
 /// and `y` side of it, `margin` away from its edges. The chart does not get
 /// the pointer over them, gaps between them included.
-fn placed<'a>(
+pub(super) fn placed<'a>(
     content: impl Into<Element<'a, Message>>,
     x: Alignment,
     y: Alignment,
@@ -220,7 +218,7 @@ fn placed<'a>(
 }
 
 /// A button showing `icon` only, named by a tooltip saying `label`.
-fn icon_button<'a>(
+pub(super) fn icon_button<'a>(
     icon: svg::Svg<'a>,
     label: String,
     style: fn(&Theme, button::Status) -> button::Style,
@@ -436,6 +434,21 @@ fn tree_settings<'a>(page: &'a TreeView, l: &'a Localizer) -> Element<'a, Messag
         .into()
 }
 
+/// A search field floating at the top centre of a section, whose height
+/// is known (see [`SEARCH_REACH`]).
+pub(super) fn search_field<'a>(
+    placeholder: &str,
+    value: &str,
+    id: &'static str,
+) -> text_input::TextInput<'a, Message> {
+    text_input(placeholder, value)
+        .id(id)
+        .size(SEARCH_TEXT_SIZE)
+        .line_height(text::LineHeight::Absolute(SEARCH_LINE_HEIGHT.into()))
+        .padding([SEARCH_FIELD_PADDING, 10.0])
+        .width(Length::Fixed(SEARCH_WIDTH))
+}
+
 /// The search bar floating at the top of the chart, with its results under
 /// it.
 fn search_bar<'a>(
@@ -443,14 +456,13 @@ fn search_bar<'a>(
     tree: &'a FamilyTree,
     l: &'a Localizer,
 ) -> Element<'a, Message> {
-    let input = text_input(&l.text(msg::TREE_SEARCH_PLACEHOLDER), &page.search.query)
-        .id(SEARCH_INPUT)
-        .on_input(Message::SearchChanged)
-        .on_submit(Message::SearchSubmitted)
-        .size(SEARCH_TEXT_SIZE)
-        .line_height(text::LineHeight::Absolute(SEARCH_LINE_HEIGHT.into()))
-        .padding([SEARCH_FIELD_PADDING, 10.0])
-        .width(Length::Fixed(SEARCH_WIDTH));
+    let input = search_field(
+        &l.text(msg::TREE_SEARCH_PLACEHOLDER),
+        &page.search.query,
+        SEARCH_INPUT,
+    )
+    .on_input(Message::SearchChanged)
+    .on_submit(Message::SearchSubmitted);
     let mut bar = column![input].spacing(4);
     if page.search.open {
         bar = bar.push(person_search::results(
@@ -463,7 +475,7 @@ fn search_bar<'a>(
     placed(bar, Alignment::Center, Alignment::Start, CONTROL_MARGIN)
 }
 
-/// Where the floating search field is in a chart of `area` size.
+/// Where the floating search field is in a section of `area` size.
 fn search_bounds(area: Size) -> Rectangle {
     Rectangle::new(
         iced::Point::new((area.width - SEARCH_WIDTH) / 2.0, CONTROL_MARGIN),
@@ -575,7 +587,7 @@ fn full_card<'a>(
 /// of `area` size, and the height it may take: on the right of the summary
 /// card if it fits, else on its left, as high as the area allows, and under
 /// `clear` (a part of the area kept visible) when it would be over it.
-fn card_place(summary: Rectangle, area: Size, clear: Option<Rectangle>) -> (iced::Point, f32) {
+fn card_place(summary: Rectangle, area: Size, clear: Rectangle) -> (iced::Point, f32) {
     let right_side = summary.x + summary.width + CARD_MARGIN;
     let x = if right_side + card::WIDTH + CARD_MARGIN <= area.width {
         right_side
@@ -586,17 +598,19 @@ fn card_place(summary: Rectangle, area: Size, clear: Option<Rectangle>) -> (iced
         CARD_MARGIN,
         (area.width - card::WIDTH - CARD_MARGIN).max(CARD_MARGIN),
     );
-    let top = clear
-        .filter(|clear| x < clear.x + clear.width && clear.x < x + card::WIDTH)
-        .map_or(CARD_MARGIN, |clear| clear.y + clear.height + CARD_MARGIN);
+    let top = if x < clear.x + clear.width && clear.x < x + card::WIDTH {
+        clear.y + clear.height + CARD_MARGIN
+    } else {
+        CARD_MARGIN
+    };
     let y = summary.y.min(area.height - CARD_MIN_HEIGHT).max(top);
     let max_height = (area.height - y - CARD_MARGIN).max(CARD_MIN_HEIGHT / 2.0);
     (iced::Point::new(x, y), max_height)
 }
 
 /// The full card `open` beside `summary`, its summary card, in an area of
-/// `area` size (see [`card_place`]). On the chart, it stays under the
-/// floating search bar.
+/// `area` size (see [`card_place`]). It stays under the floating search
+/// field.
 pub(super) fn full_card_beside<'a>(
     page: &'a TreeView,
     open: &'a FullCard,
@@ -606,8 +620,7 @@ pub(super) fn full_card_beside<'a>(
     area: Size,
     sosa: Option<&'a Sosa>,
 ) -> Element<'a, Message> {
-    let search = matches!(open.anchor, Anchor::Node(_)).then(|| search_bounds(area));
-    let (position, max_height) = card_place(summary, area, search);
+    let (position, max_height) = card_place(summary, area, search_bounds(area));
     let info = card::CardInfo {
         sosa,
         warnings: geneiced_core::warnings::warnings_of(tree, open.person, page.warnings.checks()),
@@ -1063,21 +1076,18 @@ mod tests {
 
         // Beside a summary card at the top, under the search bar.
         let summary = Rectangle::new(iced::Point::new(500.0, 20.0), card_size);
-        let (position, max_height) = card_place(summary, area, Some(search));
+        let (position, max_height) = card_place(summary, area, search);
         assert_eq!(position.x, summary.x + summary.width + CARD_MARGIN);
         assert_eq!(position.y, SEARCH_REACH + CARD_MARGIN);
         assert_eq!(max_height, area.height - position.y - CARD_MARGIN);
-        // Without the search bar, it is level with its summary card.
-        let (position, _) = card_place(summary, area, None);
-        assert_eq!(position.y, summary.y);
         // Beside the search bar, it goes as high as its summary card.
         let right = Rectangle::new(iced::Point::new(640.0, 20.0), card_size);
-        let (position, _) = card_place(right, area, Some(search));
+        let (position, _) = card_place(right, area, search);
         assert!(position.x > search.x + search.width);
         assert_eq!(position.y, right.y);
         // Lower summary cards are not moved.
         let low = Rectangle::new(iced::Point::new(500.0, 300.0), card_size);
-        let (position, _) = card_place(low, area, Some(search));
+        let (position, _) = card_place(low, area, search);
         assert_eq!(position.y, low.y);
     }
 }

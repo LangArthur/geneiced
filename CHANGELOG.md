@@ -27,7 +27,8 @@ navigation bar.
 - **Outside persons**: their cards are drawn like those of the family tree,
   with the check of a complete card and the warning badges. Pointing at a card
   or clicking it opens the full card beside it, as in the family tree, and a
-  right-click offers Add parent, Add child and Delete.
+  right-click offers Add parent, Add child and Delete. Like the family tree,
+  the tools of this page has been reorganized and reworked.
 - **Titles of nobility** are shown on the cards, under the first name, and in
   the fan chart cells that have room for them.
 - **Family tree page rework**: reorganised the differents buttons and tools of

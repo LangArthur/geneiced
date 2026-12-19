@@ -1830,13 +1830,14 @@ impl TreeView {
             return Task::none();
         };
         let card = gallery::Grid::new(view.width, listed.len()).card(index);
-        if card.y >= self.outside_offset
+        // In view: under the floating search field, above the bottom.
+        if card.y >= self.outside_offset + view::SEARCH_REACH
             && card.y + card.height <= self.outside_offset + view.height
         {
             return Task::none();
         }
-        // Its row at the top of the view.
-        self.outside_offset = card.y - gallery::PADDING;
+        // Its row where the first row is when the gallery is not scrolled.
+        self.outside_offset = card.y - gallery::TOP;
         iced::widget::operation::scroll_to(
             outside::GALLERY,
             iced::widget::operation::AbsoluteOffset {

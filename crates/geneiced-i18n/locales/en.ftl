@@ -681,15 +681,15 @@ child-form-title = New child of { $name }
 child-form-other-parent = Other parent
 child-form-copy-help = Choose a person: they become this child. A person without parents joins the family of the two parents, a person with one parent gets the other one.
 child-form-save = Add the child
-outside-form-title = New outside person
+outside-form-title = New person
 outside-form-save = Add the person
 spouse-form-title = New spouse of { $name }
 spouse-form-note = They share this marriage with { $name }. Without a child in the family tree, they are an outside person.
 spouse-form-save = Add the spouse
-outside-search-placeholder = Search an outside person…
-outside-count = { $count ->
-    [one] { $count } outside person
-   *[other] { $count } outside persons
+outside-search-placeholder = { $count ->
+    [0] Search an outside person…
+    [one] Search among { $count } person…
+   *[other] Search among { $count } persons…
 }
 outside-new = New outside person
 outside-empty = No outside person yet. Outside persons are related to the family, but nobody knows how yet: add one, describe them in their notes, and give them a parent or a child of the tree once the link is found.

@@ -1831,7 +1831,47 @@ fn the_tree_background_menu_adds_an_outside_person() {
         (rozenn, Anchor::Outside(rozenn), true)
     );
     assert!(shows(&fixture, "Rozenn Ardal"));
-    assert!(shows(&fixture, "1 outside person"));
+    assert_eq!(fixture.view.membership.outside_count(), 1);
+}
+
+#[test]
+fn the_outside_section_floats_its_controls_like_the_tree() {
+    let mut fixture = Fixture::new();
+    fixture
+        .view
+        .set_section(Section::Outside, &mut fixture.document, &fixture.localizer);
+    // The "+" button at the bottom right adds a person.
+    assert!(matches!(
+        click_id(&fixture, outside::NEW_BUTTON).as_slice(),
+        [Message::NewOutsidePerson]
+    ));
+    // The search field, at the top, says how many persons it searches.
+    let mut ui = iced_test::simulator(view(
+        &fixture.view,
+        fixture.tree(),
+        &fixture.localizer,
+        None,
+        std::convert::identity,
+    ));
+    ui.click(iced_test::selector::id(OUTSIDE_SEARCH_INPUT))
+        .unwrap();
+    ui.typewrite("Ard");
+    assert!(
+        ui.into_messages()
+            .any(|message| matches!(message, Message::OutsideQuery(query) if query == "Ard"))
+    );
+    let french = Localizer::new(Language::French);
+    let placeholder = |l: &Localizer, count: i64| {
+        l.format(msg::OUTSIDE_SEARCH_PLACEHOLDER, &[("count", count.into())])
+    };
+    // None to search: no count.
+    let english = &fixture.localizer;
+    assert_eq!(placeholder(english, 0), "Search an outside person…");
+    assert_eq!(placeholder(english, 1), "Search among 1 outside person…");
+    assert_eq!(placeholder(english, 12), "Search among 12 outside persons…");
+    let none = placeholder(&french, 0);
+    assert_eq!(none, "Rechercher une personne extérieure…");
+    assert_eq!(placeholder(&french, 1), "Rechercher parmi 1 personne…");
 }
 
 #[test]
@@ -2625,7 +2665,7 @@ fn a_link_lists_the_outside_person_and_reveals_their_card() {
     let index = listed.iter().position(|person| *person == jakez).unwrap();
     let summary = gallery::Grid::new(GALLERY_WIDTH, listed.len()).card(index);
     assert!(summary.y + summary.height > 300.0);
-    let offset = summary.y - gallery::PADDING;
+    let offset = summary.y - gallery::TOP;
     assert_eq!(fixture.view.outside_offset, offset);
     fixture.send(Message::OutsideScrolled(offset));
     assert!(shows(&fixture, "Jakez Kervella"));
