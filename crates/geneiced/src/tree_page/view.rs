@@ -310,6 +310,15 @@ fn tree_settings<'a>(page: &'a TreeView, l: &'a Localizer) -> Element<'a, Messag
     );
 
     let mut content = column![].spacing(6);
+    let list = pick_list(choices, Some(current), |choice: GenerationChoice| {
+        Message::GenerationsSelected(choice.limit)
+    })
+    .width(Length::Fixed(widths.list))
+    .padding([5.0, GENERATIONS_PADDING])
+    .text_size(floating::TEXT_SIZE)
+    // Shaped as its choices were measured.
+    .text_shaping(text::Shaping::Advanced);
+    content = content.push(floating::setting(generations, list));
     // Above the controls, so that they stay in place when it shows.
     if let Some(chart) = page.chart().filter(|chart| chart.truncated()) {
         content = content.push(
@@ -335,15 +344,6 @@ fn tree_settings<'a>(page: &'a TreeView, l: &'a Localizer) -> Element<'a, Messag
             .interaction(mouse::Interaction::Pointer),
         );
     }
-    let list = pick_list(choices, Some(current), |choice: GenerationChoice| {
-        Message::GenerationsSelected(choice.limit)
-    })
-    .width(Length::Fixed(widths.list))
-    .padding([5.0, GENERATIONS_PADDING])
-    .text_size(floating::TEXT_SIZE)
-    // Shaped as its choices were measured.
-    .text_shaping(text::Shaping::Advanced);
-    content = content.push(floating::setting(generations, list));
     content = content.push(container(rule::horizontal(1)).padding([2, 0]));
     content = content.push(
         row![
