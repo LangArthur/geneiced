@@ -190,15 +190,18 @@ tree-unavailable = L’arbre ne peut pas être affiché.
 
 ## Timeline page
 
-timeline-count = { $count ->
-    [one] { $count } événement
-   *[other] { $count } événements
-}
 timeline-exact-only = Seuls les événements à date exacte (jour, mois et année) sont affichés.
 timeline-types = Types d’événements
-timeline-types-hidden = { $count ->
-    [one] { $count } type masqué
-   *[other] { $count } types masqués
+timeline-filters = Filtres
+timeline-types-value = { $count ->
+    [0] Tous
+    [one] { $count } masqué
+   *[other] { $count } masqués
+}
+timeline-persons-value = { $count ->
+    [0] Tout le monde
+    [one] { $count } personne
+   *[other] { $count } personnes
 }
 timeline-types-all = Tout afficher
 timeline-types-none = Tout masquer
@@ -213,10 +216,6 @@ timeline-card-help = Cliquez sur un nom pour afficher la personne dans l’arbre
 timeline-persons = Personnes
 timeline-persons-help = N’afficher que les événements de certaines personnes.
 timeline-persons-chosen = Seuls les événements de ces personnes sont affichés.
-timeline-persons-count = { $count ->
-    [one] Événements d’une personne
-   *[other] Événements de { $count } personnes
-}
 timeline-remove-person = Retirer du filtre
 timeline-related-events = Tous les événements liés
 timeline-related-events-help = Aussi les événements où elles figurent parmi les autres personnes (témoins, parrains…).

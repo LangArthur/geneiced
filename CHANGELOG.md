@@ -34,6 +34,9 @@ navigation bar.
 - **Family tree page rework**: reorganised the differents buttons and tools of
 the family tree and move them to harmonize the interface. Fit to screen is now
 an icon.
+- **Timeline**: its toolbar is replaced by a Filters box at the top right,
+  where each filter shows its value (for example "3 hidden") and opens its
+  list, above the note on exact dates.
 - **Notifications** are shown at the bottom centre of the page instead of the
   bottom right.
 - **Dialogs** close with the × at their top right, Escape or a click outside

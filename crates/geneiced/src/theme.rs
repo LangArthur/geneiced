@@ -669,6 +669,27 @@ pub fn outlined(theme: &Theme, status: button::Status) -> button::Style {
     }
 }
 
+/// The value of a filter, which opens its list: an [`outlined`] button,
+/// outlined in the link colour while the filter is `active` (it leaves
+/// something out), its text too unless filled (under the pointer, or while
+/// its list is `open`), where the link colour lacks contrast.
+pub fn filter_value(active: bool, open: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
+    move |theme, status| {
+        let status = match status {
+            button::Status::Active if open => button::Status::Hovered,
+            status => status,
+        };
+        let mut style = outlined(theme, status);
+        if active {
+            style.border.color = link_text(theme);
+            if style.background.is_none() {
+                style.text_color = link_text(theme);
+            }
+        }
+        style
+    }
+}
+
 /// Text and icons of an [`outlined`] button on a panel.
 pub fn panel_text(theme: &Theme) -> Color {
     theme.extended_palette().background.weak.text
@@ -850,6 +871,43 @@ mod tests {
             // Disabled buttons look faded, not like the others.
             let disabled = outlined(&theme, button::Status::Disabled);
             assert!(contrast(panel, disabled.text_color) < contrast(panel, active.text_color));
+        }
+    }
+
+    #[test]
+    fn active_filters_are_readable_and_stand_out() {
+        for preference in ThemePreference::ALL {
+            let theme = theme(preference);
+            let palette = theme.extended_palette();
+            let panel = palette.background.weak.color;
+            let idle = filter_value(false, false)(&theme, button::Status::Active);
+            let active = filter_value(true, false)(&theme, button::Status::Active);
+            assert_ne!(active.text_color, idle.text_color);
+            let ratio = contrast(panel, active.text_color);
+            assert!(ratio >= 4.5, "{preference:?} active: contrast {ratio:.2}");
+            let ratio = contrast(panel, active.border.color);
+            assert!(ratio >= 3.0, "{preference:?} border: contrast {ratio:.2}");
+            // Filled while its list is open, or under the pointer.
+            for (active, open) in [(false, true), (true, true), (true, false)] {
+                let style = filter_value(active, open)(&theme, button::Status::Hovered);
+                let fill = match style.background {
+                    Some(iced::Background::Color(color)) => color,
+                    other => panic!("not a plain colour: {other:?}"),
+                };
+                let ratio = contrast(fill, style.text_color);
+                assert!(
+                    ratio >= 4.5,
+                    "{preference:?} {active} {open}: contrast {ratio:.2}"
+                );
+            }
+            let open = filter_value(false, true)(&theme, button::Status::Active);
+            assert_eq!(
+                open.background,
+                Some(palette.background.neutral.color.into())
+            );
+            // Filled, an active filter keeps its outline.
+            let filled = filter_value(true, true)(&theme, button::Status::Active);
+            assert_eq!(filled.border.color, active.border.color);
         }
     }
 

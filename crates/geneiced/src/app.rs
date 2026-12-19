@@ -2669,7 +2669,7 @@ mod tests {
             .view
             .tree_changed(workspace.document.tree(), &operations, &app.localizer);
         let _ = app.update(Message::Tick(Instant::now()));
-        assert!(shows(&app, "1 event"));
+        assert!(!shows(&app, "No event has an exact date yet."));
 
         let _ = app.update(Message::Timeline(timeline_page::Message::ShowPerson(
             parent,

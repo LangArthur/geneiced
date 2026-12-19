@@ -6,7 +6,7 @@ use geneiced_core::{FamilyTree, PersonId, Sosa, TreeViewSettings};
 use geneiced_i18n::{Localizer, msg};
 use iced::widget::{
     Column, button, canvas, center, column, container, mouse_area, opaque, pick_list, pin, row,
-    rule, scrollable, space, stack, svg, text, text_input, tooltip,
+    rule, scrollable, space, stack, svg, text, text_input,
 };
 use iced::{Alignment, Color, Element, Font, Length, Rectangle, Size, Theme, mouse};
 
@@ -20,6 +20,7 @@ use super::{
 };
 use crate::band::Band;
 use crate::check::check;
+use crate::floating;
 use crate::icons;
 use crate::measure;
 use crate::modal::{self, Height};
@@ -32,15 +33,6 @@ pub const COPY_SEARCH_INPUT: &str = "parent-copy-search";
 /// The button fitting the chart to the screen, which has an icon and no
 /// text.
 pub const FIT_BUTTON: &str = "fit-button";
-/// Space between the floating box of the tree settings and the edges of the
-/// chart.
-const FLOATING_MARGIN: f32 = 12.0;
-/// Space around the contents of the floating box of the tree settings.
-const SETTINGS_PADDING: f32 = 8.0;
-/// Size of the texts of the tree settings.
-const SETTINGS_TEXT_SIZE: f32 = 14.0;
-/// Height of each row of controls of the tree settings.
-const SETTINGS_ROW_HEIGHT: f32 = 28.0;
 /// Least space between a setting's label and its control.
 const SETTINGS_LABEL_GAP: f32 = 16.0;
 const SETTINGS_CHECK_SIZE: f32 = 16.0;
@@ -51,9 +43,6 @@ const SETTINGS_BUTTON_PADDING: f32 = 12.0;
 /// Space between a tree settings button's icon and its label.
 const SETTINGS_ICON_GAP: f32 = 6.0;
 const SETTINGS_BUTTON_SPACING: f32 = 6.0;
-/// Space between the controls floating without a box (the search field, the
-/// view buttons) and the edges of the chart.
-pub(super) const CONTROL_MARGIN: f32 = 16.0;
 /// Width of the floating search field, as wide as its results.
 const SEARCH_WIDTH: f32 = person_search::RESULTS_WIDTH;
 const SEARCH_TEXT_SIZE: f32 = 15.0;
@@ -63,7 +52,7 @@ const SEARCH_FIELD_PADDING: f32 = 6.0;
 /// Height of the floating search field.
 const SEARCH_HEIGHT: f32 = SEARCH_LINE_HEIGHT + 2.0 * SEARCH_FIELD_PADDING;
 /// How far the floating search field reaches from the top of the chart.
-pub(super) const SEARCH_REACH: f32 = CONTROL_MARGIN + SEARCH_HEIGHT;
+pub(super) const SEARCH_REACH: f32 = floating::CONTROL_MARGIN + SEARCH_HEIGHT;
 /// Space between a summary card and its full card, and around the view.
 const CARD_MARGIN: f32 = 12.0;
 /// Height kept available for a full card near the bottom of the view.
@@ -105,16 +94,6 @@ pub fn view_button_id(mode: ViewMode) -> &'static str {
         ViewMode::Tree => "tree-view-button",
         ViewMode::Fan => "fan-chart-button",
     }
-}
-
-/// The colour of texts and icons on a primary button.
-pub(super) fn on_primary(theme: &Theme) -> Color {
-    theme.extended_palette().primary.base.text
-}
-
-/// The colour of texts and icons on a secondary button.
-fn on_secondary(theme: &Theme) -> Color {
-    theme.extended_palette().secondary.base.text
 }
 
 fn generation_choices(
@@ -199,43 +178,6 @@ pub fn view<'a, M: 'a>(
         .into()
 }
 
-/// Controls floating over the chart in a layer as large as it, at the `x`
-/// and `y` side of it, `margin` away from its edges. The chart does not get
-/// the pointer over them, gaps between them included.
-pub(super) fn placed<'a>(
-    content: impl Into<Element<'a, Message>>,
-    x: Alignment,
-    y: Alignment,
-    margin: f32,
-) -> Element<'a, Message> {
-    container(opaque(content))
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .align_x(x)
-        .align_y(y)
-        .padding(margin)
-        .into()
-}
-
-/// A button showing `icon` only, named by a tooltip saying `label`.
-pub(super) fn icon_button<'a>(
-    icon: svg::Svg<'a>,
-    label: String,
-    style: fn(&Theme, button::Status) -> button::Style,
-    message: Message,
-) -> Element<'a, Message> {
-    tooltip(
-        // As high as the text buttons: a 20-pixel icon.
-        button(icon).padding([5, 10]).style(style).on_press(message),
-        container(text(label).size(13))
-            .padding(6)
-            .style(theme::panel),
-        tooltip::Position::Top,
-    )
-    .gap(4)
-    .into()
-}
-
 /// The buttons choosing the view, the active one filled, and the button
 /// fitting the chart to the screen.
 fn view_buttons<'a>(page: &'a TreeView, l: &'a Localizer) -> Element<'a, Message> {
@@ -246,12 +188,16 @@ fn view_buttons<'a>(page: &'a TreeView, l: &'a Localizer) -> Element<'a, Message
         } else {
             button::secondary
         };
-        let color = if active { on_primary } else { on_secondary };
+        let color = if active {
+            floating::on_primary
+        } else {
+            floating::on_secondary
+        };
         let (icon, label) = match mode {
             ViewMode::Tree => (icons::tree_view(color), msg::TREE_VIEW_TREE),
             ViewMode::Fan => (icons::fan_chart(color), msg::TREE_VIEW_FAN),
         };
-        container(icon_button(
+        container(floating::icon_button(
             icon,
             l.text(label),
             style,
@@ -259,8 +205,8 @@ fn view_buttons<'a>(page: &'a TreeView, l: &'a Localizer) -> Element<'a, Message
         ))
         .id(view_button_id(mode))
     };
-    let fit = container(icon_button(
-        icons::fit_to_screen(on_secondary),
+    let fit = container(floating::icon_button(
+        icons::fit_to_screen(floating::on_secondary),
         l.text(msg::TREE_FIT),
         button::secondary,
         Message::Fit,
@@ -300,7 +246,7 @@ impl SettingsWidths {
         // The list's text, its arrow (as wide as the text is high) and the
         // space around both.
         let list = widest(&mut choices.iter().map(|choice| choice.label.as_str()))
-            + SETTINGS_TEXT_SIZE
+            + floating::TEXT_SIZE
             + 3.0 * GENERATIONS_PADDING;
         let button = widest(&mut buttons.into_iter())
             + icons::BUTTON_ICON_SIZE
@@ -321,22 +267,6 @@ impl SettingsWidths {
     }
 }
 
-/// A text of the tree settings, drawn on one line as it was measured.
-fn settings_text<'a>(content: String) -> iced::widget::Text<'a> {
-    text(content)
-        .size(SETTINGS_TEXT_SIZE)
-        .shaping(text::Shaping::Advanced)
-        .wrapping(text::Wrapping::None)
-}
-
-/// A setting: its label on the left, its control on the right edge.
-fn setting<'a>(label: String, control: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
-    row![settings_text(label).width(Length::Fill), control.into()]
-        .height(Length::Fixed(SETTINGS_ROW_HEIGHT))
-        .align_y(Alignment::Center)
-        .into()
-}
-
 /// A button of the tree settings: an icon and a label, outlined, disabled
 /// without a `message`.
 fn settings_button<'a>(
@@ -350,12 +280,12 @@ fn settings_button<'a>(
     } else {
         theme::disabled_text
     };
-    let content = row![icon(color), settings_text(label)]
+    let content = row![icon(color), floating::row_text(label)]
         .spacing(SETTINGS_ICON_GAP)
         .align_y(Alignment::Center);
     button(container(content).center(Length::Fill))
         .width(Length::Fixed(width))
-        .height(Length::Fixed(SETTINGS_ROW_HEIGHT))
+        .height(Length::Fixed(floating::ROW_HEIGHT))
         .padding([0.0, SETTINGS_BUTTON_PADDING])
         .style(theme::outlined)
         .on_press_maybe(message)
@@ -376,7 +306,7 @@ fn tree_settings<'a>(page: &'a TreeView, l: &'a Localizer) -> Element<'a, Messag
         &generations,
         &choices,
         [&root, &previous],
-        |content| measure::text_width(content, SETTINGS_TEXT_SIZE, Font::DEFAULT),
+        |content| measure::text_width(content, floating::TEXT_SIZE, Font::DEFAULT),
     );
 
     let mut content = column![].spacing(6);
@@ -395,7 +325,7 @@ fn tree_settings<'a>(page: &'a TreeView, l: &'a Localizer) -> Element<'a, Messag
         let shown = page.settings.show_close_relatives();
         // A press on the label toggles it too.
         content = content.push(
-            mouse_area(setting(
+            mouse_area(floating::setting(
                 label,
                 check("", shown, Message::CloseRelativesShown)
                     .size(SETTINGS_CHECK_SIZE)
@@ -410,10 +340,10 @@ fn tree_settings<'a>(page: &'a TreeView, l: &'a Localizer) -> Element<'a, Messag
     })
     .width(Length::Fixed(widths.list))
     .padding([5.0, GENERATIONS_PADDING])
-    .text_size(SETTINGS_TEXT_SIZE)
+    .text_size(floating::TEXT_SIZE)
     // Shaped as its choices were measured.
     .text_shaping(text::Shaping::Advanced);
-    content = content.push(setting(generations, list));
+    content = content.push(floating::setting(generations, list));
     content = content.push(container(rule::horizontal(1)).padding([2, 0]));
     content = content.push(
         row![
@@ -428,8 +358,8 @@ fn tree_settings<'a>(page: &'a TreeView, l: &'a Localizer) -> Element<'a, Messag
         .spacing(SETTINGS_BUTTON_SPACING),
     );
     container(content)
-        .width(Length::Fixed(widths.content + 2.0 * SETTINGS_PADDING))
-        .padding(SETTINGS_PADDING)
+        .width(Length::Fixed(widths.content + 2.0 * floating::BOX_PADDING))
+        .padding(floating::BOX_PADDING)
         .style(theme::floating)
         .into()
 }
@@ -472,13 +402,18 @@ fn search_bar<'a>(
             Message::Select,
         ));
     }
-    placed(bar, Alignment::Center, Alignment::Start, CONTROL_MARGIN)
+    floating::placed(
+        bar,
+        Alignment::Center,
+        Alignment::Start,
+        floating::CONTROL_MARGIN,
+    )
 }
 
 /// Where the floating search field is in a section of `area` size.
 fn search_bounds(area: Size) -> Rectangle {
     Rectangle::new(
-        iced::Point::new((area.width - SEARCH_WIDTH) / 2.0, CONTROL_MARGIN),
+        iced::Point::new((area.width - SEARCH_WIDTH) / 2.0, floating::CONTROL_MARGIN),
         Size::new(SEARCH_WIDTH, SEARCH_HEIGHT),
     )
 }
@@ -535,17 +470,17 @@ fn body<'a>(page: &'a TreeView, tree: &'a FamilyTree, l: &'a Localizer) -> Eleme
 
     let mut layers: Vec<Element<'a, Message>> = vec![
         chart,
-        placed(
+        floating::placed(
             tree_settings(page, l),
             Alignment::Start,
             Alignment::End,
-            FLOATING_MARGIN,
+            floating::BOX_MARGIN,
         ),
-        placed(
+        floating::placed(
             view_buttons(page, l),
             Alignment::End,
             Alignment::End,
-            CONTROL_MARGIN,
+            floating::CONTROL_MARGIN,
         ),
     ];
     layers.extend(full_card(page, tree, l));
@@ -1046,7 +981,7 @@ mod tests {
         // The list holds its widest choice, its arrow and its padding.
         assert_eq!(
             widths.list,
-            21.0 + SETTINGS_TEXT_SIZE + 3.0 * GENERATIONS_PADDING
+            21.0 + floating::TEXT_SIZE + 3.0 * GENERATIONS_PADDING
         );
         // Both buttons hold the longer label; their row is the widest.
         let button =

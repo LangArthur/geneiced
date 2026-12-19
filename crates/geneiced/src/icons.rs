@@ -18,6 +18,10 @@ const LINK: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 
 /// The two chain links apart, with marks across the gap.
 const UNLINK: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round"><g transform="rotate(-45 12 12)"><rect x="1.5" y="8" width="9" height="8" rx="4"/><rect x="13.5" y="8" width="9" height="8" rx="4"/><path d="M12 3.5v2.5M12 18v2.5"/></g></svg>"#;
 
+/// An arrow head pointing down, for a value opening a list.
+const CHEVRON_DOWN: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 9l7 7 7-7"/></svg>"#;
+/// A funnel, for filters.
+const FILTER: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h16l-6 7.5V19l-4-2v-4.5z"/></svg>"#;
 /// A plus sign, for adding a new record.
 const ADD: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>"#;
 /// A house, for going back to the root person.
@@ -63,6 +67,19 @@ pub fn close<'a>(color: fn(&Theme) -> Color) -> Svg<'a> {
 /// The arrow of a menu entry opening a submenu.
 pub fn chevron_right<'a>(color: fn(&Theme) -> Color) -> Svg<'a> {
     icon(CHEVRON_RIGHT, 14.0, color)
+}
+
+/// Side of the [`chevron_down`] icon.
+pub const CHEVRON_SIZE: f32 = 14.0;
+
+/// The arrow of a value opening a list.
+pub fn chevron_down<'a>(color: fn(&Theme) -> Color) -> Svg<'a> {
+    icon(CHEVRON_DOWN, CHEVRON_SIZE, color)
+}
+
+/// Marks filters.
+pub fn filter<'a>(color: fn(&Theme) -> Color) -> Svg<'a> {
+    icon(FILTER, 14.0, color)
 }
 
 /// Side of the icons of text buttons.

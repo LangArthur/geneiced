@@ -16,6 +16,7 @@ mod converter;
 mod errors;
 mod export_dialog;
 mod fatal;
+mod floating;
 mod handoff;
 mod icons;
 mod import_dialog;

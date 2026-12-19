@@ -1810,7 +1810,7 @@ fn the_tree_background_menu_adds_an_outside_person() {
     assert_eq!(fixture.view.section, Section::Outside);
     let form = fixture.view.form.as_ref().unwrap();
     assert_eq!(form.purpose, FormPurpose::Outside);
-    assert!(shows(&fixture, "New outside person"));
+    assert!(shows(&fixture, "New person"));
     assert!(!shows(&fixture, "Copy an existing person"));
 
     fixture.send(input(Field::FirstNames, "Rozenn"));
@@ -1867,8 +1867,8 @@ fn the_outside_section_floats_its_controls_like_the_tree() {
     // None to search: no count.
     let english = &fixture.localizer;
     assert_eq!(placeholder(english, 0), "Search an outside person…");
-    assert_eq!(placeholder(english, 1), "Search among 1 outside person…");
-    assert_eq!(placeholder(english, 12), "Search among 12 outside persons…");
+    assert_eq!(placeholder(english, 1), "Search among 1 person…");
+    assert_eq!(placeholder(english, 12), "Search among 12 persons…");
     let none = placeholder(&french, 0);
     assert_eq!(none, "Rechercher une personne extérieure…");
     assert_eq!(placeholder(&french, 1), "Rechercher parmi 1 personne…");

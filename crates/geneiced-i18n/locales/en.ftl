@@ -185,15 +185,17 @@ tree-unavailable = The tree cannot be shown.
 
 ## Timeline page
 
-timeline-count = { $count ->
-    [one] { $count } event
-   *[other] { $count } events
-}
 timeline-exact-only = Only events with an exact date (day, month and year) are shown.
 timeline-types = Event types
-timeline-types-hidden = { $count ->
-    [one] { $count } type hidden
-   *[other] { $count } types hidden
+timeline-filters = Filters
+timeline-types-value = { $count ->
+    [0] All
+   *[other] { $count } hidden
+}
+timeline-persons-value = { $count ->
+    [0] Everyone
+    [one] { $count } person
+   *[other] { $count } persons
 }
 timeline-types-all = Show all
 timeline-types-none = Hide all
@@ -208,10 +210,6 @@ timeline-card-help = Click a name to show the person in the family tree.
 timeline-persons = Persons
 timeline-persons-help = Show only the events of some persons.
 timeline-persons-chosen = Only the events of these persons are shown.
-timeline-persons-count = { $count ->
-    [one] Events of 1 person
-   *[other] Events of { $count } persons
-}
 timeline-remove-person = Remove from the filter
 timeline-related-events = All related events
 timeline-related-events-help = Also the events where they are listed as other persons (witnesses, godparents…).

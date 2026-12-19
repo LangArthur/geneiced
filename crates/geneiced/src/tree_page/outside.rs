@@ -11,10 +11,9 @@ use iced::widget::{button, canvas, container, responsive, scrollable, stack, tex
 use iced::{Alignment, Element, Length, Padding, Point, Rectangle, Size};
 
 use super::gallery::{self, GalleryCanvas, Grid};
-use super::view::{
-    CONTROL_MARGIN, context_menu, full_card_beside, icon_button, on_primary, placed, search_field,
-};
+use super::view::{context_menu, full_card_beside, search_field};
 use super::{Anchor, Message, Section, TreeView};
+use crate::floating::{CONTROL_MARGIN, icon_button, on_primary, placed};
 use crate::{icons, theme};
 
 pub const SEARCH_INPUT: &str = "outside-search";
