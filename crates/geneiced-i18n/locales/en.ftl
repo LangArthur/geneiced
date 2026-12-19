@@ -735,16 +735,15 @@ settings-theme-light = Light
 settings-theme-dark = Dark
 settings-cards = Cards
 settings-show-married-name = Show the married name
-settings-show-married-name-help = A field of a person's details and of the form of a new person. When it is hidden, a married name already entered is kept, and still found by the search and exported.
+settings-show-married-name-help = When it is hidden, a married name already entered is kept, and still found by the search and exported.
 settings-show-all-first-names = Show every first name on the cards
-settings-show-all-first-names-help = Unticked, the cards of the family tree and of the outside persons show the first of the first names only. A person's details always show them all.
 settings-long-names = When the first names do not fit on one line:
 settings-long-names-grow = Make the card taller
 settings-long-names-shrink = Make the text smaller
 settings-undo-history = Undo history size
 settings-undo-history-help = Number of actions that can be undone, from { $min } to { $max }.
 settings-warnings = Warnings
-settings-warnings-help = Data warnings point out impossible or unlikely dates, with an orange badge on the cards, and are counted in the statistics. Untick those you do not want. Import warnings are not concerned: dismiss them one by one.
+settings-warnings-help = Data warnings point out impossible or unlikely dates with an orange badge on the cards. Untick those you do not want.
 settings-warnings-tick-all = Tick all
 settings-warnings-untick-all = Untick all
 settings-warning-death-before-birth = Death before birth
@@ -757,10 +756,9 @@ settings-warning-parent-died-before-birth = Parent dead more than a year before 
 settings-parent-ages = Ages of parents
 settings-parent-youngest = Youngest
 settings-parent-oldest = Oldest
-settings-parent-ages-help = A parent younger or older than these ages at the birth of their child gets a data warning, and so does the child. The youngest age goes from { $youngest_min } to { $youngest_max }, the oldest from { $oldest_min } to { $oldest_max }, and the youngest must be below the oldest.
+settings-parent-ages-help = A parent younger or older than these ages at the birth of their child gets a data warning, and so does the child.
 settings-updates = Updates
 settings-check-updates = Check for a new version when Geneiced starts
-settings-check-updates-help = Geneiced then asks GitHub for the number of its latest version, sending nothing else: this is its only access to the network. You are using version { $version }.
 
 ## About
 

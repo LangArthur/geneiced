@@ -761,17 +761,15 @@ settings-theme-light = Clair
 settings-theme-dark = Sombre
 settings-cards = Fiches
 settings-show-married-name = Afficher le nom d’usage
-settings-show-married-name-help = Un champ du détail d’une personne et du formulaire d’une nouvelle personne. Masqué, un nom d’usage déjà saisi est conservé, toujours trouvé par la recherche et exporté.
+settings-show-married-name-help = Masqué, un nom d’usage déjà saisi est conservé, toujours trouvé par la recherche et exporté.
 settings-show-all-first-names = Afficher tous les prénoms sur les fiches
-settings-show-all-first-names-help = Décoché, les fiches de l’arbre généalogique et des personnes extérieures n’affichent que le premier prénom. Le détail d’une personne les affiche toujours tous.
 settings-long-names = Quand les prénoms ne tiennent pas sur une ligne :
 settings-long-names-grow = Agrandir la fiche
 settings-long-names-shrink = Réduire la taille du texte
 settings-undo-history = Taille de l’historique d’annulation
 settings-undo-history-help = Nombre d’actions pouvant être annulées, de { $min } à { $max }.
 settings-warnings = Avertissements
-settings-warnings-help = Les avertissements signalent des dates impossibles ou peu vraisemblables, par une pastille orange sur les fiches, et sont comptés dans les statistiques. Décochez ceux dont vous ne voulez pas. Les avertissements d’import ne sont pas concernés : ignorez-les un par un.
-settings-warnings-tick-all = Tout cocher
+settings-warnings-help = Les avertissements signalent des dates impossibles ou peu vraisemblables par une pastille orange. Décochez ceux dont vous ne voulez pas.
 settings-warnings-untick-all = Tout décocher
 settings-warning-death-before-birth = Décès avant la naissance
 settings-warning-event-before-birth = Événement daté avant la naissance
@@ -783,10 +781,9 @@ settings-warning-parent-died-before-birth = Parent décédé plus d’un an avan
 settings-parent-ages = Âge des parents
 settings-parent-youngest = Le plus jeune
 settings-parent-oldest = Le plus âgé
-settings-parent-ages-help = Un parent plus jeune ou plus âgé que ces âges à la naissance de son enfant reçoit un avertissement, son enfant aussi. L’âge le plus jeune va de { $youngest_min } à { $youngest_max }, le plus âgé de { $oldest_min } à { $oldest_max }, et le plus jeune doit être inférieur au plus âgé.
+settings-parent-ages-help = Un parent plus jeune ou plus âgé que ces âges à la naissance de son enfant reçoit un avertissement, son enfant aussi.
 settings-updates = Mises à jour
 settings-check-updates = Rechercher une nouvelle version au démarrage de Geneiced
-settings-check-updates-help = Geneiced demande alors à GitHub le numéro de sa dernière version, sans rien envoyer d’autre : c’est son seul accès au réseau. Vous utilisez la version { $version }.
 
 ## À propos
 

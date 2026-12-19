@@ -2,9 +2,7 @@
 //! data warnings and the update check. Every change is applied and saved at
 //! once.
 
-use geneiced_core::{
-    Language, LongNames, ParentAges, Settings, ThemePreference, WarningKind, WarningKinds,
-};
+use geneiced_core::{Language, LongNames, Settings, ThemePreference, WarningKind, WarningKinds};
 use geneiced_i18n::{MessageId, msg};
 use iced::widget::{button, column, radio, row, space, text, text_input};
 use iced::{Element, Length, Padding};
@@ -51,24 +49,25 @@ pub fn view(app: &App) -> Element<'_, Message> {
             ))
         });
     // A tick, then the help under it.
-    let option = |label: MessageId, help: MessageId, on: bool, toggled: fn(bool) -> Message| {
-        column![
-            check(l.text(label), on, toggled),
-            text(l.text(help)).size(13).style(theme::muted),
-        ]
-        .spacing(6)
-    };
+    let option =
+        |label: MessageId, help: Option<MessageId>, on: bool, toggled: fn(bool) -> Message| {
+            let mut content = column![check(l.text(label), on, toggled),].spacing(6);
+            if let Some(help) = help {
+                content = content.push(text(l.text(help)).size(13).style(theme::muted));
+            }
+            content
+        };
     let display = settings.card_display;
     let mut cards = column![
         option(
             msg::SETTINGS_SHOW_MARRIED_NAME,
-            msg::SETTINGS_SHOW_MARRIED_NAME_HELP,
+            Some(msg::SETTINGS_SHOW_MARRIED_NAME_HELP),
             display.married_name,
             Message::MarriedNameToggled,
         ),
         option(
             msg::SETTINGS_SHOW_ALL_FIRST_NAMES,
-            msg::SETTINGS_SHOW_ALL_FIRST_NAMES_HELP,
+            None,
             display.all_first_names,
             Message::AllFirstNamesToggled,
         ),
@@ -133,7 +132,6 @@ pub fn view(app: &App) -> Element<'_, Message> {
         ]
         .spacing(4)
     };
-    let (young_range, old_range) = (ParentAges::YOUNGEST_RANGE, ParentAges::OLDEST_RANGE);
     let parent_ages = column![
         text(l.text(msg::SETTINGS_PARENT_AGES)).size(15),
         row![
@@ -141,17 +139,9 @@ pub fn view(app: &App) -> Element<'_, Message> {
             age_input(l.text(msg::SETTINGS_PARENT_OLDEST), oldest, true),
         ]
         .spacing(16),
-        text(l.format(
-            msg::SETTINGS_PARENT_AGES_HELP,
-            &[
-                ("youngest_min", i64::from(*young_range.start()).into()),
-                ("youngest_max", i64::from(*young_range.end()).into()),
-                ("oldest_min", i64::from(*old_range.start()).into()),
-                ("oldest_max", i64::from(*old_range.end()).into()),
-            ],
-        ))
-        .size(13)
-        .style(theme::muted),
+        text(l.text(msg::SETTINGS_PARENT_AGES_HELP))
+            .size(13)
+            .style(theme::muted),
     ]
     .spacing(6);
 
@@ -191,19 +181,11 @@ pub fn view(app: &App) -> Element<'_, Message> {
         .push(space().height(8))
         .push(parent_ages);
 
-    let updates = column![
-        check(
-            l.text(msg::SETTINGS_CHECK_UPDATES),
-            settings.check_for_updates,
-            Message::CheckForUpdatesToggled,
-        ),
-        text(l.format(
-            msg::SETTINGS_CHECK_UPDATES_HELP,
-            &[("version", geneiced_update::CURRENT.into())],
-        ))
-        .size(13)
-        .style(theme::muted),
-    ]
+    let updates = column![check(
+        l.text(msg::SETTINGS_CHECK_UPDATES),
+        settings.check_for_updates,
+        Message::CheckForUpdatesToggled,
+    ),]
     .spacing(6);
 
     let sections = column![
