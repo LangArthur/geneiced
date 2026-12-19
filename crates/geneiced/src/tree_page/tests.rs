@@ -1,6 +1,6 @@
 use geneiced_core::{
     CardDisplay, CommandKind, EventKind, EventRef, History, KindInput, Language, LongNames,
-    ParentAges, ParentSlot, Person, Sex, TreeViewSettings, WarningKind,
+    NameOrder, ParentAges, ParentSlot, Person, Sex, TreeViewSettings, WarningKind,
 };
 use geneiced_layout::Point;
 
@@ -2723,6 +2723,41 @@ fn the_full_card_and_the_form_can_hide_the_married_name() {
     );
     fixture.send(Message::OpenCard(fixture.node_of(2)));
     assert!(shows(&fixture, "Married name"));
+}
+
+#[test]
+fn the_name_order_moves_no_card() {
+    let mut fixture = Fixture::new();
+    edit_elsewhere(
+        &mut fixture,
+        2,
+        Change::FirstNames("Odon Jakez Loeiz Gwenaël Tugdual Maëlig".into()),
+    );
+    let grow = CardDisplay {
+        all_first_names: true,
+        ..CardDisplay::default()
+    };
+    fixture
+        .view
+        .set_card_display(fixture.document.tree(), &fixture.localizer, grow);
+    let rect = |fixture: &Fixture| fixture.layout().node(fixture.node_of(2)).unwrap().rect;
+    let before = rect(&fixture);
+    let texts = fixture.view.labels.get(id(2)).cloned();
+    assert_eq!(fixture.view.labels.name_order(), NameOrder::LastNameFirst);
+    let first_names_first = CardDisplay {
+        name_order: NameOrder::FirstNamesFirst,
+        ..grow
+    };
+    fixture.view.set_card_display(
+        fixture.document.tree(),
+        &fixture.localizer,
+        first_names_first,
+    );
+    // Only the order the cards draw their names in changes: the same texts,
+    // the same card.
+    assert_eq!(fixture.view.labels.name_order(), NameOrder::FirstNamesFirst);
+    assert_eq!(fixture.view.labels.get(id(2)).cloned(), texts);
+    assert_eq!(rect(&fixture), before);
 }
 
 #[test]

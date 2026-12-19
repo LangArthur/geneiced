@@ -2,7 +2,9 @@
 //! data warnings and the update check. Every change is applied and saved at
 //! once.
 
-use geneiced_core::{Language, LongNames, Settings, ThemePreference, WarningKind, WarningKinds};
+use geneiced_core::{
+    Language, LongNames, NameOrder, Settings, ThemePreference, WarningKind, WarningKinds,
+};
 use geneiced_i18n::{MessageId, msg};
 use iced::widget::{button, column, radio, row, space, text, text_input};
 use iced::{Element, Length, Padding};
@@ -58,6 +60,20 @@ pub fn view(app: &App) -> Element<'_, Message> {
             content
         };
     let display = settings.card_display;
+    let orders = NameOrder::ALL
+        .into_iter()
+        .fold(row![].spacing(24), |row, order| {
+            let label = match order {
+                NameOrder::LastNameFirst => l.text(msg::SETTINGS_NAME_ORDER_LAST_NAME),
+                NameOrder::FirstNamesFirst => l.text(msg::SETTINGS_NAME_ORDER_FIRST_NAMES),
+            };
+            row.push(radio(
+                label,
+                order,
+                Some(display.name_order),
+                Message::NameOrderSelected,
+            ))
+        });
     let mut cards = column![
         option(
             msg::SETTINGS_SHOW_MARRIED_NAME,
@@ -65,6 +81,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
             display.married_name,
             Message::MarriedNameToggled,
         ),
+        column![text(l.text(msg::SETTINGS_NAME_ORDER)), orders].spacing(8),
         option(
             msg::SETTINGS_SHOW_ALL_FIRST_NAMES,
             None,

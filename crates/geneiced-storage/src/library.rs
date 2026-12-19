@@ -16,8 +16,8 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 
 use geneiced_core::{
-    FamilyTree, Language, LongNames, ParentAges, Person, Settings, ThemePreference, TreeSettings,
-    WarningKind, WarningKinds,
+    FamilyTree, Language, LongNames, NameOrder, ParentAges, Person, Settings, ThemePreference,
+    TreeSettings, WarningKind, WarningKinds,
 };
 use rusqlite::{Connection, OptionalExtension, params};
 use uuid::Uuid;
@@ -46,6 +46,8 @@ const KEY_SHOW_MARRIED_NAME: &str = "show_married_name";
 const KEY_SHOW_ALL_FIRST_NAMES: &str = "show_all_first_names";
 /// How every first name fits on a summary card: [`LongNames::code`].
 const KEY_LONG_FIRST_NAMES: &str = "long_first_names";
+/// Which name comes first on a summary card: [`NameOrder::code`].
+const KEY_CARD_NAME_ORDER: &str = "card_name_order";
 /// Whether the navigation bar shows the pages' names (`true`) or only their
 /// icons (`false`).
 const KEY_NAVIGATION_EXPANDED: &str = "navigation_expanded";
@@ -430,6 +432,12 @@ impl Library {
                 None => tracing::warn!(code, "ignoring unknown long first names option"),
             }
         }
+        if let Some(code) = get_setting(&connection, KEY_CARD_NAME_ORDER)? {
+            match NameOrder::from_code(&code) {
+                Some(order) => settings.card_display.name_order = order,
+                None => tracing::warn!(code, "ignoring unknown card name order"),
+            }
+        }
         if let Some(value) = get_setting(&connection, KEY_NAVIGATION_EXPANDED)? {
             match value.parse() {
                 Ok(expanded) => settings.navigation_expanded = expanded,
@@ -496,6 +504,11 @@ impl Library {
             &transaction,
             KEY_LONG_FIRST_NAMES,
             settings.card_display.long_names.code(),
+        )?;
+        set_setting(
+            &transaction,
+            KEY_CARD_NAME_ORDER,
+            settings.card_display.name_order.code(),
         )?;
         set_setting(
             &transaction,

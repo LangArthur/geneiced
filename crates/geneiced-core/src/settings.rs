@@ -83,6 +83,33 @@ impl LongNames {
     }
 }
 
+/// Which of the last name and the first names comes first on a summary
+/// card, the other on the line under it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum NameOrder {
+    #[default]
+    LastNameFirst,
+    FirstNamesFirst,
+}
+
+impl NameOrder {
+    pub const ALL: [NameOrder; 2] = [NameOrder::LastNameFirst, NameOrder::FirstNamesFirst];
+
+    /// The value saved in the library.
+    pub fn code(self) -> &'static str {
+        match self {
+            NameOrder::LastNameFirst => "last_name_first",
+            NameOrder::FirstNamesFirst => "first_names_first",
+        }
+    }
+
+    pub fn from_code(code: &str) -> Option<NameOrder> {
+        NameOrder::ALL
+            .into_iter()
+            .find(|order| order.code() == code)
+    }
+}
+
 /// What the cards of the persons show.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CardDisplay {
@@ -94,6 +121,8 @@ pub struct CardDisplay {
     pub all_first_names: bool,
     /// How every first name fits on a summary card, when they are shown.
     pub long_names: LongNames,
+    /// Which name comes first on the summary cards.
+    pub name_order: NameOrder,
 }
 
 impl CardDisplay {
@@ -110,6 +139,7 @@ impl Default for CardDisplay {
             married_name: true,
             all_first_names: false,
             long_names: LongNames::default(),
+            name_order: NameOrder::default(),
         }
     }
 }
@@ -320,6 +350,7 @@ mod tests {
         let display = Settings::default().card_display;
         assert!(display.married_name);
         assert!(!display.all_first_names);
+        assert_eq!(display.name_order, NameOrder::LastNameFirst);
         assert_eq!(display.long_names, LongNames::GrowCard);
         assert!(!display.grows_cards());
         let all = CardDisplay {
@@ -340,6 +371,14 @@ mod tests {
             assert_eq!(LongNames::from_code(mode.code()), Some(mode));
         }
         assert_eq!(LongNames::from_code("cut"), None);
+    }
+
+    #[test]
+    fn name_order_codes_round_trip() {
+        for order in NameOrder::ALL {
+            assert_eq!(NameOrder::from_code(order.code()), Some(order));
+        }
+        assert_eq!(NameOrder::from_code("first_name_first"), None);
     }
 
     #[test]

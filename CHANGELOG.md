@@ -38,6 +38,8 @@ navigation bar.
 - A card can show every first name instead of the first one only. A field in
 the settings allow to change the way it is rendered for persons with a lot / long
 first names.
+- The cards can show the first names before the last name, as chosen in the
+  settings.
 - **Family tree page rework**: reorganised the differents buttons and tools of
 the family tree and move them to harmonize the interface. Fit to screen is now
 an icon.

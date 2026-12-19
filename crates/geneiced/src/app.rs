@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use geneiced_core::{
-    Applied, CardDisplay, Document, Language, LongNames, ParentAges, PersonId, Settings,
+    Applied, CardDisplay, Document, Language, LongNames, NameOrder, ParentAges, PersonId, Settings,
     ThemePreference, TreeSettings, WarningKind, WarningKinds,
 };
 use geneiced_i18n::{Arg, Localizer, MessageId, msg};
@@ -280,6 +280,8 @@ pub enum Message {
     AllFirstNamesToggled(bool),
     /// How every first name fits on a summary card was chosen.
     LongNamesSelected(LongNames),
+    /// Which name comes first on the summary cards was chosen.
+    NameOrderSelected(NameOrder),
     UndoHistorySizeChanged(String),
     /// The youngest (`false`) or oldest (`true`) parent age was typed.
     ParentAgeChanged {
@@ -961,6 +963,13 @@ impl App {
             Message::LongNamesSelected(long_names) => {
                 let display = CardDisplay {
                     long_names,
+                    ..self.settings.card_display
+                };
+                self.set_card_display(display)
+            }
+            Message::NameOrderSelected(name_order) => {
+                let display = CardDisplay {
+                    name_order,
                     ..self.settings.card_display
                 };
                 self.set_card_display(display)
@@ -2587,6 +2596,16 @@ mod tests {
         );
         let _ = app.update(Message::AllFirstNamesToggled(false));
         assert!(!shows(&app, choice));
+        // Which name comes first: the last name by default (radio labels
+        // cannot be found by text).
+        assert!(shows(&app, "Order of the names on the cards:"));
+        let _ = app.update(Message::NameOrderSelected(NameOrder::FirstNamesFirst));
+        let order = app.settings().card_display.name_order;
+        assert_eq!(order, NameOrder::FirstNamesFirst);
+        let TreeState::Open(workspace) = &app.tree else {
+            panic!("the tree should be open");
+        };
+        assert_eq!(workspace.view.card_display().name_order, order);
     }
 
     #[test]

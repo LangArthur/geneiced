@@ -14,9 +14,9 @@ use geneiced_core::generator::{GeneratorConfig, generate};
 use geneiced_core::merge::{plan_mark_distinct, plan_merge};
 use geneiced_core::{
     Ceremony, Change, Date, Document, Event, EventKind, EventPlace, EventRef, EventTypeId, Family,
-    FamilyTree, History, KindInput, Language, LongNames, Operation, ParentAges, ParentSlot,
-    Participants, Person, PersonDraft, PersonId, Place, PlaceInput, Settings, Sex, ThemePreference,
-    TreeSettings, WarningKind, WarningKinds,
+    FamilyTree, History, KindInput, Language, LongNames, NameOrder, Operation, ParentAges,
+    ParentSlot, Participants, Person, PersonDraft, PersonId, Place, PlaceInput, Settings, Sex,
+    ThemePreference, TreeSettings, WarningKind, WarningKinds,
 };
 use geneiced_storage::{Library, StorageError, TreeState, UnavailableReason, pictures};
 
@@ -475,6 +475,7 @@ fn settings_round_trip_and_default() {
     settings.card_display.married_name = false;
     settings.card_display.all_first_names = true;
     settings.card_display.long_names = LongNames::ShrinkText;
+    settings.card_display.name_order = NameOrder::FirstNamesFirst;
     settings.navigation_expanded = false;
     settings
         .warning_kinds
@@ -488,6 +489,7 @@ fn settings_round_trip_and_default() {
     assert!(!loaded.card_display.married_name);
     assert!(loaded.card_display.all_first_names);
     assert_eq!(loaded.card_display.long_names, LongNames::ShrinkText);
+    assert_eq!(loaded.card_display.name_order, NameOrder::FirstNamesFirst);
     assert!(!loaded.navigation_expanded);
     assert_eq!(
         loaded.warning_kinds.disabled().collect::<Vec<_>>(),

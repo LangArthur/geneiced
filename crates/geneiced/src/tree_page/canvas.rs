@@ -4,7 +4,9 @@
 //! detail drops when zooming out (no text, then plain blocks), so that panning
 //! and zooming stay smooth on huge trees.
 
-use geneiced_core::{CompletenessIndex, DuplicateIndex, FamilyTree, PersonId, Sex, WarningIndex};
+use geneiced_core::{
+    CompletenessIndex, DuplicateIndex, FamilyTree, NameOrder, PersonId, Sex, WarningIndex,
+};
 use geneiced_i18n::{Localizer, msg};
 use geneiced_layout::{Camera, NodeId, Rect, TreeLayout};
 use iced::advanced::mouse::Click;
@@ -301,7 +303,8 @@ impl Program<Message> for TreeCanvas<'_> {
                 continue;
             }
             if let Some(texts) = self.labels.get(node.person) {
-                draw_card_texts(&mut frame, card, texts, &colors, zoom);
+                let order = self.labels.name_order();
+                draw_card_texts(&mut frame, card, texts, order, &colors, zoom);
             }
             if let Some(sosa) = &node.sosa {
                 let label = self
@@ -427,19 +430,23 @@ pub(super) fn draw_card_marks(
     }
 }
 
-/// The texts of a summary card: last name, first names (on several lines
-/// when the card grew for them), the title of nobility when known, birth
-/// and death.
-pub(super) fn draw_card_texts(
-    frame: &mut Frame,
-    card: Rectangle,
-    texts: &CardText,
-    colors: &TreeColors,
-    zoom: f32,
-) {
-    let x = card.x + metrics::TEXT_X * zoom;
-    let titled = texts.title.is_some();
-    let (name_y, first_names_y, mut birth_y, mut death_y) = if titled {
+/// A line of text of a summary card.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct CardLine<'a> {
+    content: &'a str,
+    /// The top of the line, in layout units from the top of the card.
+    y: f32,
+    size: f32,
+    font: Font,
+    /// Drawn in the muted colour rather than the text colour.
+    muted: bool,
+}
+
+/// The lines of text of a summary card, from top to bottom: the last name
+/// and the first names (on several lines when the card grew for them) in
+/// `order`, the title of nobility when known, birth and death.
+fn card_lines(texts: &CardText, order: NameOrder) -> Vec<CardLine<'_>> {
+    let (first_line_y, second_line_y, birth_y, death_y) = if texts.title.is_some() {
         (
             metrics::TITLED_NAME_Y,
             metrics::TITLED_FIRST_NAMES_Y,
@@ -456,61 +463,77 @@ pub(super) fn draw_card_texts(
     };
     // The lines under the first names move down when they take several.
     let extra = texts.extra_height();
-    birth_y += extra;
-    death_y += extra;
-    let title = texts.title.as_ref().map(|title| {
-        (
-            title,
-            metrics::TITLE_Y + extra,
-            metrics::TITLE_SIZE,
-            Font::DEFAULT,
-            colors.muted,
-        )
-    });
+    let last_name = |y| CardLine {
+        content: &texts.last_name,
+        y,
+        size: metrics::NAME_SIZE,
+        font: BOLD,
+        muted: false,
+    };
     // First names in a smaller font stay centred on their line.
     let size = texts.first_names_size;
     let shrunk = (metrics::FIRST_NAMES_SIZE - size) * LINE_HEIGHT / 2.0;
-    let first_names = texts.first_names.iter().enumerate().map(|(index, line)| {
-        (
-            line,
-            first_names_y + shrunk + index as f32 * metrics::FIRST_NAMES_LINE,
-            size,
-            Font::DEFAULT,
-            colors.text,
-        )
-    });
-    let lines = [
-        Some((
-            &texts.last_name,
-            name_y,
-            metrics::NAME_SIZE,
-            BOLD,
-            colors.text,
-        )),
-        title,
-        Some((
-            &texts.birth,
-            birth_y,
-            metrics::DATE_SIZE,
-            Font::DEFAULT,
-            colors.muted,
-        )),
-        Some((
-            &texts.death,
-            death_y,
-            metrics::DATE_SIZE,
-            Font::DEFAULT,
-            colors.muted,
-        )),
-    ];
-    for (content, y, size, font, color) in lines.into_iter().flatten().chain(first_names) {
+    let first_names = |top: f32| {
+        texts
+            .first_names
+            .iter()
+            .enumerate()
+            .map(move |(index, line)| CardLine {
+                content: line,
+                y: top + shrunk + index as f32 * metrics::FIRST_NAMES_LINE,
+                size,
+                font: Font::DEFAULT,
+                muted: false,
+            })
+    };
+    let mut lines = Vec::with_capacity(texts.first_names.len() + 4);
+    match order {
+        NameOrder::LastNameFirst => {
+            lines.push(last_name(first_line_y));
+            lines.extend(first_names(second_line_y));
+        }
+        NameOrder::FirstNamesFirst => {
+            lines.extend(first_names(first_line_y));
+            lines.push(last_name(second_line_y + extra));
+        }
+    }
+    let muted = |content, y, size| CardLine {
+        content,
+        y,
+        size,
+        font: Font::DEFAULT,
+        muted: true,
+    };
+    if let Some(title) = &texts.title {
+        lines.push(muted(title, metrics::TITLE_Y + extra, metrics::TITLE_SIZE));
+    }
+    lines.push(muted(&texts.birth, birth_y + extra, metrics::DATE_SIZE));
+    lines.push(muted(&texts.death, death_y + extra, metrics::DATE_SIZE));
+    lines
+}
+
+/// Draws the texts of a summary card ([`card_lines`]).
+pub(super) fn draw_card_texts(
+    frame: &mut Frame,
+    card: Rectangle,
+    texts: &CardText,
+    order: NameOrder,
+    colors: &TreeColors,
+    zoom: f32,
+) {
+    let x = card.x + metrics::TEXT_X * zoom;
+    for line in card_lines(texts, order) {
         frame.fill_text(Text {
-            content: content.clone(),
-            position: Point::new(x, card.y + y * zoom),
+            content: line.content.to_owned(),
+            position: Point::new(x, card.y + line.y * zoom),
             max_width: f32::INFINITY,
-            color,
-            size: Pixels(size * zoom),
-            font,
+            color: if line.muted {
+                colors.muted
+            } else {
+                colors.text
+            },
+            size: Pixels(line.size * zoom),
+            font: line.font,
             align_x: iced::advanced::text::Alignment::Left,
             align_y: alignment::Vertical::Top,
             ..Text::default()
@@ -779,5 +802,69 @@ mod tests {
         let marker = repeated_marker(Rect::new(0.0, 0.0, 248.0, 104.0));
         assert_eq!(marker.bottom() - marker.height / 2.0, 104.0);
         assert!(marker.right() < 248.0);
+    }
+
+    fn texts(first_names: &[&str], title: Option<&str>) -> CardText {
+        CardText {
+            last_name: "Kervella".into(),
+            overview_name: "Kervella".into(),
+            first_names: first_names.iter().map(|&name| name.to_owned()).collect(),
+            first_names_size: metrics::FIRST_NAMES_SIZE,
+            title: title.map(str::to_owned),
+            birth: "b. 1850".into(),
+            death: "d. 1910".into(),
+            picture: None,
+        }
+    }
+
+    #[test]
+    fn the_names_are_drawn_in_the_chosen_order() {
+        for title in [None, Some("Comte")] {
+            for first_names in [&["Odon"][..], &["Odon Jakez", "Loeiz"]] {
+                let texts = texts(first_names, title);
+                let contents = |order| -> Vec<&str> {
+                    card_lines(&texts, order)
+                        .iter()
+                        .map(|line| line.content)
+                        .collect()
+                };
+                let names = first_names.len() + 1;
+                let last_first = contents(NameOrder::LastNameFirst);
+                assert_eq!(last_first[0], "Kervella");
+                assert_eq!(last_first[1..names], *first_names);
+                let first_first = contents(NameOrder::FirstNamesFirst);
+                assert_eq!(first_first[..names - 1], *first_names);
+                assert_eq!(first_first[names - 1], "Kervella");
+                // The lines under the names stay where they were.
+                let rest = |order| card_lines(&texts, order).split_off(names);
+                assert_eq!(
+                    rest(NameOrder::LastNameFirst),
+                    rest(NameOrder::FirstNamesFirst)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_lines_of_a_card_never_overlap() {
+        for order in NameOrder::ALL {
+            for title in [None, Some("Comte")] {
+                for first_names in [&["Odon"][..], &["Odon Jakez", "Loeiz", "Tugdual"]] {
+                    let texts = texts(first_names, title);
+                    let lines = card_lines(&texts, order);
+                    for pair in lines.windows(2) {
+                        assert!(
+                            pair[1].y >= pair[0].y + pair[0].size,
+                            "{order:?}, {title:?}: {:?} then {:?}",
+                            pair[0],
+                            pair[1]
+                        );
+                    }
+                    let last = lines.last().unwrap();
+                    let height = metrics::CARD_HEIGHT + texts.extra_height();
+                    assert!(last.y + last.size * LINE_HEIGHT <= height, "{last:?}");
+                }
+            }
+        }
     }
 }

@@ -269,7 +269,8 @@ impl Program<Message> for GalleryCanvas<'_> {
             let picture = texts.and_then(|texts| texts.picture.as_ref());
             draw_card_body(&mut frame, card, &style, self.pictures, picture);
             if let Some(texts) = texts {
-                draw_card_texts(&mut frame, card, texts, &colors, 1.0);
+                let order = self.labels.name_order();
+                draw_card_texts(&mut frame, card, texts, order, &colors, 1.0);
             }
             let marks = CardMarks {
                 warning: self.warnings.has_warnings(*person),

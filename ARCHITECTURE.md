@@ -268,7 +268,7 @@ The page has no toolbar: the tree view and the fan chart take all its space, and
 
 Each person in the tree is shown as a summary card with:
 
-- name: the last name, then the first of the first names, or all of them separated by spaces when the settings ask for it. All the first names are never cut: as chosen in the settings, they wrap onto as many lines as needed and the card grows taller, or they get a smaller font until they fit on one line;
+- name: the last name, then the first of the first names, or all of them separated by spaces when the settings ask for it; the settings can also put the first names first, the last name on the line under them. All the first names are never cut: as chosen in the settings, they wrap onto as many lines as needed and the card grows taller, or they get a smaller font until they fit on one line;
 - the title of nobility, when known, on a small muted line under the first names;
 - picture (the person's own, or the default picture for their sex);
 - birth date and death date ("Unknown" when missing);

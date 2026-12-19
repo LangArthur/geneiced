@@ -9,7 +9,9 @@
 use std::collections::HashMap;
 use std::path::Path;
 
-use geneiced_core::{CardDisplay, EventKind, FamilyTree, LongNames, Operation, PersonId};
+use geneiced_core::{
+    CardDisplay, EventKind, FamilyTree, LongNames, NameOrder, Operation, PersonId,
+};
 use geneiced_i18n::{Localizer, msg};
 use geneiced_storage::pictures;
 use iced::widget::image;
@@ -84,6 +86,11 @@ impl Labels {
 
     pub fn get(&self, person: PersonId) -> Option<&CardText> {
         self.texts.get(&person)
+    }
+
+    /// Which name the cards draw first. The texts do not depend on it.
+    pub fn name_order(&self) -> NameOrder {
+        self.display.name_order
     }
 
     /// Forgets the texts, which depend on the language. Card heights do
