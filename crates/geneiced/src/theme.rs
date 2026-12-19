@@ -236,7 +236,19 @@ pub fn menu_bar(theme: &Theme) -> container::Style {
     }
 }
 
-/// Navigation bar, toolbars of the pages and the converter band.
+/// The converter band: the page's own tone, so that it stands apart from
+/// the navigation bar beside it and the menu bar above it, a line under it
+/// separating it from the page.
+pub fn band(theme: &Theme) -> container::Style {
+    let palette = theme.extended_palette();
+    container::Style {
+        background: Some(palette.background.base.color.into()),
+        text_color: Some(palette.background.base.text),
+        ..container::Style::default()
+    }
+}
+
+/// The navigation bar.
 pub fn bar(theme: &Theme) -> container::Style {
     let palette = theme.extended_palette();
     container::Style {

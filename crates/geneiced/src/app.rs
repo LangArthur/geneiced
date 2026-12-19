@@ -1685,12 +1685,14 @@ impl App {
             }
             Action::Find => self.find(),
             Action::Converter(calendar) => {
-                if self.converter.as_ref().map(Converter::calendar) != Some(calendar) {
-                    self.converter = Some(Converter::new(calendar));
+                // Choosing the converter shown closes it; the other replaces it.
+                if self.converter.as_ref().map(Converter::calendar) == Some(calendar) {
+                    self.converter = None;
+                    return Task::none();
                 }
-                self.converter
-                    .as_ref()
-                    .and_then(Converter::first_input)
+                let converter = self.converter.insert(Converter::new(calendar));
+                converter
+                    .first_input()
                     .map_or_else(Task::none, widget::operation::focus)
             }
             Action::About => self.handle(Message::ShowAbout),
@@ -3422,6 +3424,47 @@ mod tests {
         )));
         let _ = app.update(Message::Converter(converter::Message::Close));
         assert!(app.converter().is_none());
+    }
+
+    #[test]
+    fn choosing_the_converter_shown_closes_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut app, _) = start(dir.path());
+        let ticks = |app: &App| -> Vec<Option<bool>> {
+            menu::sections(app, Menu::Tools)
+                .into_iter()
+                .flatten()
+                .map(|entry| entry.checked)
+                .collect()
+        };
+        let choose = |app: &mut App, calendar| {
+            let _ = app.update(Message::MenuAction(menu::Action::Converter(calendar)));
+        };
+        assert_eq!(ticks(&app), [Some(false), Some(false)]);
+
+        choose(&mut app, converter::Calendar::Republican);
+        assert_eq!(ticks(&app), [Some(true), Some(false)]);
+        // The other converter replaces it.
+        choose(&mut app, converter::Calendar::Julian);
+        assert_eq!(
+            app.converter().map(Converter::calendar),
+            Some(converter::Calendar::Julian)
+        );
+        assert_eq!(ticks(&app), [Some(false), Some(true)]);
+        // Choosing it again closes it.
+        choose(&mut app, converter::Calendar::Julian);
+        assert!(app.converter().is_none());
+        assert_eq!(ticks(&app), [Some(false), Some(false)]);
+        // The menu draws the tick of the converter shown.
+        choose(&mut app, converter::Calendar::Republican);
+        open_menu(&mut app, Menu::Tools);
+        let messages = click(&app, "Republican calendar converter");
+        assert!(matches!(
+            messages.as_slice(),
+            [Message::MenuAction(menu::Action::Converter(
+                converter::Calendar::Republican
+            ))]
+        ));
     }
 
     #[test]

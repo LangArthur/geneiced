@@ -17,8 +17,9 @@ of its version: its text becomes the notes of the GitHub release.
   cursor in the search of the family tree, and "Change the root person…",
   moved from the former Tree menu.
 - **Calendar converters** (Tools menu): republican and Julian dates converted
-  to Gregorian dates and back, in a band under the toolbar of the page. Both
-  sides can be edited, and each follows the other at once.
+  to Gregorian dates and back, centred in a band at the top of the page. Both
+  sides can be edited, and each follows the other at once. The converter shown
+  is ticked in the Tools menu, and choosing it again closes it.
 - **Check for updates** (Help menu) asks GitHub at once, even when the
   automatic check is turned off, and says when Geneiced is up to date.
 - **UI update**: menu bar has been compacted, text in export and import modals

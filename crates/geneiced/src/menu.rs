@@ -15,7 +15,7 @@ use iced::widget::{
 use iced::{Alignment, Element, Font, Length, Padding, Theme};
 
 use crate::app::{App, Message};
-use crate::converter::Calendar;
+use crate::converter::{Calendar, Converter};
 use crate::{icons, measure, theme};
 
 /// Height of the menu bar, compact like the one of VS Code.
@@ -149,6 +149,9 @@ pub struct Entry {
     pub target: Target,
     /// Whether the entry can be chosen now.
     pub enabled: bool,
+    /// For an entry showing something that choosing it again hides: whether
+    /// it is shown. `None` for the others.
+    pub checked: Option<bool>,
 }
 
 impl Entry {
@@ -158,6 +161,15 @@ impl Entry {
             shortcut: None,
             target,
             enabled,
+            checked: None,
+        }
+    }
+
+    /// The entry as a toggle of something, ticked when it is `shown`.
+    fn toggle(self, shown: bool) -> Self {
+        Self {
+            checked: Some(shown),
+            ..self
         }
     }
 }
@@ -215,18 +227,16 @@ pub fn sections(app: &App, menu: Menu) -> Vec<Vec<Entry>> {
                 )],
             ]
         }
-        Menu::Tools => vec![vec![
-            action(
-                msg::MENU_TOOLS_REPUBLICAN,
-                Action::Converter(Calendar::Republican),
-                true,
-            ),
-            action(
-                msg::MENU_TOOLS_JULIAN,
-                Action::Converter(Calendar::Julian),
-                true,
-            ),
-        ]],
+        Menu::Tools => {
+            let open = app.converter().map(Converter::calendar);
+            let converter = |label: MessageId, calendar: Calendar| {
+                action(label, Action::Converter(calendar), true).toggle(open == Some(calendar))
+            };
+            vec![vec![
+                converter(msg::MENU_TOOLS_REPUBLICAN, Calendar::Republican),
+                converter(msg::MENU_TOOLS_JULIAN, Calendar::Julian),
+            ]]
+        }
         Menu::Help => vec![
             vec![action(
                 msg::MENU_HELP_CHECK_UPDATES,
@@ -310,13 +320,22 @@ fn bar_of<'a>(l: &Localizer, open: Option<Menu>, enabled: bool) -> Element<'a, M
         .into()
 }
 
-/// An entry drawn in a menu: its label, its shortcut, and an arrow when it
-/// opens a submenu.
-fn entry_button<'a>(entry: Entry) -> button::Button<'a, Message> {
-    let mut line = row![text(entry.label).size(ENTRY_SIZE).width(Length::Fill)]
+/// An entry drawn in a menu: its tick in the `ticks` column of a menu that
+/// has one, its label, its shortcut, and an arrow when it opens a submenu.
+fn entry_button<'a>(entry: Entry, ticks: bool) -> button::Button<'a, Message> {
+    let mut line = row![]
         .spacing(12)
         .height(Length::Fill)
         .align_y(Alignment::Center);
+    if ticks {
+        let tick: Element<'a, Message> = if entry.checked == Some(true) {
+            icons::check(theme::panel_text).into()
+        } else {
+            space().into()
+        };
+        line = line.push(container(tick).width(Length::Fixed(icons::CHECK_SIZE)));
+    }
+    line = line.push(text(entry.label).size(ENTRY_SIZE).width(Length::Fill));
     if let Some(shortcut) = entry.shortcut {
         line = line.push(text(shortcut).size(ENTRY_SIZE - 1.0).style(theme::muted));
     }
@@ -339,6 +358,11 @@ fn entry_button<'a>(entry: Entry) -> button::Button<'a, Message> {
 /// click anywhere outside them closes the menu.
 pub fn panel(app: &App, menu: Menu) -> Element<'_, Message> {
     let sections = sections(app, menu);
+    // The labels of a menu with a toggle leave room for its tick.
+    let ticks = sections
+        .iter()
+        .flatten()
+        .any(|entry| entry.checked.is_some());
     let submenu = app.submenu();
     let mut entries = Column::new().width(Length::Fixed(PANEL_WIDTH));
     // Where the open submenu's entry is, from the top of the entries.
@@ -364,7 +388,7 @@ pub fn panel(app: &App, menu: Menu) -> Element<'_, Message> {
                 }
                 Target::Submenu(_) | Target::Action(_) => submenu.map(|_| None),
             };
-            let button = entry_button(entry);
+            let button = entry_button(entry, ticks);
             entries = match hovered {
                 Some(hovered) => {
                     entries.push(mouse_area(button).on_enter(Message::SubmenuHovered(hovered)))
@@ -391,7 +415,7 @@ pub fn panel(app: &App, menu: Menu) -> Element<'_, Message> {
     if let (Some(submenu), Some(entry_top)) = (submenu, submenu_top) {
         let entries = submenu_entries(app, submenu).into_iter().fold(
             Column::new().width(Length::Fixed(PANEL_WIDTH)),
-            |column, entry| column.push(entry_button(entry)),
+            |column, entry| column.push(entry_button(entry, false)),
         );
         layers.push(floating(
             container(entries)
