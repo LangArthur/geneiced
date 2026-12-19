@@ -67,6 +67,7 @@ fn check_invariants(layout: &TreeLayout, tree: &FamilyTree) {
         let nodes = &layout.nodes[row.nodes.clone()];
         for node in nodes {
             assert_eq!(node.rect.y, row.top);
+            assert!(node.rect.height <= row.height);
         }
         for pair in nodes.windows(2) {
             let gap = pair[1].rect.x - pair[0].rect.right();
@@ -77,9 +78,10 @@ fn check_invariants(layout: &TreeLayout, tree: &FamilyTree) {
             );
         }
     }
-    // Rows go from top to bottom.
+    // Rows go from top to bottom, the generation gap between them.
     for pair in layout.rows.windows(2) {
-        assert!(pair[0].top < pair[1].top);
+        let gap = pair[1].top - (pair[0].top + pair[0].height);
+        assert!((gap - config.generation_gap).abs() < EPSILON, "gap {gap}");
     }
     // Sosa numbers designate the persons drawn, and ancestors sit above their
     // child: the first slot on the left, the second on the right, or right
@@ -279,6 +281,69 @@ fn the_node_budget_cuts_whole_generations() {
     // 1 + 2 + 4 + 8 + 16 + 32 = 63 nodes; the next generation would exceed.
     assert_eq!(layout.generations(), 5);
     assert_eq!(layout.nodes().len(), 63);
+}
+
+#[test]
+fn taller_cards_push_the_rows_apart() {
+    let tree = three_generations();
+    let config = TreeViewConfig::default();
+    let tall = config.card.height + 36.0;
+    // The father and his father are taller; a height below the configured
+    // one is not used.
+    let layout = TreeLayout::build_with_heights(
+        &tree,
+        &TreeViewRequest::new(id(2), Some(sosa(2))),
+        config,
+        |person| {
+            if [id(2), id(4)].contains(&person) {
+                tall
+            } else {
+                1.0
+            }
+        },
+    )
+    .unwrap();
+    check_invariants(&layout, &tree);
+    let (selected, partner) = (node_of(&layout, 2), node_of(&layout, 3));
+    let (grandfather, grandmother) = (node_of(&layout, 4), node_of(&layout, 5));
+    let child = node_of(&layout, 1);
+    assert_eq!((selected.rect.y, selected.rect.height), (0.0, tall));
+    assert_eq!(
+        (partner.rect.y, partner.rect.height),
+        (0.0, config.card.height)
+    );
+    assert_eq!(child.rect.height, config.card.height);
+    // The rows are as tall as their tallest card.
+    assert!((child.rect.y - (tall + config.generation_gap)).abs() < EPSILON);
+    assert!((grandfather.rect.y + config.generation_gap + tall).abs() < EPSILON);
+    assert_eq!(grandmother.rect.y, grandfather.rect.y);
+    // Each parent's line starts at the bottom of their own card, the
+    // horizontal line in the middle of the gap under the row.
+    let middle = tall + config.generation_gap / 2.0;
+    for parent in [selected, partner] {
+        let x = parent.rect.center_x();
+        assert!(
+            layout.segments().iter().any(|segment| segment.from
+                == Point::new(x, parent.rect.bottom())
+                && (segment.to.y - middle).abs() < EPSILON),
+            "{:?}",
+            parent.person
+        );
+    }
+    // The bottom of a tall card is found under the pointer; the same height
+    // beside a shorter card of the row is empty.
+    let low = tall - 5.0;
+    assert_eq!(
+        layout.node_at(Point::new(selected.rect.center_x(), low)),
+        layout.find(id(2))
+    );
+    assert_eq!(
+        layout.node_at(Point::new(partner.rect.center_x(), low)),
+        None
+    );
+    let strip = Rect::new(-1000.0, low, 2000.0, 1.0);
+    let found: Vec<NodeId> = layout.nodes_in(strip).collect();
+    assert!(found.contains(&layout.find(id(2)).unwrap()));
 }
 
 #[test]

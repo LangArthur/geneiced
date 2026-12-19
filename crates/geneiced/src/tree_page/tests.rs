@@ -1,8 +1,10 @@
 use geneiced_core::{
-    CardDisplay, CommandKind, EventKind, EventRef, History, KindInput, Language, ParentAges,
-    ParentSlot, Person, Sex, TreeViewSettings, WarningKind,
+    CardDisplay, CommandKind, EventKind, EventRef, History, KindInput, Language, LongNames,
+    ParentAges, ParentSlot, Person, Sex, TreeViewSettings, WarningKind,
 };
 use geneiced_layout::Point;
+
+use crate::measure::text_width;
 use iced::mouse;
 
 use super::*;
@@ -1891,10 +1893,8 @@ fn the_outside_list_is_searched_and_its_cards_link_to_the_tree() {
     // The gallery shows them as a card, with their first first name only;
     // a click opens their full card.
     let label = fixture.view.labels.get(outside).unwrap();
-    assert_eq!(
-        (label.last_name.as_str(), label.first_names.as_str()),
-        ("Ardal", "Rozenn")
-    );
+    assert_eq!(label.last_name, "Ardal");
+    assert_eq!(label.first_names, ["Rozenn"]);
     fixture.send(Message::OpenOutside(outside));
     assert!(shows(&fixture, "Rozenn Maela Ardal"));
     // The search leaves them out: their card closes.
@@ -2520,7 +2520,7 @@ impl Fixture {
         use iced::widget::canvas::Program;
         let view = &self.view;
         let persons = view.outside_persons(self.tree());
-        let grid = gallery::Grid::new(GALLERY_WIDTH, persons.len());
+        let grid = gallery::Grid::uniform(GALLERY_WIDTH, persons.len());
         let bounds =
             iced::Rectangle::new(iced::Point::ORIGIN, Size::new(GALLERY_WIDTH, grid.height()));
         let canvas = gallery::GalleryCanvas {
@@ -2556,7 +2556,7 @@ fn outside_persons_open_their_full_card_like_the_tree() {
     };
     // Listed by name: Mael first.
     assert_eq!(fixture.view.outside_persons(fixture.tree()), [mael, rozenn]);
-    let grid = gallery::Grid::new(GALLERY_WIDTH, 2);
+    let grid = gallery::Grid::uniform(GALLERY_WIDTH, 2);
     let mut state = gallery::GalleryState::default();
 
     // Hovered, Rozenn's card opens after the delay, without staying.
@@ -2664,7 +2664,7 @@ fn a_link_lists_the_outside_person_and_reveals_their_card() {
     assert_eq!(fixture.view.reveal, None);
     let listed = fixture.view.outside_persons(fixture.tree());
     let index = listed.iter().position(|person| *person == jakez).unwrap();
-    let summary = gallery::Grid::new(GALLERY_WIDTH, listed.len()).card(index);
+    let summary = gallery::Grid::uniform(GALLERY_WIDTH, listed.len()).card(index);
     assert!(summary.y + summary.height > 300.0);
     let offset = summary.y - gallery::TOP;
     assert_eq!(fixture.view.outside_offset, offset);
@@ -2698,63 +2698,131 @@ fn a_title_of_nobility_has_a_line_on_the_cards() {
 }
 
 #[test]
-fn the_cards_follow_the_display_settings() {
+fn the_full_card_and_the_form_can_hide_the_married_name() {
     let mut fixture = Fixture::new();
-    edit_elsewhere(
-        &mut fixture,
-        2,
-        Change::FirstNames("Odon Jakez Loeiz".into()),
-    );
-    let outside = fixture.document.new_person_id();
-    fixture.apply(&[Operation::InsertPerson(Person {
-        first_names: vec!["Rozenn".into(), "Maela".into()],
-        last_name: "Ardal".into(),
-        ..Person::new(outside)
-    })]);
-    // By default, the first of the first names and the married name field.
-    assert_eq!(fixture.view.labels.get(id(2)).unwrap().first_names, "Odon");
     fixture.open_card(2);
     assert!(shows(&fixture, "Married name"));
-
-    let display = CardDisplay {
+    let hidden = CardDisplay {
         married_name: false,
-        all_first_names: true,
+        ..CardDisplay::default()
     };
     fixture
         .view
-        .set_card_display(fixture.document.tree(), &fixture.localizer, display);
-    // The cards in view get every first name at once.
-    let texts = fixture.view.labels.get(id(2)).unwrap();
-    assert_eq!(texts.first_names, "Odon Jakez Loeiz");
-    assert_eq!(texts.last_name, "Valbrume");
-    // The full card still names the person in full, without the field.
-    assert!(shows(&fixture, "Odon Jakez Loeiz Valbrume"));
+        .set_card_display(fixture.document.tree(), &fixture.localizer, hidden);
+    assert!(shows(&fixture, "Odon Valbrume"));
     assert!(!shows(&fixture, "Married name"));
     assert!(fixture.escape());
-    // Nor does the person form show it.
     fixture.send(Message::AddParent(id(2)));
     assert!(shows(&fixture, "Last name (birth name)"));
     assert!(!shows(&fixture, "Married name"));
     fixture.send(Message::CloseDialog);
-    // The outside persons' cards too.
+    fixture.view.set_card_display(
+        fixture.document.tree(),
+        &fixture.localizer,
+        CardDisplay::default(),
+    );
+    fixture.send(Message::OpenCard(fixture.node_of(2)));
+    assert!(shows(&fixture, "Married name"));
+}
+
+#[test]
+fn every_first_name_is_shown_without_being_cut() {
+    const NAMES: &str = "Odon Jakez Loeiz Gwenaël Tugdual Maëlig";
+    let mut fixture = Fixture::new();
+    edit_elsewhere(&mut fixture, 2, Change::FirstNames(NAMES.into()));
+    let outside = fixture.document.new_person_id();
+    fixture.apply(&[Operation::InsertPerson(Person {
+        first_names: NAMES.split(' ').map(str::to_owned).collect(),
+        last_name: "Ardal".into(),
+        ..Person::new(outside)
+    })]);
+    let height = |fixture: &Fixture, person: i64| {
+        fixture
+            .layout()
+            .node(fixture.node_of(person))
+            .unwrap()
+            .rect
+            .height
+    };
+    // By default, the first of the first names, on cards of one height.
+    assert_eq!(
+        fixture.view.labels.get(id(2)).unwrap().first_names,
+        ["Odon"]
+    );
+    assert_eq!(height(&fixture, 2), metrics::CARD_HEIGHT);
+    fixture.open_card(2);
+
+    // Every first name, on as many lines as needed: the card grows.
+    let grow = CardDisplay {
+        all_first_names: true,
+        ..CardDisplay::default()
+    };
+    fixture
+        .view
+        .set_card_display(fixture.document.tree(), &fixture.localizer, grow);
+    let texts = fixture.view.labels.get(id(2)).unwrap();
+    assert!(texts.first_names.len() > 1, "{:?}", texts.first_names);
+    assert_eq!(texts.first_names.join(" "), NAMES);
+    for line in &texts.first_names {
+        let width = text_width(line, metrics::FIRST_NAMES_SIZE, iced::Font::DEFAULT);
+        assert!(width <= metrics::TEXT_WIDTH + 1.0, "{line}: {width}");
+    }
+    let tall = metrics::CARD_HEIGHT + texts.extra_height();
+    assert_eq!(height(&fixture, 2), tall);
+    // Only their card: the other parent keeps the usual height, and the
+    // row below starts under the tall card.
+    assert_eq!(height(&fixture, 3), metrics::CARD_HEIGHT);
+    let (father, root) = (fixture.node_of(2), fixture.node_of(1));
+    let gap = fixture.layout().node(root).unwrap().rect.y
+        - fixture.layout().node(father).unwrap().rect.bottom();
+    assert_eq!(gap, layout_config().generation_gap);
+    // The open full card stayed on its person.
+    assert_eq!(fixture.view.card.as_ref().unwrap().person, id(2));
+    // A shorter name gives the usual card back.
+    edit_elsewhere(&mut fixture, 2, Change::FirstNames("Odon".into()));
+    assert_eq!(height(&fixture, 2), metrics::CARD_HEIGHT);
+    edit_elsewhere(&mut fixture, 2, Change::FirstNames(NAMES.into()));
+    assert_eq!(height(&fixture, 2), tall);
+    // The outside persons' cards grow too, and their row with them.
     let _ = fixture
         .view
         .set_section(Section::Outside, &mut fixture.document, &fixture.localizer);
-    let texts = fixture.view.labels.get(outside).unwrap();
-    assert_eq!(texts.first_names, "Rozenn Maela");
+    assert_eq!(fixture.view.labels.prepared_height(outside), tall);
 
-    // Back to the first first name only, and the field.
+    // Or on one line in a smaller font: the cards keep their height.
+    let shrink = CardDisplay {
+        long_names: LongNames::ShrinkText,
+        ..grow
+    };
+    fixture
+        .view
+        .set_card_display(fixture.document.tree(), &fixture.localizer, shrink);
+    let texts = fixture.view.labels.get(outside).unwrap();
+    assert_eq!(texts.first_names, [NAMES]);
+    assert!(texts.first_names_size < metrics::FIRST_NAMES_SIZE);
+    let width = text_width(NAMES, texts.first_names_size, iced::Font::DEFAULT);
+    assert!(width <= metrics::TEXT_WIDTH, "{width}");
+    assert_eq!(
+        fixture.view.labels.prepared_height(outside),
+        metrics::CARD_HEIGHT
+    );
+    let _ = fixture
+        .view
+        .set_section(Section::Tree, &mut fixture.document, &fixture.localizer);
+    assert_eq!(height(&fixture, 2), metrics::CARD_HEIGHT);
+    let texts = fixture.view.labels.get(id(2)).unwrap();
+    assert_eq!(texts.first_names, [NAMES]);
+
+    // Back to the first first name.
     fixture.view.set_card_display(
         fixture.document.tree(),
         &fixture.localizer,
         CardDisplay::default(),
     );
     assert_eq!(
-        fixture.view.labels.get(outside).unwrap().first_names,
-        "Rozenn"
+        fixture.view.labels.get(id(2)).unwrap().first_names,
+        ["Odon"]
     );
-    fixture.send(Message::OpenOutside(outside));
-    assert!(shows(&fixture, "Married name"));
 }
 
 #[test]

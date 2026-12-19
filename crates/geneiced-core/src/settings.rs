@@ -54,6 +54,35 @@ impl ThemePreference {
     pub const ALL: [ThemePreference; 2] = [ThemePreference::Light, ThemePreference::Dark];
 }
 
+/// How a summary card showing every first name makes room for those too
+/// long for one line: they are never cut.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum LongNames {
+    /// The first names wrap onto as many lines as needed, and the card of
+    /// that person grows taller.
+    #[default]
+    GrowCard,
+    /// The card keeps its size, and the first names get a smaller font
+    /// until they fit on one line.
+    ShrinkText,
+}
+
+impl LongNames {
+    pub const ALL: [LongNames; 2] = [LongNames::GrowCard, LongNames::ShrinkText];
+
+    /// The value saved in the library.
+    pub fn code(self) -> &'static str {
+        match self {
+            LongNames::GrowCard => "grow_card",
+            LongNames::ShrinkText => "shrink_text",
+        }
+    }
+
+    pub fn from_code(code: &str) -> Option<LongNames> {
+        LongNames::ALL.into_iter().find(|mode| mode.code() == code)
+    }
+}
+
 /// What the cards of the persons show.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CardDisplay {
@@ -63,6 +92,16 @@ pub struct CardDisplay {
     /// Whether the summary cards (tree view and outside persons) show every
     /// first name, separated by spaces, rather than the first one only.
     pub all_first_names: bool,
+    /// How every first name fits on a summary card, when they are shown.
+    pub long_names: LongNames,
+}
+
+impl CardDisplay {
+    /// Whether some summary cards may be taller than the others: every first
+    /// name is shown, on as many lines as needed.
+    pub fn grows_cards(self) -> bool {
+        self.all_first_names && self.long_names == LongNames::GrowCard
+    }
 }
 
 impl Default for CardDisplay {
@@ -70,6 +109,7 @@ impl Default for CardDisplay {
         Self {
             married_name: true,
             all_first_names: false,
+            long_names: LongNames::default(),
         }
     }
 }
@@ -271,6 +311,26 @@ mod tests {
         let display = Settings::default().card_display;
         assert!(display.married_name);
         assert!(!display.all_first_names);
+        assert_eq!(display.long_names, LongNames::GrowCard);
+        assert!(!display.grows_cards());
+        let all = CardDisplay {
+            all_first_names: true,
+            ..display
+        };
+        assert!(all.grows_cards());
+        let shrunk = CardDisplay {
+            long_names: LongNames::ShrinkText,
+            ..all
+        };
+        assert!(!shrunk.grows_cards());
+    }
+
+    #[test]
+    fn long_names_codes_round_trip() {
+        for mode in LongNames::ALL {
+            assert_eq!(LongNames::from_code(mode.code()), Some(mode));
+        }
+        assert_eq!(LongNames::from_code("cut"), None);
     }
 
     #[test]

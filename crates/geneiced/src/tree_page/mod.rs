@@ -79,6 +79,9 @@ pub mod metrics {
     pub const NAME_Y: f32 = 14.0;
     pub const FIRST_NAMES_SIZE: f32 = 14.0;
     pub const FIRST_NAMES_Y: f32 = 35.0;
+    /// The distance between two lines of first names, on a card growing
+    /// taller to show every first name.
+    pub const FIRST_NAMES_LINE: f32 = 18.0;
     pub const DATE_SIZE: f32 = 12.0;
     pub const BIRTH_Y: f32 = 60.0;
     pub const DEATH_Y: f32 = 78.0;
@@ -661,7 +664,7 @@ impl TreeView {
             warnings: WarningIndex::new(tree, checks),
             duplicates: DuplicateIndex::new(tree),
             completeness: CompletenessIndex::new(tree, crate::clock::current_day()),
-            labels: Labels::default(),
+            labels: Labels::new(display),
             display,
             pictures: Pictures::new(),
             pictures_dir,
@@ -1408,6 +1411,8 @@ impl TreeView {
         localizer: &Localizer,
     ) {
         self.index.apply(operations);
+        // Cards growing taller for their first names change the layout.
+        let heights_changed = self.labels.heights_changed(operations);
         self.labels.invalidate(operations);
         if !operations.is_empty() {
             // Names, dates, sexes and marks are drawn in the cached cells.
@@ -1469,17 +1474,13 @@ impl TreeView {
                 self.selection.sosa = smallest_number(tree, person);
             }
             self.update_history(tree);
-            let card_sosa = self.card.as_ref().and_then(|card| {
-                self.chart()
-                    .and_then(|chart| chart.sosa(card.anchor.node()?))
-                    .cloned()
-            });
-            self.rebuild(tree);
-            self.reattach_card(card_sosa);
+            self.relayout(tree);
             if removed {
                 self.animation = None;
                 self.camera = Camera::new(self.selected_center(), self.camera.zoom());
             }
+        } else if heights_changed && self.mode == ViewMode::Tree {
+            self.relayout(tree);
         }
         if let Some(card) = &mut self.card {
             match PersonRecord::of(tree, card.person) {
@@ -1516,12 +1517,32 @@ impl TreeView {
         localizer: &Localizer,
         display: CardDisplay,
     ) {
-        let names_changed = display.all_first_names != self.display.all_first_names;
         self.display = display;
-        if names_changed {
-            self.labels.clear();
-            self.prepare_labels(tree, localizer);
+        if self.labels.set_display(display) && self.mode == ViewMode::Tree {
+            self.relayout(tree);
         }
+        self.prepare_labels(tree, localizer);
+    }
+
+    /// The places of the cards of `persons` in the outside persons gallery,
+    /// `width` wide, once their texts are prepared.
+    fn gallery_grid(&self, width: f32, persons: &[PersonId]) -> gallery::Grid {
+        let heights = persons
+            .iter()
+            .map(|person| self.labels.prepared_height(*person))
+            .collect();
+        gallery::Grid::new(width, heights)
+    }
+
+    /// Builds the layout again, the full card staying on its person.
+    fn relayout(&mut self, tree: &FamilyTree) {
+        let card_sosa = self.card.as_ref().and_then(|card| {
+            self.chart()
+                .and_then(|chart| chart.sosa(card.anchor.node()?))
+                .cloned()
+        });
+        self.rebuild(tree);
+        self.reattach_card(card_sosa);
     }
 
     /// Texts depend on the language.
@@ -1621,7 +1642,12 @@ impl TreeView {
         self.fan = None;
         self.fan_cache.clear();
         match self.mode {
-            ViewMode::Tree => self.layout = TreeLayout::build(tree, &request, layout_config()),
+            ViewMode::Tree => {
+                self.layout =
+                    TreeLayout::build_with_heights(tree, &request, layout_config(), |person| {
+                        self.labels.card_height(tree, person)
+                    });
+            }
             ViewMode::Fan => self.fan = FanLayout::build(tree, &request, FanChartConfig::default()),
         }
         if self.chart().is_none() {
@@ -1857,7 +1883,7 @@ impl TreeView {
         ) else {
             return Task::none();
         };
-        let card = gallery::Grid::new(view.width, listed.len()).card(index);
+        let card = self.gallery_grid(view.width, &listed).card(index);
         // In view: under the floating search field, above the bottom.
         if card.y >= self.outside_offset + view::SEARCH_REACH
             && card.y + card.height <= self.outside_offset + view.height
@@ -2271,13 +2297,8 @@ impl TreeView {
     fn prepare_labels(&mut self, tree: &FamilyTree, localizer: &Localizer) {
         if self.section == Section::Outside {
             let persons = self.outside_persons(tree);
-            self.labels.prepare(
-                persons,
-                tree,
-                localizer,
-                &self.pictures_dir,
-                self.display.all_first_names,
-            );
+            self.labels
+                .prepare(persons, tree, localizer, &self.pictures_dir);
             return;
         }
         let (Some(layout), Some(viewport)) = (&self.layout, self.viewport) else {
@@ -2295,13 +2316,8 @@ impl TreeView {
             .nodes_in(visible)
             .filter_map(|id| layout.node(id))
             .map(|node| node.person);
-        self.labels.prepare(
-            persons,
-            tree,
-            localizer,
-            &self.pictures_dir,
-            self.display.all_first_names,
-        );
+        self.labels
+            .prepare(persons, tree, localizer, &self.pictures_dir);
     }
 }
 

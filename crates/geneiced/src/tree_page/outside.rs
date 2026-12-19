@@ -10,7 +10,7 @@ use geneiced_i18n::{Localizer, msg};
 use iced::widget::{button, canvas, container, responsive, scrollable, stack, text};
 use iced::{Alignment, Element, Length, Padding, Point, Rectangle, Size};
 
-use super::gallery::{self, GalleryCanvas, Grid};
+use super::gallery::{self, GalleryCanvas};
 use super::view::{context_menu, full_card_beside, search_field};
 use super::{Anchor, Message, Section, TreeView};
 use crate::floating::{CONTROL_MARGIN, icon_button, on_primary, placed};
@@ -86,12 +86,13 @@ fn gallery<'a>(
     persons: Vec<PersonId>,
     size: Size,
 ) -> Element<'a, Message> {
-    let grid = Grid::new(size.width, persons.len());
+    let grid = page.gallery_grid(size.width, &persons);
+    let height = grid.height();
     // The offset reported by the scrollable may be past its end once the
     // gallery shrank.
     let offset = page
         .outside_offset
-        .clamp(0.0, (grid.height() - size.height).max(0.0));
+        .clamp(0.0, (height - size.height).max(0.0));
     let open = page
         .card
         .as_ref()
@@ -121,7 +122,7 @@ fn gallery<'a>(
         open: open.map(|card| card.person),
     })
     .width(Length::Fill)
-    .height(Length::Fixed(grid.height()));
+    .height(Length::Fixed(height));
     let scrolled = scrollable(cards)
         .id(GALLERY)
         .on_scroll(|viewport| Message::OutsideScrolled(viewport.absolute_offset().y))

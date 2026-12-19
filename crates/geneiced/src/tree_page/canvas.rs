@@ -29,6 +29,8 @@ pub(super) const TEXT_MIN_ZOOM: f32 = 0.45;
 pub(super) const NAME_MIN_ZOOM: f32 = 0.3;
 /// Below this zoom, cards are plain blocks.
 const DETAIL_MIN_ZOOM: f32 = 0.2;
+/// Height of a line of text, relative to its font size (iced's default).
+const LINE_HEIGHT: f32 = 1.3;
 /// Zoom factor of one wheel notch.
 const WHEEL_STEP: f32 = 1.2;
 /// Pixels of a high-precision scroll counted as one notch.
@@ -425,8 +427,9 @@ pub(super) fn draw_card_marks(
     }
 }
 
-/// The texts of a summary card: last name, first name, the title of
-/// nobility when known, birth and death.
+/// The texts of a summary card: last name, first names (on several lines
+/// when the card grew for them), the title of nobility when known, birth
+/// and death.
 pub(super) fn draw_card_texts(
     frame: &mut Frame,
     card: Rectangle,
@@ -436,7 +439,7 @@ pub(super) fn draw_card_texts(
 ) {
     let x = card.x + metrics::TEXT_X * zoom;
     let titled = texts.title.is_some();
-    let (name_y, first_names_y, birth_y, death_y) = if titled {
+    let (name_y, first_names_y, mut birth_y, mut death_y) = if titled {
         (
             metrics::TITLED_NAME_Y,
             metrics::TITLED_FIRST_NAMES_Y,
@@ -451,13 +454,29 @@ pub(super) fn draw_card_texts(
             metrics::DEATH_Y,
         )
     };
+    // The lines under the first names move down when they take several.
+    let extra = texts.extra_height();
+    birth_y += extra;
+    death_y += extra;
     let title = texts.title.as_ref().map(|title| {
         (
             title,
-            metrics::TITLE_Y,
+            metrics::TITLE_Y + extra,
             metrics::TITLE_SIZE,
             Font::DEFAULT,
             colors.muted,
+        )
+    });
+    // First names in a smaller font stay centred on their line.
+    let size = texts.first_names_size;
+    let shrunk = (metrics::FIRST_NAMES_SIZE - size) * LINE_HEIGHT / 2.0;
+    let first_names = texts.first_names.iter().enumerate().map(|(index, line)| {
+        (
+            line,
+            first_names_y + shrunk + index as f32 * metrics::FIRST_NAMES_LINE,
+            size,
+            Font::DEFAULT,
+            colors.text,
         )
     });
     let lines = [
@@ -466,13 +485,6 @@ pub(super) fn draw_card_texts(
             name_y,
             metrics::NAME_SIZE,
             BOLD,
-            colors.text,
-        )),
-        Some((
-            &texts.first_names,
-            first_names_y,
-            metrics::FIRST_NAMES_SIZE,
-            Font::DEFAULT,
             colors.text,
         )),
         title,
@@ -491,7 +503,7 @@ pub(super) fn draw_card_texts(
             colors.muted,
         )),
     ];
-    for (content, y, size, font, color) in lines.into_iter().flatten() {
+    for (content, y, size, font, color) in lines.into_iter().flatten().chain(first_names) {
         frame.fill_text(Text {
             content: content.clone(),
             position: Point::new(x, card.y + y * zoom),

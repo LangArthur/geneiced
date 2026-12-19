@@ -2,10 +2,12 @@
 //! data warnings and the update check. Every change is applied and saved at
 //! once.
 
-use geneiced_core::{Language, ParentAges, Settings, ThemePreference, WarningKind, WarningKinds};
+use geneiced_core::{
+    Language, LongNames, ParentAges, Settings, ThemePreference, WarningKind, WarningKinds,
+};
 use geneiced_i18n::{MessageId, msg};
 use iced::widget::{button, column, radio, row, space, text, text_input};
-use iced::{Element, Length};
+use iced::{Element, Length, Padding};
 
 use crate::app::{App, Message};
 use crate::check::check;
@@ -13,6 +15,8 @@ use crate::modal::{self, Height};
 use crate::theme;
 
 const WIDTH: f32 = 680.0;
+/// The choice of how every first name fits, set in under its tick.
+const LONG_NAMES_INDENT: f32 = 28.0;
 
 /// The settings dialog.
 pub fn view(app: &App) -> Element<'_, Message> {
@@ -55,7 +59,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
         .spacing(6)
     };
     let display = settings.card_display;
-    let cards = column![
+    let mut cards = column![
         option(
             msg::SETTINGS_SHOW_MARRIED_NAME,
             msg::SETTINGS_SHOW_MARRIED_NAME_HELP,
@@ -70,6 +74,32 @@ pub fn view(app: &App) -> Element<'_, Message> {
         ),
     ]
     .spacing(12);
+    // How every first name fits, under its tick, while it is ticked.
+    if display.all_first_names {
+        let modes = LongNames::ALL
+            .into_iter()
+            .fold(row![].spacing(24), |row, mode| {
+                let label = match mode {
+                    LongNames::GrowCard => l.text(msg::SETTINGS_LONG_NAMES_GROW),
+                    LongNames::ShrinkText => l.text(msg::SETTINGS_LONG_NAMES_SHRINK),
+                };
+                row.push(
+                    radio(
+                        label,
+                        mode,
+                        Some(display.long_names),
+                        Message::LongNamesSelected,
+                    )
+                    .size(16)
+                    .text_size(14),
+                )
+            });
+        cards = cards.push(
+            column![text(l.text(msg::SETTINGS_LONG_NAMES)).size(14), modes]
+                .spacing(8)
+                .padding(Padding::ZERO.left(LONG_NAMES_INDENT)),
+        );
+    }
 
     let range = Settings::UNDO_HISTORY_SIZE_RANGE;
     let undo = column![

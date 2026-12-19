@@ -31,64 +31,98 @@ pub const COLUMN_GAP: f32 = 16.0;
 /// the check across the bottom edge of the card above must not meet.
 pub const ROW_GAP: f32 = 28.0;
 
-/// The places of `count` cards in rows as wide as the gallery.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// The places of the cards in rows as wide as the gallery, each row as
+/// tall as its tallest card (a card grows to show every first name).
+#[derive(Debug, Clone, PartialEq)]
 pub struct Grid {
     columns: usize,
-    count: usize,
+    /// The height of each card, in the order of the grid.
+    heights: Vec<f32>,
+    /// The top of each row, and its height.
+    rows: Vec<(f32, f32)>,
 }
 
 impl Grid {
-    /// The grid of `count` cards in a gallery `width` wide: as many cards
-    /// per row as fit, at least one.
-    pub fn new(width: f32, count: usize) -> Self {
+    /// The grid of cards of `heights` in a gallery `width` wide: as many
+    /// cards per row as fit, at least one.
+    pub fn new(width: f32, heights: Vec<f32>) -> Self {
         let room = width - 2.0 * PADDING + COLUMN_GAP;
         let columns = (room / (metrics::CARD_WIDTH + COLUMN_GAP)).floor();
+        let columns = if columns >= 1.0 { columns as usize } else { 1 };
+        let mut rows = Vec::with_capacity(heights.len().div_ceil(columns));
+        let mut top = TOP;
+        for row in heights.chunks(columns) {
+            let height = row.iter().copied().fold(metrics::CARD_HEIGHT, f32::max);
+            rows.push((top, height));
+            top += height + ROW_GAP;
+        }
         Self {
-            columns: if columns >= 1.0 { columns as usize } else { 1 },
-            count,
+            columns,
+            heights,
+            rows,
         }
     }
 
-    fn rows(self) -> usize {
-        self.count.div_ceil(self.columns)
+    /// The grid of `count` cards of the usual height.
+    #[cfg(test)]
+    pub fn uniform(width: f32, count: usize) -> Self {
+        Self::new(width, vec![metrics::CARD_HEIGHT; count])
     }
 
     /// Height of the canvas holding every card.
-    pub fn height(self) -> f32 {
-        match self.rows() {
-            0 => 0.0,
-            rows => {
-                let rows = rows as f32;
-                TOP + PADDING + rows * metrics::CARD_HEIGHT + (rows - 1.0) * ROW_GAP
+    pub fn height(&self) -> f32 {
+        self.rows
+            .last()
+            .map_or(0.0, |(top, height)| top + height + PADDING)
+    }
+
+    /// The top of `row`, past the last row as if more cards followed.
+    fn row_top(&self, row: usize) -> f32 {
+        match self.rows.get(row) {
+            Some((top, _)) => *top,
+            None => {
+                let next = self
+                    .rows
+                    .last()
+                    .map_or(TOP, |(top, height)| top + height + ROW_GAP);
+                next + (row - self.rows.len()) as f32 * (metrics::CARD_HEIGHT + ROW_GAP)
             }
         }
     }
 
     /// The card at `index`, in the canvas's coordinates.
-    pub fn card(self, index: usize) -> Rectangle {
+    pub fn card(&self, index: usize) -> Rectangle {
         let (row, column) = (index / self.columns, index % self.columns);
         Rectangle::new(
             Point::new(
                 PADDING + column as f32 * (metrics::CARD_WIDTH + COLUMN_GAP),
-                TOP + row as f32 * (metrics::CARD_HEIGHT + ROW_GAP),
+                self.row_top(row),
             ),
-            Size::new(metrics::CARD_WIDTH, metrics::CARD_HEIGHT),
+            Size::new(
+                metrics::CARD_WIDTH,
+                self.heights
+                    .get(index)
+                    .copied()
+                    .unwrap_or(metrics::CARD_HEIGHT),
+            ),
         )
     }
 
     /// The index of the card under `position`, in the canvas's
     /// coordinates.
-    pub fn index_at(self, position: Point) -> Option<usize> {
+    pub fn index_at(&self, position: Point) -> Option<usize> {
         let x = position.x - PADDING;
-        let y = position.y - TOP;
-        if x < 0.0 || y < 0.0 {
+        if x < 0.0 || position.y < TOP {
             return None;
         }
         let column = (x / (metrics::CARD_WIDTH + COLUMN_GAP)).floor() as usize;
-        let row = (y / (metrics::CARD_HEIGHT + ROW_GAP)).floor() as usize;
+        // The last row starting above the position.
+        let row = self
+            .rows
+            .partition_point(|(top, _)| *top <= position.y)
+            .checked_sub(1)?;
         let index = row * self.columns + column;
-        (column < self.columns && index < self.count && self.card(index).contains(position))
+        (column < self.columns && index < self.heights.len() && self.card(index).contains(position))
             .then_some(index)
     }
 }
@@ -267,11 +301,11 @@ mod tests {
     #[test]
     fn cards_fill_rows_as_wide_as_the_gallery() {
         // Room for three cards: 2 × 16 + 3 × 248 + 2 × 16 = 808.
-        let grid = Grid::new(808.0, 7);
+        let grid = Grid::uniform(808.0, 7);
         assert_eq!(grid.columns, 3);
-        assert_eq!(Grid::new(807.0, 7).columns, 2);
+        assert_eq!(Grid::uniform(807.0, 7).columns, 2);
         // Never fewer than one card per row.
-        assert_eq!(Grid::new(100.0, 7).columns, 1);
+        assert_eq!(Grid::uniform(100.0, 7).columns, 1);
 
         let fourth = grid.card(3);
         assert_eq!(fourth.position(), Point::new(PADDING, TOP + 104.0 + 28.0));
@@ -281,12 +315,36 @@ mod tests {
         assert_eq!(grid.card(0).y, TOP);
         assert!(grid.card(0).y > SEARCH_REACH);
         assert_eq!(grid.height(), TOP + PADDING + 3.0 * 104.0 + 2.0 * 28.0);
-        assert_eq!(Grid::new(808.0, 0).height(), 0.0);
+        assert_eq!(Grid::uniform(808.0, 0).height(), 0.0);
+    }
+
+    #[test]
+    fn a_row_is_as_tall_as_its_tallest_card() {
+        let tall = 104.0 + 36.0;
+        let heights = vec![104.0, tall, 104.0, 104.0, 104.0];
+        let grid = Grid::new(808.0, heights);
+        assert_eq!(grid.card(1).height, tall);
+        assert_eq!(grid.card(0).height, 104.0);
+        // The second row starts under the tall card.
+        assert_eq!(grid.card(3).y, TOP + tall + ROW_GAP);
+        assert_eq!(grid.height(), TOP + tall + ROW_GAP + 104.0 + PADDING);
+        // The bottom of the tall card is found; under the shorter one
+        // beside it, nothing.
+        let low = TOP + tall - 5.0;
+        assert_eq!(
+            grid.index_at(Point::new(grid.card(1).center_x(), low)),
+            Some(1)
+        );
+        assert_eq!(
+            grid.index_at(Point::new(grid.card(0).center_x(), low)),
+            None
+        );
+        assert_eq!(grid.index_at(grid.card(4).center()), Some(4));
     }
 
     #[test]
     fn the_card_under_the_pointer_is_found() {
-        let grid = Grid::new(808.0, 7);
+        let grid = Grid::uniform(808.0, 7);
         for index in 0..7 {
             let card = grid.card(index);
             assert_eq!(grid.index_at(card.center()), Some(index));

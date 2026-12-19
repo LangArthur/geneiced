@@ -4,8 +4,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use geneiced_core::{
-    Applied, CardDisplay, Document, Language, ParentAges, PersonId, Settings, ThemePreference,
-    TreeSettings, WarningKind, WarningKinds,
+    Applied, CardDisplay, Document, Language, LongNames, ParentAges, PersonId, Settings,
+    ThemePreference, TreeSettings, WarningKind, WarningKinds,
 };
 use geneiced_i18n::{Arg, Localizer, MessageId, msg};
 use geneiced_storage::{
@@ -277,6 +277,8 @@ pub enum Message {
     /// The summary cards were set to show every first name (`true`) or the
     /// first one only.
     AllFirstNamesToggled(bool),
+    /// How every first name fits on a summary card was chosen.
+    LongNamesSelected(LongNames),
     UndoHistorySizeChanged(String),
     /// The youngest (`false`) or oldest (`true`) parent age was typed.
     ParentAgeChanged {
@@ -957,6 +959,13 @@ impl App {
             Message::AllFirstNamesToggled(shown) => {
                 let display = CardDisplay {
                     all_first_names: shown,
+                    ..self.settings.card_display
+                };
+                self.set_card_display(display)
+            }
+            Message::LongNamesSelected(long_names) => {
+                let display = CardDisplay {
+                    long_names,
                     ..self.settings.card_display
                 };
                 self.set_card_display(display)
@@ -2508,6 +2517,7 @@ mod tests {
         let chosen = CardDisplay {
             married_name: false,
             all_first_names: true,
+            ..CardDisplay::default()
         };
         assert_eq!(app.settings().card_display, chosen);
         // The cards of the open tree follow.
@@ -2521,6 +2531,17 @@ mod tests {
             messages.as_slice(),
             [Message::MarriedNameToggled(true)]
         ));
+        // With every first name, how they fit is chosen too (radio labels
+        // cannot be found by text): the card grows by default.
+        let choice = "When the first names do not fit on one line:";
+        assert!(shows(&app, choice));
+        let _ = app.update(Message::LongNamesSelected(LongNames::ShrinkText));
+        assert_eq!(
+            app.settings().card_display.long_names,
+            LongNames::ShrinkText
+        );
+        let _ = app.update(Message::AllFirstNamesToggled(false));
+        assert!(!shows(&app, choice));
     }
 
     #[test]

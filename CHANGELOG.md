@@ -32,9 +32,12 @@ navigation bar.
   the tools of this page has been reorganized and reworked.
 - **Titles of nobility** are shown on the cards, under the first name, and in
   the fan chart cells that have room for them.
-- **Cards settings**: the married name field of a person's details can be
-  hidden, and the cards of the family tree and of the outside persons can show
-  every first name instead of the first one only.
+- **Cards settings**: several apperance changes:
+- the married name field of a person's details can be
+  hidden from the full cards
+- A card can show every first name instead of the first one only. A field in
+the settings allow to change the way it is rendered for persons with a lot / long
+first names.
 - **Family tree page rework**: reorganised the differents buttons and tools of
 the family tree and move them to harmonize the interface. Fit to screen is now
 an icon.

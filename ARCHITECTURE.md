@@ -221,7 +221,7 @@ A dialog opened from the File menu, available whether or not a tree is open. Eve
 
 - Language: English or French.
 - Theme: light or dark. Defaults to the operating system's theme when it can be detected, otherwise light.
-- Cards: show the married name field in the full card and the person form (ticked by default; a married name already recorded is kept when hidden), and show every first name on the summary cards (unticked by default: the first one only).
+- Cards: show the married name field in the full card and the person form (ticked by default; a married name already recorded is kept when hidden), and show every first name on the summary cards (unticked by default: the first one only). While every first name is shown, a choice says how those too long for one line fit: a taller card (the default) or a smaller text.
 - Undo history size (default 20).
 - Warnings: a tick per kind of data warning (see [Data quality](#data-quality)), all ticked by default, with buttons ticking or unticking them all, then the ages of parents: the youngest (default 10) and oldest (default 80) ages a parent is expected to have at the birth of their child.
 - Updates: check for a new version when Geneiced starts (on by default; see [Update check](#update-check)).
@@ -268,7 +268,7 @@ The page has no toolbar: the tree view and the fan chart take all its space, and
 
 Each person in the tree is shown as a summary card with:
 
-- name: the last name, then the first of the first names, or all of them separated by spaces when the settings ask for it;
+- name: the last name, then the first of the first names, or all of them separated by spaces when the settings ask for it. All the first names are never cut: as chosen in the settings, they wrap onto as many lines as needed and the card grows taller, or they get a smaller font until they fit on one line;
 - the title of nobility, when known, on a small muted line under the first names;
 - picture (the person's own, or the default picture for their sex);
 - birth date and death date ("Unknown" when missing);
