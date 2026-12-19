@@ -477,7 +477,6 @@ pub mod msg {
         OUTSIDE_NEW => "outside-new",
         OUTSIDE_EMPTY => "outside-empty",
         OUTSIDE_NO_MATCH => "outside-no-match",
-        OUTSIDE_HELP => "outside-help",
         PARENT_FORM_COPY => "parent-form-copy",
         PARENT_FORM_COPY_HELP => "parent-form-copy-help",
         PARENT_FORM_COPY_PLACEHOLDER => "parent-form-copy-placeholder",

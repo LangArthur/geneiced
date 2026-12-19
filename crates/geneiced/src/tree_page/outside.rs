@@ -87,16 +87,14 @@ fn body<'a>(page: &'a TreeView, tree: &'a FamilyTree, l: &'a Localizer) -> Eleme
             .padding(PANEL_PADDING)
             .into();
     }
-    let help = container(text(l.text(msg::OUTSIDE_HELP)).size(13).style(theme::muted))
-        .padding(iced::Padding {
-            top: PANEL_PADDING / 2.0,
-            right: PANEL_PADDING,
-            bottom: 0.0,
-            left: PANEL_PADDING,
-        })
-        .width(Length::Fill);
-    let gallery = responsive(move |size| gallery(page, tree, l, persons.clone(), size));
-    column![help, gallery].into()
+    column![responsive(move |size| gallery(
+        page,
+        tree,
+        l,
+        persons.clone(),
+        size
+    ))]
+    .into()
 }
 
 /// The cards of `persons` in a gallery of `size`, with the full card and
