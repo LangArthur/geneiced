@@ -226,7 +226,17 @@ pub fn floating(theme: &Theme) -> container::Style {
     }
 }
 
-/// Menu bar and navigation bar.
+/// The menu bar: one shade further from the page than the navigation bar.
+pub fn menu_bar(theme: &Theme) -> container::Style {
+    let palette = theme.extended_palette();
+    container::Style {
+        background: Some(palette.background.neutral.color.into()),
+        text_color: Some(palette.background.neutral.text),
+        ..container::Style::default()
+    }
+}
+
+/// Navigation bar, toolbars of the pages and the converter band.
 pub fn bar(theme: &Theme) -> container::Style {
     let palette = theme.extended_palette();
     container::Style {
@@ -630,20 +640,60 @@ pub fn list_entry(highlighted: bool) -> impl Fn(&Theme, button::Status) -> butto
     }
 }
 
-/// Buttons of the menu bar: plain text on the bar, highlighted under the
-/// pointer and while `open` (their menu is open).
+/// Buttons drawn on a panel: outlined in the panel's tones, filled under the
+/// pointer, faded when disabled.
+pub fn outlined(theme: &Theme, status: button::Status) -> button::Style {
+    let palette = theme.extended_palette();
+    let (background, text_color, border) = match status {
+        button::Status::Active => (
+            None,
+            palette.background.weak.text,
+            palette.background.stronger.color,
+        ),
+        button::Status::Hovered | button::Status::Pressed => (
+            Some(palette.background.neutral.color.into()),
+            palette.background.neutral.text,
+            palette.background.stronger.color,
+        ),
+        button::Status::Disabled => (None, disabled_text(theme), palette.background.neutral.color),
+    };
+    button::Style {
+        background,
+        text_color,
+        border: Border {
+            color: border,
+            width: 1.0,
+            radius: 4.0.into(),
+        },
+        ..button::Style::default()
+    }
+}
+
+/// Text and icons of an [`outlined`] button on a panel.
+pub fn panel_text(theme: &Theme) -> Color {
+    theme.extended_palette().background.weak.text
+}
+
+/// Text and icons of a disabled [`outlined`] button.
+pub fn disabled_text(theme: &Theme) -> Color {
+    theme.extended_palette().background.strong.color
+}
+
+/// Buttons of the menu bar: plain text on the bar, highlighted in the tone
+/// of the navigation bar under the pointer and while `open` (their menu is
+/// open).
 pub fn menu_title(open: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |theme, status| {
         let palette = theme.extended_palette();
         let highlighted =
             open || matches!(status, button::Status::Hovered | button::Status::Pressed);
         let (background, text_color) = match status {
-            button::Status::Disabled => (None, palette.background.strong.color),
+            button::Status::Disabled => (None, palette.background.stronger.color),
             _ if highlighted => (
-                Some(palette.background.neutral.color.into()),
-                palette.background.neutral.text,
+                Some(palette.background.weaker.color.into()),
+                palette.background.weaker.text,
             ),
-            _ => (None, palette.background.weaker.text),
+            _ => (None, palette.background.neutral.text),
         };
         button::Style {
             background,
@@ -749,6 +799,57 @@ mod tests {
             let weaker = extended.background.weaker;
             assert!(contrast(weak.color, weak.text) >= 4.5, "{theme} panels");
             assert!(contrast(weaker.color, weaker.text) >= 4.5, "{theme} bars");
+        }
+    }
+
+    #[test]
+    fn the_menu_bar_stands_apart_from_the_navigation_bar() {
+        let color = |background: Option<iced::Background>| match background {
+            Some(iced::Background::Color(color)) => color,
+            other => panic!("not a plain colour: {other:?}"),
+        };
+        for preference in ThemePreference::ALL {
+            let theme = theme(preference);
+            let menu_bar = color(menu_bar(&theme).background);
+            let navigation = color(bar(&theme).background);
+            let page = theme.extended_palette().background.base.color;
+            // Further from the page than the navigation bar, in both themes.
+            let distance = |surface: Color| (luminance(surface) - luminance(page)).abs();
+            assert!(distance(menu_bar) > distance(navigation), "{preference:?}");
+
+            let title = menu_title(false)(&theme, button::Status::Active);
+            let ratio = contrast(menu_bar, title.text_color);
+            assert!(ratio >= 4.5, "{preference:?} titles: contrast {ratio:.2}");
+            // Highlighted in the tone of the navigation bar.
+            let open = menu_title(true)(&theme, button::Status::Active);
+            let highlight = color(open.background);
+            assert_eq!(highlight, navigation, "{preference:?}");
+            let ratio = contrast(highlight, open.text_color);
+            assert!(ratio >= 4.5, "{preference:?} open: contrast {ratio:.2}");
+        }
+    }
+
+    #[test]
+    fn outlined_buttons_are_readable_on_panels() {
+        for preference in ThemePreference::ALL {
+            let theme = theme(preference);
+            let panel = theme.extended_palette().background.weak.color;
+            let active = outlined(&theme, button::Status::Active);
+            let ratio = contrast(panel, active.text_color);
+            assert!(ratio >= 4.5, "{preference:?} text: contrast {ratio:.2}");
+            // WCAG asks 3:1 for the boundary of a control.
+            let ratio = contrast(panel, active.border.color);
+            assert!(ratio >= 3.0, "{preference:?} border: contrast {ratio:.2}");
+            let hovered = outlined(&theme, button::Status::Hovered);
+            let fill = match hovered.background {
+                Some(iced::Background::Color(color)) => color,
+                other => panic!("not a plain colour: {other:?}"),
+            };
+            let ratio = contrast(fill, hovered.text_color);
+            assert!(ratio >= 4.5, "{preference:?} hovered: contrast {ratio:.2}");
+            // Disabled buttons look faded, not like the others.
+            let disabled = outlined(&theme, button::Status::Disabled);
+            assert!(contrast(panel, disabled.text_color) < contrast(panel, active.text_color));
         }
     }
 

@@ -18,6 +18,11 @@ const LINK: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 
 /// The two chain links apart, with marks across the gap.
 const UNLINK: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round"><g transform="rotate(-45 12 12)"><rect x="1.5" y="8" width="9" height="8" rx="4"/><rect x="13.5" y="8" width="9" height="8" rx="4"/><path d="M12 3.5v2.5M12 18v2.5"/></g></svg>"#;
 
+/// A house, for going back to the root person.
+const HOME: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11l9-7 9 7M5.5 9.5V20h13V9.5M10 20v-5.5h4V20"/></svg>"#;
+/// An arrow turning back to the left, for going back to the person
+/// selected before.
+const PREVIOUS: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14L4 9l5-5M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg>"#;
 /// Two parents joined above their child.
 const TREE_VIEW: &[u8] = include_bytes!("../assets/tree-view.svg");
 /// A half fan of cells in rings around a disc.
@@ -56,6 +61,19 @@ pub fn close<'a>(color: fn(&Theme) -> Color) -> Svg<'a> {
 /// The arrow of a menu entry opening a submenu.
 pub fn chevron_right<'a>(color: fn(&Theme) -> Color) -> Svg<'a> {
     icon(CHEVRON_RIGHT, 14.0, color)
+}
+
+/// Side of the icons of text buttons.
+pub const BUTTON_ICON_SIZE: f32 = 16.0;
+
+/// Selects the root person again.
+pub fn home<'a>(color: fn(&Theme) -> Color) -> Svg<'a> {
+    icon(HOME, BUTTON_ICON_SIZE, color)
+}
+
+/// Selects the person selected before.
+pub fn previous<'a>(color: fn(&Theme) -> Color) -> Svg<'a> {
+    icon(PREVIOUS, BUTTON_ICON_SIZE, color)
 }
 
 /// The tree view of the family tree page.

@@ -2401,6 +2401,42 @@ mod tests {
     }
 
     #[test]
+    fn notifications_are_at_the_bottom_centre_of_the_page_area() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut app, _) = start(dir.path());
+        let _ = app.update(Message::UpdateChecked(Ok(Some(Version::new(9, 0, 0)))));
+        app.notify(ToastKind::Info, "A short notification".to_owned());
+        let announcement = format!(
+            "Geneiced 9.0.0 is available. You are using version {}.",
+            geneiced_update::CURRENT
+        );
+        // The size of the simulator's window.
+        let screen = window::Settings::default().size;
+        // Where the texts start: inside the column centred in the area right
+        // of the navigation bar, or in the window without it.
+        let check = |app: &App, area_left: f32| {
+            let mut ui = simulator(view(app));
+            let update = ui.find(announcement.as_str()).unwrap().bounds();
+            let toast = ui.find("A short notification").unwrap().bounds();
+            let left =
+                area_left + (screen.width - area_left - crate::view::NOTIFICATION_WIDTH) / 2.0;
+            assert!(update.x > left && update.x < left + 20.0, "{update:?}");
+            assert!((toast.x - update.x).abs() < 0.5, "{toast:?}");
+            // The announcement first, the notification under it, at the
+            // bottom.
+            assert!(toast.y > update.y + update.height);
+            let bottom = screen.height - crate::view::NOTIFICATION_MARGIN;
+            let gap = bottom - (toast.y + toast.height);
+            assert!(gap > 0.0 && gap < 30.0, "{toast:?}");
+        };
+
+        assert!(app.nav_open());
+        check(&app, crate::view::NAV_WIDTH);
+        let _ = app.update(Message::ToggleNavigation);
+        check(&app, 0.0);
+    }
+
+    #[test]
     fn the_update_check_can_be_turned_off() {
         let dir = tempfile::tempdir().unwrap();
         let (mut app, _) = start(dir.path());

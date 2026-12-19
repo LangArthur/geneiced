@@ -5,7 +5,7 @@ use geneiced_storage::TreeState as StoredTreeState;
 use iced::widget::{
     Column, button, center, column, container, row, scrollable, space, stack, text,
 };
-use iced::{Alignment, Element, Length, Theme};
+use iced::{Alignment, Element, Length, Padding, Theme};
 
 use crate::app::{App, Dialog, Message, Page, TreeState};
 use crate::band::Band;
@@ -17,15 +17,20 @@ use crate::modal::{self, Height};
 use crate::theme;
 use crate::toast::ToastKind;
 
-const NAV_WIDTH: f32 = 230.0;
+/// Width of the navigation bar, on the left of the pages.
+pub const NAV_WIDTH: f32 = 230.0;
 /// Trees shown in the open dialog before its list scrolls.
 const TREE_LIST_VISIBLE: usize = 7;
 const TREE_LIST_HEIGHT: f32 = 420.0;
 const OPEN_TREE_WIDTH: f32 = 480.0;
+/// Width of the notifications, at the bottom centre of the page area.
+pub const NOTIFICATION_WIDTH: f32 = 380.0;
+/// Space between the notifications and the edges of the window.
+pub const NOTIFICATION_MARGIN: f32 = 16.0;
 
 pub fn view(app: &App) -> Element<'_, Message> {
     let mut body = row![];
-    if app.nav_open() && app.library_failure().is_none() {
+    if shows_navigation(app) {
         body = body.push(navigation(app));
     }
     body = body.push(content(app));
@@ -51,6 +56,11 @@ pub fn view(app: &App) -> Element<'_, Message> {
         .width(Length::Fill)
         .height(Length::Fill)
         .into()
+}
+
+/// Whether the navigation bar is shown on the left of the pages.
+fn shows_navigation(app: &App) -> bool {
+    app.nav_open() && app.library_failure().is_none()
 }
 
 fn navigation(app: &App) -> Element<'_, Message> {
@@ -321,12 +331,18 @@ fn toasts(app: &App) -> Element<'_, Message> {
             .style(style),
         )
     });
-    container(items.width(Length::Fixed(380.0)))
+    // Centred on the page area, right of the navigation bar.
+    let navigation = if shows_navigation(app) {
+        NAV_WIDTH
+    } else {
+        0.0
+    };
+    container(items.width(Length::Fixed(NOTIFICATION_WIDTH)))
         .width(Length::Fill)
         .height(Length::Fill)
-        .align_x(Alignment::End)
+        .align_x(Alignment::Center)
         .align_y(Alignment::End)
-        .padding(16)
+        .padding(Padding::new(NOTIFICATION_MARGIN).left(navigation + NOTIFICATION_MARGIN))
         .into()
 }
 

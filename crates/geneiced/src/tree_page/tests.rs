@@ -331,6 +331,33 @@ fn the_controls_float_over_the_chart() {
 }
 
 #[test]
+fn the_tree_settings_react_to_their_labels_and_buttons() {
+    let fixture = Fixture::new();
+    let click = |label: &str| {
+        let mut ui = iced_test::simulator(view(
+            &fixture.view,
+            fixture.tree(),
+            &fixture.localizer,
+            None,
+            std::convert::identity,
+        ));
+        ui.click(label).unwrap();
+        ui.into_messages().collect::<Vec<_>>()
+    };
+    // The label of a tick toggles it, like the tick itself.
+    assert!(matches!(
+        click("Close relatives").as_slice(),
+        [Message::CloseRelativesShown(true)]
+    ));
+    assert!(matches!(
+        click("Root person").as_slice(),
+        [Message::ShowRoot]
+    ));
+    // Nobody was selected before.
+    assert!(click("Previous person").is_empty());
+}
+
+#[test]
 fn the_next_occurrence_is_brought_into_view() {
     let mut fixture = Fixture::new();
     let occurrences = fixture.layout().occurrences(id(4)).to_vec();

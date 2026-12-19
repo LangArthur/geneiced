@@ -256,7 +256,7 @@ pub fn submenu_entries(app: &App, submenu: Submenu) -> Vec<Entry> {
 }
 
 fn bar_text(theme: &Theme) -> iced::Color {
-    theme.extended_palette().background.weaker.text
+    theme.extended_palette().background.neutral.text
 }
 
 /// The menu bar: the navigation button, then the menus' buttons.
@@ -306,7 +306,7 @@ fn bar_of<'a>(l: &Localizer, open: Option<Menu>, enabled: bool) -> Element<'a, M
         .height(Length::Fixed(BAR_HEIGHT))
         .width(Length::Fill)
         .align_y(Alignment::Center)
-        .style(theme::bar)
+        .style(theme::menu_bar)
         .into()
 }
 

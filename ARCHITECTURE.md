@@ -229,6 +229,7 @@ A dialog opened from the File menu, available whether or not a tree is open. Eve
 
 - Short, non-blocking notifications that disappear on their own, used for example after an undo or redo.
 - The notification of a new version is the exception: it stays until it is closed (see [Update check](#update-check)).
+- They are stacked at the bottom centre of the page area (right of the navigation bar when it is shown), the notification of a new version above the others, the newest at the bottom.
 
 ## Dialogs
 
@@ -241,13 +242,12 @@ The most important page of the application. It offers several views of the tree:
 
 ## Controls
 
-The page has no toolbar: the tree view and the fan chart take all its space, and their controls float over them, in boxes with tiny rounded corners.
+The page has no toolbar: the tree view and the fan chart take all its space, and their controls float over them.
 
-- The search bar floats at the top centre (see [Search](#search)), its results under it.
-- At the bottom left, one box holds the settings of the chart, the "Close relatives" tick (tree view only) and the number of generations, above the "Root person" and "Previous person" buttons. When the tree is too large to show completely, a note above them says how many generations are shown.
+- The search bar floats at the top centre, (see [Search](#search)), its results under it.
+- At the bottom left, one box holds the settings of the chart: the "Close relatives" tick, the number of generations and the person selection buttons (the "Root person" and "Previous person"). When the tree is too large to show completely, a note above the settings says how many generations are shown.
 - At the bottom right, icon buttons named by their tooltips: the tree view and the fan chart (the active one filled), then Fit to screen.
-- The chart does not get the pointer over a box: clicking or scrolling there does not move it.
-- Fitting the tree or the fan to the screen keeps it under the search bar. A full card opens over the boxes at the bottom, but stays under the search bar.
+- Fitting the tree or the fan to the screen keeps it under the search bar. A full card opens over the controls at the bottom, but stays under the search bar.
 
 ## Tree view
 

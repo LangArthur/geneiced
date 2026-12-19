@@ -8,7 +8,7 @@ use iced::widget::{
     Column, button, canvas, center, column, container, mouse_area, opaque, pick_list, pin, row,
     rule, scrollable, space, stack, svg, text, text_input, tooltip,
 };
-use iced::{Alignment, Color, Element, Length, Rectangle, Size, Theme};
+use iced::{Alignment, Color, Element, Font, Length, Rectangle, Size, Theme, mouse};
 
 use super::canvas::TreeCanvas;
 use super::editor::{Fields, Lookup, heading};
@@ -21,6 +21,7 @@ use super::{
 use crate::band::Band;
 use crate::check::check;
 use crate::icons;
+use crate::measure;
 use crate::modal::{self, Height};
 use crate::person_search;
 use crate::select::select;
@@ -31,24 +32,38 @@ pub const COPY_SEARCH_INPUT: &str = "parent-copy-search";
 /// The button fitting the chart to the screen, which has an icon and no
 /// text.
 pub const FIT_BUTTON: &str = "fit-button";
-/// Space between the controls floating over the chart and its edges.
+/// Space between the floating box of the tree settings and the edges of the
+/// chart.
 const FLOATING_MARGIN: f32 = 12.0;
-/// Space between a box of floating controls and its contents.
-const FLOATING_PADDING: f32 = 4.0;
-/// Space around the floating box of the tree settings, which holds texts.
+/// Space around the contents of the floating box of the tree settings.
 const SETTINGS_PADDING: f32 = 8.0;
-/// Width of the floating search bar, as wide as its results.
+/// Size of the texts of the tree settings.
+const SETTINGS_TEXT_SIZE: f32 = 14.0;
+/// Height of each row of controls of the tree settings.
+const SETTINGS_ROW_HEIGHT: f32 = 28.0;
+/// Least space between a setting's label and its control.
+const SETTINGS_LABEL_GAP: f32 = 16.0;
+const SETTINGS_CHECK_SIZE: f32 = 16.0;
+/// Space on each side of the generation list's text.
+const GENERATIONS_PADDING: f32 = 10.0;
+/// Space on each side of the contents of a tree settings button.
+const SETTINGS_BUTTON_PADDING: f32 = 12.0;
+/// Space between a tree settings button's icon and its label.
+const SETTINGS_ICON_GAP: f32 = 6.0;
+const SETTINGS_BUTTON_SPACING: f32 = 6.0;
+/// Space between the controls floating without a box (the search field, the
+/// view buttons) and the edges of the chart.
+const CONTROL_MARGIN: f32 = 16.0;
+/// Width of the floating search field, as wide as its results.
 const SEARCH_WIDTH: f32 = person_search::RESULTS_WIDTH;
 const SEARCH_TEXT_SIZE: f32 = 15.0;
 const SEARCH_LINE_HEIGHT: f32 = 20.0;
 /// Space above and below the text of the search field.
 const SEARCH_FIELD_PADDING: f32 = 6.0;
-/// Height of the floating search bar: its box around the field.
-const SEARCH_HEIGHT: f32 = SEARCH_LINE_HEIGHT + 2.0 * SEARCH_FIELD_PADDING + 2.0 * FLOATING_PADDING;
-/// How far the floating search bar reaches from the top of the chart.
-pub(super) const SEARCH_REACH: f32 = FLOATING_MARGIN + SEARCH_HEIGHT;
-/// Widest line of the note saying that the tree is not shown completely.
-const TRUNCATED_WIDTH: f32 = 300.0;
+/// Height of the floating search field.
+const SEARCH_HEIGHT: f32 = SEARCH_LINE_HEIGHT + 2.0 * SEARCH_FIELD_PADDING;
+/// How far the floating search field reaches from the top of the chart.
+pub(super) const SEARCH_REACH: f32 = CONTROL_MARGIN + SEARCH_HEIGHT;
 /// Space between a summary card and its full card, and around the view.
 const CARD_MARGIN: f32 = 12.0;
 /// Height kept available for a full card near the bottom of the view.
@@ -186,21 +201,21 @@ pub fn view<'a, M: 'a>(
         .into()
 }
 
-/// A box of controls floating over the chart; the chart does not get the
-/// pointer over it.
-fn floating<'a>(content: impl Into<Element<'a, Message>>, padding: f32) -> Element<'a, Message> {
-    opaque(container(content).padding(padding).style(theme::floating))
-}
-
-/// `content` in a layer as large as the chart, at the `x` and `y` side of
-/// it, away from its edges.
-fn placed<'a>(content: Element<'a, Message>, x: Alignment, y: Alignment) -> Element<'a, Message> {
-    container(content)
+/// Controls floating over the chart in a layer as large as it, at the `x`
+/// and `y` side of it, `margin` away from its edges. The chart does not get
+/// the pointer over them, gaps between them included.
+fn placed<'a>(
+    content: impl Into<Element<'a, Message>>,
+    x: Alignment,
+    y: Alignment,
+    margin: f32,
+) -> Element<'a, Message> {
+    container(opaque(content))
         .width(Length::Fill)
         .height(Length::Fill)
         .align_x(x)
         .align_y(y)
-        .padding(FLOATING_MARGIN)
+        .padding(margin)
         .into()
 }
 
@@ -253,64 +268,172 @@ fn view_buttons<'a>(page: &'a TreeView, l: &'a Localizer) -> Element<'a, Message
         Message::Fit,
     ))
     .id(FIT_BUTTON);
-    let modes = row![mode_button(ViewMode::Tree), mode_button(ViewMode::Fan)].spacing(2);
-    floating(row![modes, fit].spacing(8), FLOATING_PADDING)
+    row![mode_button(ViewMode::Tree), mode_button(ViewMode::Fan), fit]
+        .spacing(4)
+        .into()
 }
 
-/// The settings of the chart (close relatives, generation limit) above the
-/// buttons selecting the root person and the person selected before.
+/// Widths in the box of the tree settings, from its texts: as wide as its
+/// widest row, so that the controls of every row end on the same edge.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct SettingsWidths {
+    /// Width of the rows, inside the box's padding.
+    content: f32,
+    /// Width of the generation list.
+    list: f32,
+    /// Width of each of the two buttons, which share a row.
+    button: f32,
+}
+
+impl SettingsWidths {
+    /// The widths for the labels of the rows (`relatives` only in the tree
+    /// view), the `choices` of the generation list and the buttons' labels,
+    /// with `width` measuring a text on one line.
+    fn of(
+        relatives: Option<&str>,
+        generations: &str,
+        choices: &[GenerationChoice],
+        buttons: [&str; 2],
+        width: impl Fn(&str) -> f32,
+    ) -> Self {
+        let widest = |texts: &mut dyn Iterator<Item = &str>| {
+            texts.map(&width).fold(0.0_f32, f32::max).ceil()
+        };
+        // The list's text, its arrow (as wide as the text is high) and the
+        // space around both.
+        let list = widest(&mut choices.iter().map(|choice| choice.label.as_str()))
+            + SETTINGS_TEXT_SIZE
+            + 3.0 * GENERATIONS_PADDING;
+        let button = widest(&mut buttons.into_iter())
+            + icons::BUTTON_ICON_SIZE
+            + SETTINGS_ICON_GAP
+            + 2.0 * SETTINGS_BUTTON_PADDING;
+        let rows = [
+            relatives.map_or(0.0, |label| {
+                width(label).ceil() + SETTINGS_LABEL_GAP + SETTINGS_CHECK_SIZE
+            }),
+            width(generations).ceil() + SETTINGS_LABEL_GAP + list,
+            2.0 * button + SETTINGS_BUTTON_SPACING,
+        ];
+        Self {
+            content: rows.into_iter().fold(0.0, f32::max),
+            list,
+            button,
+        }
+    }
+}
+
+/// A text of the tree settings, drawn on one line as it was measured.
+fn settings_text<'a>(content: String) -> iced::widget::Text<'a> {
+    text(content)
+        .size(SETTINGS_TEXT_SIZE)
+        .shaping(text::Shaping::Advanced)
+        .wrapping(text::Wrapping::None)
+}
+
+/// A setting: its label on the left, its control on the right edge.
+fn setting<'a>(label: String, control: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
+    row![settings_text(label).width(Length::Fill), control.into()]
+        .height(Length::Fixed(SETTINGS_ROW_HEIGHT))
+        .align_y(Alignment::Center)
+        .into()
+}
+
+/// A button of the tree settings: an icon and a label, outlined, disabled
+/// without a `message`.
+fn settings_button<'a>(
+    icon: fn(fn(&Theme) -> Color) -> svg::Svg<'a>,
+    label: String,
+    width: f32,
+    message: Option<Message>,
+) -> Element<'a, Message> {
+    let color = if message.is_some() {
+        theme::panel_text
+    } else {
+        theme::disabled_text
+    };
+    let content = row![icon(color), settings_text(label)]
+        .spacing(SETTINGS_ICON_GAP)
+        .align_y(Alignment::Center);
+    button(container(content).center(Length::Fill))
+        .width(Length::Fixed(width))
+        .height(Length::Fixed(SETTINGS_ROW_HEIGHT))
+        .padding([0.0, SETTINGS_BUTTON_PADDING])
+        .style(theme::outlined)
+        .on_press_maybe(message)
+        .into()
+}
+
+/// The settings of the chart (close relatives, generation limit) and the
+/// person selection buttons.
 fn tree_settings<'a>(page: &'a TreeView, l: &'a Localizer) -> Element<'a, Message> {
     let (choices, current) = generation_choices(l, page.settings);
-    let generations = pick_list(choices, Some(current), |choice: GenerationChoice| {
-        Message::GenerationsSelected(choice.limit)
-    })
-    .padding([5, 10])
-    .text_size(14);
-    let mut settings = row![].spacing(16).align_y(Alignment::Center);
     // The fan chart shows no close relatives.
-    if page.mode == ViewMode::Tree {
-        settings = settings.push(
-            check(
-                l.text(msg::TREE_CLOSE_RELATIVES),
-                page.settings.show_close_relatives(),
-                Message::CloseRelativesShown,
-            )
-            .size(16)
-            .text_size(14),
-        );
-    }
-    settings = settings.push(
-        row![text(l.text(msg::TREE_GENERATIONS)).size(14), generations]
-            .spacing(8)
-            .align_y(Alignment::Center),
+    let relatives = (page.mode == ViewMode::Tree).then(|| l.text(msg::TREE_CLOSE_RELATIVES));
+    let generations = l.text(msg::TREE_GENERATIONS);
+    let root = l.text(msg::TREE_SHOW_ROOT);
+    let previous = l.text(msg::TREE_SHOW_PREVIOUS);
+    let widths = SettingsWidths::of(
+        relatives.as_deref(),
+        &generations,
+        &choices,
+        [&root, &previous],
+        |content| measure::text_width(content, SETTINGS_TEXT_SIZE, Font::DEFAULT),
     );
-    let selections = row![
-        button(text(l.text(msg::TREE_SHOW_ROOT)).size(14))
-            .padding([6, 12])
-            .style(button::secondary)
-            .on_press(Message::ShowRoot),
-        button(text(l.text(msg::TREE_SHOW_PREVIOUS)).size(14))
-            .padding([6, 12])
-            .style(button::secondary)
-            .on_press_maybe(page.has_previous().then_some(Message::ShowPrevious)),
-    ]
-    .spacing(6);
-    let mut content = column![].spacing(8);
+
+    let mut content = column![].spacing(6);
     // Above the controls, so that they stay in place when it shows.
     if let Some(chart) = page.chart().filter(|chart| chart.truncated()) {
         content = content.push(
-            container(
-                text(l.format(
-                    msg::TREE_TRUNCATED,
-                    &[("count", i64::from(chart.generations()).into())],
-                ))
-                .size(13)
-                .style(theme::muted),
-            )
-            .max_width(TRUNCATED_WIDTH),
+            text(l.format(
+                msg::TREE_TRUNCATED,
+                &[("count", i64::from(chart.generations()).into())],
+            ))
+            .size(13)
+            .style(theme::muted),
         );
     }
-    floating(content.push(settings).push(selections), SETTINGS_PADDING)
+    if let Some(label) = relatives {
+        let shown = page.settings.show_close_relatives();
+        // A press on the label toggles it too.
+        content = content.push(
+            mouse_area(setting(
+                label,
+                check("", shown, Message::CloseRelativesShown)
+                    .size(SETTINGS_CHECK_SIZE)
+                    .spacing(0),
+            ))
+            .on_press(Message::CloseRelativesShown(!shown))
+            .interaction(mouse::Interaction::Pointer),
+        );
+    }
+    let list = pick_list(choices, Some(current), |choice: GenerationChoice| {
+        Message::GenerationsSelected(choice.limit)
+    })
+    .width(Length::Fixed(widths.list))
+    .padding([5.0, GENERATIONS_PADDING])
+    .text_size(SETTINGS_TEXT_SIZE)
+    // Shaped as its choices were measured.
+    .text_shaping(text::Shaping::Advanced);
+    content = content.push(setting(generations, list));
+    content = content.push(container(rule::horizontal(1)).padding([2, 0]));
+    content = content.push(
+        row![
+            settings_button(icons::home, root, widths.button, Some(Message::ShowRoot)),
+            settings_button(
+                icons::previous,
+                previous,
+                widths.button,
+                page.has_previous().then_some(Message::ShowPrevious),
+            ),
+        ]
+        .spacing(SETTINGS_BUTTON_SPACING),
+    );
+    container(content)
+        .width(Length::Fixed(widths.content + 2.0 * SETTINGS_PADDING))
+        .padding(SETTINGS_PADDING)
+        .style(theme::floating)
+        .into()
 }
 
 /// The search bar floating at the top of the chart, with its results under
@@ -327,8 +450,8 @@ fn search_bar<'a>(
         .size(SEARCH_TEXT_SIZE)
         .line_height(text::LineHeight::Absolute(SEARCH_LINE_HEIGHT.into()))
         .padding([SEARCH_FIELD_PADDING, 10.0])
-        .width(Length::Fixed(SEARCH_WIDTH - 2.0 * FLOATING_PADDING));
-    let mut bar = column![floating(input, FLOATING_PADDING)].spacing(4);
+        .width(Length::Fixed(SEARCH_WIDTH));
+    let mut bar = column![input].spacing(4);
     if page.search.open {
         bar = bar.push(person_search::results(
             &page.search,
@@ -337,13 +460,13 @@ fn search_bar<'a>(
             Message::Select,
         ));
     }
-    placed(bar.into(), Alignment::Center, Alignment::Start)
+    placed(bar, Alignment::Center, Alignment::Start, CONTROL_MARGIN)
 }
 
-/// Where the floating search bar is in a chart of `area` size.
+/// Where the floating search field is in a chart of `area` size.
 fn search_bounds(area: Size) -> Rectangle {
     Rectangle::new(
-        iced::Point::new((area.width - SEARCH_WIDTH) / 2.0, FLOATING_MARGIN),
+        iced::Point::new((area.width - SEARCH_WIDTH) / 2.0, CONTROL_MARGIN),
         Size::new(SEARCH_WIDTH, SEARCH_HEIGHT),
     )
 }
@@ -400,8 +523,18 @@ fn body<'a>(page: &'a TreeView, tree: &'a FamilyTree, l: &'a Localizer) -> Eleme
 
     let mut layers: Vec<Element<'a, Message>> = vec![
         chart,
-        placed(tree_settings(page, l), Alignment::Start, Alignment::End),
-        placed(view_buttons(page, l), Alignment::End, Alignment::End),
+        placed(
+            tree_settings(page, l),
+            Alignment::Start,
+            Alignment::End,
+            FLOATING_MARGIN,
+        ),
+        placed(
+            view_buttons(page, l),
+            Alignment::End,
+            Alignment::End,
+            CONTROL_MARGIN,
+        ),
     ];
     layers.extend(full_card(page, tree, l));
     layers.push(search_bar(page, tree, l));
@@ -878,6 +1011,46 @@ mod tests {
                 .skip(1)
                 .all(|pair| pair[0].limit < pair[1].limit)
         );
+    }
+
+    #[test]
+    fn the_tree_settings_are_as_wide_as_their_widest_row() {
+        // Seven units a letter.
+        let width = |text: &str| 7.0 * text.chars().count() as f32;
+        let choice = |label: &str| GenerationChoice {
+            limit: None,
+            label: label.to_owned(),
+        };
+        let choices = [choice("All"), choice("10")];
+        let buttons = ["Root person", "Previous person"];
+        let widths = SettingsWidths::of(
+            Some("Close relatives"),
+            "Generations",
+            &choices,
+            buttons,
+            width,
+        );
+        // The list holds its widest choice, its arrow and its padding.
+        assert_eq!(
+            widths.list,
+            21.0 + SETTINGS_TEXT_SIZE + 3.0 * GENERATIONS_PADDING
+        );
+        // Both buttons hold the longer label; their row is the widest.
+        let button =
+            105.0 + icons::BUTTON_ICON_SIZE + SETTINGS_ICON_GAP + 2.0 * SETTINGS_BUTTON_PADDING;
+        assert_eq!(widths.button, button);
+        assert_eq!(widths.content, 2.0 * button + SETTINGS_BUTTON_SPACING);
+
+        // A long label widens the box, its control staying on the right.
+        let long = "Show the close relatives of the selected person";
+        let wider = SettingsWidths::of(Some(long), "Generations", &choices, buttons, width);
+        assert_eq!(
+            wider.content,
+            width(long) + SETTINGS_LABEL_GAP + SETTINGS_CHECK_SIZE
+        );
+        // Without the tick (fan chart), its label takes no room.
+        let fan = SettingsWidths::of(None, "Generations", &choices, buttons, width);
+        assert_eq!(fan, widths);
     }
 
     #[test]
