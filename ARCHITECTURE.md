@@ -221,6 +221,7 @@ A dialog opened from the File menu, available whether or not a tree is open. Eve
 
 - Language: English or French.
 - Theme: light or dark. Defaults to the operating system's theme when it can be detected, otherwise light.
+- Cards: show the married name field in the full card and the person form (ticked by default; a married name already recorded is kept when hidden), and show every first name on the summary cards (unticked by default: the first one only).
 - Undo history size (default 20).
 - Warnings: a tick per kind of data warning (see [Data quality](#data-quality)), all ticked by default, with buttons ticking or unticking them all, then the ages of parents: the youngest (default 10) and oldest (default 80) ages a parent is expected to have at the birth of their child.
 - Updates: check for a new version when Geneiced starts (on by default; see [Update check](#update-check)).
@@ -267,7 +268,7 @@ The page has no toolbar: the tree view and the fan chart take all its space, and
 
 Each person in the tree is shown as a summary card with:
 
-- name;
+- name: the last name, then the first of the first names, or all of them separated by spaces when the settings ask for it;
 - the title of nobility, when known, on a small muted line under the first names;
 - picture (the person's own, or the default picture for their sex);
 - birth date and death date ("Unknown" when missing);
@@ -284,7 +285,7 @@ Each person in the tree is shown as a summary card with:
 - Contents:
   - the name, the title of nobility and the sex in the header, with the profile picture (the person's own or the default);
   - data warnings, if any;
-  - all names, in this order: last name, married name and sex, first names, nicknames; then the profession, and a "Noble" tick that shows the title field;
+  - all names, in this order: last name, married name (unless the settings hide it) and sex, first names, nicknames; then the profession, and a "Noble" tick that shows the title field;
   - the birth, the other events and the death in chronological order: the birth first, then the events by date (undated ones last), then the death, then events dated after the death (such as a burial). Each event has its type, date, place, other persons, description and source; the description and source may hold several lines, their fields growing with their text; the list adding an event comes after them;
   - the other persons of an event are a list of names, each a link to the person (as for the relationships below) with a button removing them from the event. A small "+ Add a person" link under the list opens a search of every person in its place; choosing a person (Enter or a click) adds them and the search closes again, as it does when it is left or on Escape. Without other persons, the event only shows the link;
   - the other persons of a baptism or a custom event also have a link button, next to the button removing them, which shares the event with them. The persons it is shared with, besides the person of the card, are listed above the other persons, under "Shared with": each a link to the person, with an unlink button (back among the other persons) and a button removing them from the event;

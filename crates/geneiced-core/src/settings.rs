@@ -54,12 +54,34 @@ impl ThemePreference {
     pub const ALL: [ThemePreference; 2] = [ThemePreference::Light, ThemePreference::Dark];
 }
 
+/// What the cards of the persons show.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CardDisplay {
+    /// Whether the full card and the person form show the married name
+    /// field. Hidden, a married name already recorded is kept.
+    pub married_name: bool,
+    /// Whether the summary cards (tree view and outside persons) show every
+    /// first name, separated by spaces, rather than the first one only.
+    pub all_first_names: bool,
+}
+
+impl Default for CardDisplay {
+    fn default() -> Self {
+        Self {
+            married_name: true,
+            all_first_names: false,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Settings {
     pub language: Language,
     /// `None` follows the operating system's theme, or light when it cannot
     /// be detected.
     pub theme: Option<ThemePreference>,
+    /// What the cards of the persons show.
+    pub card_display: CardDisplay,
     undo_history_size: usize,
     /// The kinds of data warnings turned on.
     pub warning_kinds: WarningKinds,
@@ -77,6 +99,7 @@ impl Settings {
         Self {
             language,
             theme: None,
+            card_display: CardDisplay::default(),
             undo_history_size: History::DEFAULT_CAPACITY,
             warning_kinds: WarningKinds::ALL,
             parent_ages: ParentAges::default(),
@@ -241,6 +264,13 @@ mod tests {
     #[test]
     fn updates_are_checked_by_default() {
         assert!(Settings::default().check_for_updates);
+    }
+
+    #[test]
+    fn cards_show_the_married_name_and_one_first_name_by_default() {
+        let display = Settings::default().card_display;
+        assert!(display.married_name);
+        assert!(!display.all_first_names);
     }
 
     #[test]

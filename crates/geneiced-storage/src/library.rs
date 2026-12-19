@@ -42,6 +42,8 @@ const KEY_UNDO_HISTORY_SIZE: &str = "undo_history_size";
 const KEY_PARENT_AGE_YOUNGEST: &str = "parent_age_youngest";
 const KEY_PARENT_AGE_OLDEST: &str = "parent_age_oldest";
 const KEY_CHECK_FOR_UPDATES: &str = "check_for_updates";
+const KEY_SHOW_MARRIED_NAME: &str = "show_married_name";
+const KEY_SHOW_ALL_FIRST_NAMES: &str = "show_all_first_names";
 /// The kinds of data warnings turned off, separated by commas: kinds added
 /// by later versions are on.
 const KEY_DISABLED_WARNINGS: &str = "disabled_warnings";
@@ -405,6 +407,18 @@ impl Library {
                 Err(_) => tracing::warn!(value, "ignoring invalid update check option"),
             }
         }
+        if let Some(value) = get_setting(&connection, KEY_SHOW_MARRIED_NAME)? {
+            match value.parse() {
+                Ok(shown) => settings.card_display.married_name = shown,
+                Err(_) => tracing::warn!(value, "ignoring invalid married name option"),
+            }
+        }
+        if let Some(value) = get_setting(&connection, KEY_SHOW_ALL_FIRST_NAMES)? {
+            match value.parse() {
+                Ok(shown) => settings.card_display.all_first_names = shown,
+                Err(_) => tracing::warn!(value, "ignoring invalid first names option"),
+            }
+        }
         if let Some(value) = get_setting(&connection, KEY_DISABLED_WARNINGS)? {
             settings.warning_kinds = WarningKinds::ALL;
             for code in value
@@ -450,6 +464,16 @@ impl Library {
             &transaction,
             KEY_CHECK_FOR_UPDATES,
             &settings.check_for_updates.to_string(),
+        )?;
+        set_setting(
+            &transaction,
+            KEY_SHOW_MARRIED_NAME,
+            &settings.card_display.married_name.to_string(),
+        )?;
+        set_setting(
+            &transaction,
+            KEY_SHOW_ALL_FIRST_NAMES,
+            &settings.card_display.all_first_names.to_string(),
         )?;
         let disabled: Vec<&str> = settings
             .warning_kinds

@@ -560,6 +560,7 @@ pub(super) fn full_card_beside<'a>(
         sosa,
         warnings: geneiced_core::warnings::warnings_of(tree, open.person, page.warnings.checks()),
         suspects: page.duplicates.suspects(tree, open.person),
+        married_name: page.display.married_name,
     };
     let content = card::view(
         l,
@@ -841,6 +842,7 @@ fn person_form<'a>(
             names: &page.index,
         },
         l,
+        married_name: page.display.married_name,
     };
 
     let copy_input = text_input(&l.text(msg::PARENT_FORM_COPY_PLACEHOLDER), &form.copy.query)

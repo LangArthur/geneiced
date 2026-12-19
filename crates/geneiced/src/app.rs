@@ -4,8 +4,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use geneiced_core::{
-    Applied, Document, Language, ParentAges, PersonId, Settings, ThemePreference, TreeSettings,
-    WarningKind, WarningKinds,
+    Applied, CardDisplay, Document, Language, ParentAges, PersonId, Settings, ThemePreference,
+    TreeSettings, WarningKind, WarningKinds,
 };
 use geneiced_i18n::{Arg, Localizer, MessageId, msg};
 use geneiced_storage::{
@@ -272,6 +272,11 @@ pub enum Message {
     },
     LanguageSelected(Language),
     ThemeSelected(ThemePreference),
+    /// The married name field was shown (`true`) or hidden.
+    MarriedNameToggled(bool),
+    /// The summary cards were set to show every first name (`true`) or the
+    /// first one only.
+    AllFirstNamesToggled(bool),
     UndoHistorySizeChanged(String),
     /// The youngest (`false`) or oldest (`true`) parent age was typed.
     ParentAgeChanged {
@@ -942,6 +947,20 @@ impl App {
                 self.refresh_theme();
                 self.save_settings()
             }
+            Message::MarriedNameToggled(shown) => {
+                let display = CardDisplay {
+                    married_name: shown,
+                    ..self.settings.card_display
+                };
+                self.set_card_display(display)
+            }
+            Message::AllFirstNamesToggled(shown) => {
+                let display = CardDisplay {
+                    all_first_names: shown,
+                    ..self.settings.card_display
+                };
+                self.set_card_display(display)
+            }
             Message::UndoHistorySizeChanged(draft) => {
                 let draft: String = draft.chars().filter(char::is_ascii_digit).take(4).collect();
                 let valid = draft
@@ -1311,6 +1330,7 @@ impl App {
                     opened.settings.tree_view,
                     opened.pictures_dir,
                     self.settings.warning_checks(),
+                    self.settings.card_display,
                 );
                 let mut timeline_settings = opened.settings.timeline;
                 // Identifiers of removed custom types may be reused by now.
@@ -1869,6 +1889,20 @@ impl App {
                 .view
                 .set_warning_checks(workspace.document.tree(), self.settings.warning_checks());
         }
+    }
+
+    /// Changes what the cards show; the open tree's cards follow at once.
+    fn set_card_display(&mut self, display: CardDisplay) -> Task<Message> {
+        if display == self.settings.card_display {
+            return Task::none();
+        }
+        self.settings.card_display = display;
+        if let TreeState::Open(workspace) = &mut self.tree {
+            workspace
+                .view
+                .set_card_display(workspace.document.tree(), &self.localizer, display);
+        }
+        self.save_settings()
     }
 
     fn save_settings(&mut self) -> Task<Message> {
@@ -2449,6 +2483,44 @@ mod tests {
         // A check that was running when it was turned off is ignored.
         let _ = app.update(Message::UpdateChecked(Ok(Some(Version::new(9, 0, 0)))));
         assert_eq!(app.available_update(), None);
+    }
+
+    #[test]
+    fn what_the_cards_show_is_chosen_in_the_settings() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut app, library) = start(dir.path());
+        open_new_tree(&mut app, &library);
+        assert_eq!(app.settings().card_display, CardDisplay::default());
+        let _ = app.update(Message::MenuAction(menu::Action::Settings));
+        assert!(shows(&app, "Cards"));
+        let messages = click(&app, "Show the married name");
+        assert!(matches!(
+            messages.as_slice(),
+            [Message::MarriedNameToggled(false)]
+        ));
+        let _ = app.update(Message::MarriedNameToggled(false));
+        let messages = click(&app, "Show every first name on the cards");
+        assert!(matches!(
+            messages.as_slice(),
+            [Message::AllFirstNamesToggled(true)]
+        ));
+        let _ = app.update(Message::AllFirstNamesToggled(true));
+        let chosen = CardDisplay {
+            married_name: false,
+            all_first_names: true,
+        };
+        assert_eq!(app.settings().card_display, chosen);
+        // The cards of the open tree follow.
+        let TreeState::Open(workspace) = &app.tree else {
+            panic!("the tree should be open");
+        };
+        assert_eq!(workspace.view.card_display(), chosen);
+        // The ticks show the settings.
+        let messages = click(&app, "Show the married name");
+        assert!(matches!(
+            messages.as_slice(),
+            [Message::MarriedNameToggled(true)]
+        ));
     }
 
     #[test]

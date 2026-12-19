@@ -184,12 +184,15 @@ pub fn warning_text(l: &Localizer, tree: &FamilyTree, warning: Warning) -> Strin
     }
 }
 
-/// What the full card shows besides the editable fields.
+/// What the full card shows besides the editable fields, and which of
+/// them it shows.
 #[derive(Debug)]
 pub struct CardInfo<'a> {
     pub sosa: Option<&'a Sosa>,
     pub warnings: Vec<Warning>,
     pub suspects: Vec<PersonId>,
+    /// Whether the married name field is shown.
+    pub married_name: bool,
 }
 
 /// The content of the full card of a person of the tree.
@@ -216,6 +219,7 @@ pub fn view<'a>(
             names,
         },
         l,
+        married_name: info.married_name,
     };
 
     let mut subtitle = l.sex_long(person.sex);

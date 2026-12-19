@@ -1,6 +1,6 @@
 use geneiced_core::{
-    CommandKind, EventKind, EventRef, History, KindInput, Language, ParentAges, ParentSlot, Person,
-    Sex, TreeViewSettings, WarningKind,
+    CardDisplay, CommandKind, EventKind, EventRef, History, KindInput, Language, ParentAges,
+    ParentSlot, Person, Sex, TreeViewSettings, WarningKind,
 };
 use geneiced_layout::Point;
 use iced::mouse;
@@ -77,6 +77,7 @@ impl Fixture {
             TreeViewSettings::default(),
             dir.path().to_owned(),
             WarningChecks::default(),
+            CardDisplay::default(),
         );
         view.update(
             Message::Viewport(Size::new(1000.0, 700.0)),
@@ -1891,7 +1892,7 @@ fn the_outside_list_is_searched_and_its_cards_link_to_the_tree() {
     // a click opens their full card.
     let label = fixture.view.labels.get(outside).unwrap();
     assert_eq!(
-        (label.last_name.as_str(), label.first_name.as_str()),
+        (label.last_name.as_str(), label.first_names.as_str()),
         ("Ardal", "Rozenn")
     );
     fixture.send(Message::OpenOutside(outside));
@@ -2694,6 +2695,66 @@ fn a_title_of_nobility_has_a_line_on_the_cards() {
     assert_eq!(texts.title.as_deref(), Some("Comte de Valbrume"));
     assert_eq!(texts.last_name, "Valbrume");
     assert_eq!(fixture.view.labels.get(id(1)).unwrap().title, None);
+}
+
+#[test]
+fn the_cards_follow_the_display_settings() {
+    let mut fixture = Fixture::new();
+    edit_elsewhere(
+        &mut fixture,
+        2,
+        Change::FirstNames("Odon Jakez Loeiz".into()),
+    );
+    let outside = fixture.document.new_person_id();
+    fixture.apply(&[Operation::InsertPerson(Person {
+        first_names: vec!["Rozenn".into(), "Maela".into()],
+        last_name: "Ardal".into(),
+        ..Person::new(outside)
+    })]);
+    // By default, the first of the first names and the married name field.
+    assert_eq!(fixture.view.labels.get(id(2)).unwrap().first_names, "Odon");
+    fixture.open_card(2);
+    assert!(shows(&fixture, "Married name"));
+
+    let display = CardDisplay {
+        married_name: false,
+        all_first_names: true,
+    };
+    fixture
+        .view
+        .set_card_display(fixture.document.tree(), &fixture.localizer, display);
+    // The cards in view get every first name at once.
+    let texts = fixture.view.labels.get(id(2)).unwrap();
+    assert_eq!(texts.first_names, "Odon Jakez Loeiz");
+    assert_eq!(texts.last_name, "Valbrume");
+    // The full card still names the person in full, without the field.
+    assert!(shows(&fixture, "Odon Jakez Loeiz Valbrume"));
+    assert!(!shows(&fixture, "Married name"));
+    assert!(fixture.escape());
+    // Nor does the person form show it.
+    fixture.send(Message::AddParent(id(2)));
+    assert!(shows(&fixture, "Last name (birth name)"));
+    assert!(!shows(&fixture, "Married name"));
+    fixture.send(Message::CloseDialog);
+    // The outside persons' cards too.
+    let _ = fixture
+        .view
+        .set_section(Section::Outside, &mut fixture.document, &fixture.localizer);
+    let texts = fixture.view.labels.get(outside).unwrap();
+    assert_eq!(texts.first_names, "Rozenn Maela");
+
+    // Back to the first first name only, and the field.
+    fixture.view.set_card_display(
+        fixture.document.tree(),
+        &fixture.localizer,
+        CardDisplay::default(),
+    );
+    assert_eq!(
+        fixture.view.labels.get(outside).unwrap().first_names,
+        "Rozenn"
+    );
+    fixture.send(Message::OpenOutside(outside));
+    assert!(shows(&fixture, "Married name"));
 }
 
 #[test]

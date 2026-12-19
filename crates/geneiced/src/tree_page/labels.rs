@@ -27,8 +27,9 @@ pub struct CardText {
     pub last_name: String,
     /// The last name in a larger font, shown alone when zoomed out.
     pub overview_name: String,
-    /// The first of the first names.
-    pub first_name: String,
+    /// The first of the first names, or all of them separated by spaces
+    /// when the cards show every first name.
+    pub first_names: String,
     /// The title of nobility, on a line of its own under the first name.
     pub title: Option<String>,
     pub birth: String,
@@ -77,13 +78,15 @@ impl Labels {
         }
     }
 
-    /// Prepares the texts of `persons` that are not ready yet.
+    /// Prepares the texts of `persons` that are not ready yet, with every
+    /// first name when `all_first_names` is set, else the first one only.
     pub fn prepare(
         &mut self,
         persons: impl IntoIterator<Item = PersonId>,
         tree: &FamilyTree,
         localizer: &Localizer,
         pictures_dir: &Path,
+        all_first_names: bool,
     ) {
         for id in persons {
             if self.texts.contains_key(&id) {
@@ -99,12 +102,16 @@ impl Labels {
             };
             let width = metrics::TEXT_WIDTH;
             let last_name = person.surname().map_or_else(unknown, str::to_owned);
+            let first_names = if all_first_names {
+                person.given_names()
+            } else {
+                person.first_name().map(str::to_owned)
+            };
             let text = CardText {
                 overview_name: fit(last_name.clone(), width, metrics::OVERVIEW_NAME_SIZE, BOLD),
                 last_name: fit(last_name, width, metrics::NAME_SIZE, BOLD),
-                // Only the first of the first names fits a summary card.
-                first_name: fit(
-                    person.first_name().map_or_else(unknown, str::to_owned),
+                first_names: fit(
+                    first_names.unwrap_or_else(unknown),
                     width,
                     metrics::FIRST_NAMES_SIZE,
                     Font::DEFAULT,

@@ -34,9 +34,10 @@ use geneiced_core::import_warning::plan_dismiss;
 use geneiced_core::merge::{plan_mark_distinct, plan_merge};
 use geneiced_core::sosa::smallest_number;
 use geneiced_core::{
-    Applied, Change, Command, CompletenessIndex, Document, DuplicateIndex, EditError, EventId,
-    FamilyTree, ImportWarningId, Membership, NameIndex, Operation, ParentSlot, PersonDraft,
-    PersonId, PersonRecord, PictureFile, Sex, Sosa, TreeViewSettings, WarningChecks, WarningIndex,
+    Applied, CardDisplay, Change, Command, CompletenessIndex, Document, DuplicateIndex, EditError,
+    EventId, FamilyTree, ImportWarningId, Membership, NameIndex, Operation, ParentSlot,
+    PersonDraft, PersonId, PersonRecord, PictureFile, Sex, Sosa, TreeViewSettings, WarningChecks,
+    WarningIndex,
 };
 use geneiced_i18n::{Localizer, msg};
 use geneiced_layout::{
@@ -608,18 +609,22 @@ pub struct TreeView {
     /// The persons whose card is complete, marked on their summary card.
     completeness: CompletenessIndex,
     labels: Labels,
+    /// What the cards show.
+    display: CardDisplay,
     pictures: Pictures,
     pictures_dir: PathBuf,
 }
 
 impl TreeView {
     /// The view of a tree that was just opened, showing its root person.
-    /// Data warnings are those of `checks`.
+    /// Data warnings are those of `checks`; the cards show what `display`
+    /// asks.
     pub fn new(
         tree: &FamilyTree,
         settings: TreeViewSettings,
         pictures_dir: PathBuf,
         checks: WarningChecks,
+        display: CardDisplay,
     ) -> Self {
         let mut view = Self {
             settings,
@@ -657,6 +662,7 @@ impl TreeView {
             duplicates: DuplicateIndex::new(tree),
             completeness: CompletenessIndex::new(tree, crate::clock::current_day()),
             labels: Labels::default(),
+            display,
             pictures: Pictures::new(),
             pictures_dir,
         };
@@ -667,6 +673,12 @@ impl TreeView {
 
     pub fn settings(&self) -> TreeViewSettings {
         self.settings
+    }
+
+    /// What the cards show.
+    #[cfg(test)]
+    pub fn card_display(&self) -> CardDisplay {
+        self.display
     }
 
     /// Whether `person` has data warnings, as their card's badge shows.
@@ -1496,6 +1508,22 @@ impl TreeView {
         }
     }
 
+    /// Shows on the cards what `display` asks. The texts of the summary
+    /// cards are prepared again when their first names change.
+    pub fn set_card_display(
+        &mut self,
+        tree: &FamilyTree,
+        localizer: &Localizer,
+        display: CardDisplay,
+    ) {
+        let names_changed = display.all_first_names != self.display.all_first_names;
+        self.display = display;
+        if names_changed {
+            self.labels.clear();
+            self.prepare_labels(tree, localizer);
+        }
+    }
+
     /// Texts depend on the language.
     pub fn language_changed(&mut self, tree: &FamilyTree, localizer: &Localizer) {
         self.labels.clear();
@@ -2243,8 +2271,13 @@ impl TreeView {
     fn prepare_labels(&mut self, tree: &FamilyTree, localizer: &Localizer) {
         if self.section == Section::Outside {
             let persons = self.outside_persons(tree);
-            self.labels
-                .prepare(persons, tree, localizer, &self.pictures_dir);
+            self.labels.prepare(
+                persons,
+                tree,
+                localizer,
+                &self.pictures_dir,
+                self.display.all_first_names,
+            );
             return;
         }
         let (Some(layout), Some(viewport)) = (&self.layout, self.viewport) else {
@@ -2262,8 +2295,13 @@ impl TreeView {
             .nodes_in(visible)
             .filter_map(|id| layout.node(id))
             .map(|node| node.person);
-        self.labels
-            .prepare(persons, tree, localizer, &self.pictures_dir);
+        self.labels.prepare(
+            persons,
+            tree,
+            localizer,
+            &self.pictures_dir,
+            self.display.all_first_names,
+        );
     }
 }
 

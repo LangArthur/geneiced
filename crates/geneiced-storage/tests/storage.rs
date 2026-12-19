@@ -472,6 +472,8 @@ fn settings_round_trip_and_default() {
     settings.theme = None;
     settings.parent_ages = ParentAges::new(14, 70).unwrap();
     settings.check_for_updates = false;
+    settings.card_display.married_name = false;
+    settings.card_display.all_first_names = true;
     settings
         .warning_kinds
         .set(WarningKind::EventAfterDeath, false);
@@ -481,6 +483,8 @@ fn settings_round_trip_and_default() {
     assert_eq!(loaded.theme, None);
     assert_eq!(loaded.parent_ages, settings.parent_ages);
     assert!(!loaded.check_for_updates);
+    assert!(!loaded.card_display.married_name);
+    assert!(loaded.card_display.all_first_names);
     assert_eq!(
         loaded.warning_kinds.disabled().collect::<Vec<_>>(),
         [WarningKind::EventAfterDeath, WarningKind::ParentTooOld]

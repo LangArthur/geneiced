@@ -1,5 +1,6 @@
-//! The settings dialog: language, theme, undo history, data warnings and
-//! the update check. Every change is applied and saved at once.
+//! The settings dialog: language, theme, what the cards show, undo history,
+//! data warnings and the update check. Every change is applied and saved at
+//! once.
 
 use geneiced_core::{Language, ParentAges, Settings, ThemePreference, WarningKind, WarningKinds};
 use geneiced_i18n::{MessageId, msg};
@@ -45,6 +46,31 @@ pub fn view(app: &App) -> Element<'_, Message> {
                 Message::ThemeSelected,
             ))
         });
+    // A tick, then the help under it.
+    let option = |label: MessageId, help: MessageId, on: bool, toggled: fn(bool) -> Message| {
+        column![
+            check(l.text(label), on, toggled),
+            text(l.text(help)).size(13).style(theme::muted),
+        ]
+        .spacing(6)
+    };
+    let display = settings.card_display;
+    let cards = column![
+        option(
+            msg::SETTINGS_SHOW_MARRIED_NAME,
+            msg::SETTINGS_SHOW_MARRIED_NAME_HELP,
+            display.married_name,
+            Message::MarriedNameToggled,
+        ),
+        option(
+            msg::SETTINGS_SHOW_ALL_FIRST_NAMES,
+            msg::SETTINGS_SHOW_ALL_FIRST_NAMES_HELP,
+            display.all_first_names,
+            Message::AllFirstNamesToggled,
+        ),
+    ]
+    .spacing(12);
+
     let range = Settings::UNDO_HISTORY_SIZE_RANGE;
     let undo = column![
         text_input("", app.undo_history_size_draft())
@@ -153,6 +179,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
     let sections = column![
         section(l.text(msg::SETTINGS_LANGUAGE), languages.into()),
         section(l.text(msg::SETTINGS_THEME), themes.into()),
+        section(l.text(msg::SETTINGS_CARDS), cards.into()),
         section(l.text(msg::SETTINGS_UNDO_HISTORY), undo.into()),
         section(l.text(msg::SETTINGS_WARNINGS), warnings.into()),
         section(l.text(msg::SETTINGS_UPDATES), updates.into()),

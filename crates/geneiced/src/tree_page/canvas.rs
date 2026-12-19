@@ -469,7 +469,7 @@ pub(super) fn draw_card_texts(
             colors.text,
         )),
         Some((
-            &texts.first_name,
+            &texts.first_names,
             first_names_y,
             metrics::FIRST_NAMES_SIZE,
             Font::DEFAULT,
