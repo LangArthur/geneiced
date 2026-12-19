@@ -13,6 +13,7 @@ mod click;
 mod clipboard;
 mod clock;
 mod converter;
+mod drop_down;
 mod errors;
 mod export_dialog;
 mod fatal;

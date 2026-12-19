@@ -2,7 +2,7 @@ use geneiced_core::kinship::Relation;
 use geneiced_core::{
     Command, CommandKind, History, Language, Operation, ParentSlot, Person, PersonId, Sex,
 };
-use iced_test::simulator;
+use iced_test::{selector, simulator};
 
 use super::*;
 
@@ -124,6 +124,42 @@ fn the_search_chooses_a_person() {
     assert!(fixture.page.escape());
     assert!(!fixture.page.escape());
     assert!(!fixture.page.move_highlight(Direction::Down));
+}
+
+#[test]
+fn the_results_drop_over_the_page() {
+    let mut fixture = Fixture::new();
+    let hint = "Choose two persons of the tree to see how they are related.";
+    let place = |fixture: &Fixture| {
+        simulator(view(
+            &fixture.page,
+            fixture.document.tree(),
+            &fixture.localizer,
+        ))
+        .find(hint)
+        .unwrap()
+        .bounds()
+    };
+    let closed = place(&fixture);
+    fixture.send(Message::Search(Side::Second, "ilda".into()));
+    // The result stays where it was, under the results.
+    assert_eq!(place(&fixture), closed);
+    let mut ui = simulator(view(
+        &fixture.page,
+        fixture.document.tree(),
+        &fixture.localizer,
+    ));
+    let field = ui.find(selector::id(view::SECOND_INPUT)).unwrap().bounds();
+    let entry = ui.find("Ilda Corbel").unwrap().bounds();
+    assert!(entry.y > field.y + field.height && entry.x >= field.x);
+    ui.click("Ilda Corbel").unwrap();
+    let messages: Vec<Message> = ui.into_messages().collect();
+    assert!(
+        matches!(messages.as_slice(), [Message::Choose(Side::Second, person)] if *person == id(3))
+    );
+    // Choosing a person moves nothing either.
+    fixture.send(Message::Choose(Side::Second, id(3)));
+    assert_eq!(place(&fixture), closed);
 }
 
 #[test]
@@ -284,4 +320,38 @@ fn texts_follow_the_language() {
         .page
         .language_changed(fixture.document.tree(), &fixture.localizer);
     assert!(fixture.shows("Gaspard Valbrume est l’arrière-grand-père d’Aube Valbrume."));
+}
+
+#[test]
+fn the_persons_and_the_chain_are_centred_under_the_title() {
+    let mut fixture = Fixture::new();
+    fixture.compare(2, 3);
+    // Wider than the page's content, which stays centred.
+    let size = iced::Size::new(1400.0, 900.0);
+    let mut ui = simulator::Simulator::with_size(
+        iced::Settings::default(),
+        size,
+        view(&fixture.page, fixture.document.tree(), &fixture.localizer),
+    );
+    let middle = size.width / 2.0;
+    let title = ui.find("Relationship calculator").unwrap().bounds();
+    assert_eq!(title.x, 32.0);
+    let first = ui.find(selector::id(view::FIRST_INPUT)).unwrap().bounds();
+    let second = ui.find(selector::id(view::SECOND_INPUT)).unwrap().bounds();
+    assert!(((first.x + second.x + second.width) / 2.0 - middle).abs() < 1.0);
+    let diagram = ui.find(selector::id(view::DIAGRAM)).unwrap().bounds();
+    assert!(diagram.width < 800.0);
+    assert!((diagram.center_x() - middle).abs() < 1.0);
+    drop(ui);
+
+    // Wider than the result, it starts at its left and scrolls.
+    let narrow = iced::Size::new(diagram.width, 900.0);
+    let mut ui = simulator::Simulator::with_size(
+        iced::Settings::default(),
+        narrow,
+        view(&fixture.page, fixture.document.tree(), &fixture.localizer),
+    );
+    let scrolled = ui.find(selector::id(view::DIAGRAM)).unwrap().bounds();
+    assert_eq!(scrolled.width, diagram.width);
+    assert!(scrolled.x > 32.0 && scrolled.x < 60.0, "{scrolled:?}");
 }

@@ -37,6 +37,7 @@ an icon.
 - **Timeline**: its toolbar is replaced by a Filters box at the top right,
   where each filter shows its value (for example "3 hidden") and opens its
   list, above the note on exact dates.
+- **Relationship calculator**: center the content of the page.
 - **Notifications** are shown at the bottom centre of the page instead of the
   bottom right.
 - **Dialogs** close with the × at their top right, Escape or a click outside
