@@ -58,7 +58,8 @@ pub use person::{Person, PictureFile, Sex};
 pub use relationship::{Family, ParentSlot, Parents};
 pub use search::{NameIndex, SearchResults};
 pub use settings::{
-    Language, Settings, ThemePreference, TimelineSettings, TreeSettings, TreeViewSettings,
+    CardDisplay, Language, LongNames, NameOrder, Settings, ThemePreference, TimelineSettings,
+    TreeSettings, TreeViewSettings,
 };
 pub use sosa::Sosa;
 pub use tree::{FamilyTree, ModelError, Sibling, TreeParts};

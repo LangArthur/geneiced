@@ -847,16 +847,20 @@ mod tests {
     }
 
     #[test]
-    fn timeline_counts_follow_each_language() {
+    fn timeline_filter_values_follow_each_language() {
         let en = Localizer::new(Language::English);
         let fr = Localizer::new(Language::French);
-        let count = |localizer: &Localizer, n: usize| {
-            localizer.format(msg::TIMELINE_COUNT, &[("count", n.into())])
+        let value = |localizer: &Localizer, id: MessageId, n: usize| {
+            localizer.format(id, &[("count", n.into())])
         };
-        assert_eq!(count(&en, 1), "1 event");
-        assert_eq!(count(&en, 0), "0 events");
-        assert_eq!(count(&fr, 0), "0 événement");
-        assert_eq!(count(&fr, 2), "2 événements");
+        assert_eq!(value(&en, msg::TIMELINE_TYPES_VALUE, 0), "All");
+        assert_eq!(value(&en, msg::TIMELINE_TYPES_VALUE, 3), "3 hidden");
+        assert_eq!(value(&fr, msg::TIMELINE_TYPES_VALUE, 1), "1 masqué");
+        assert_eq!(value(&fr, msg::TIMELINE_TYPES_VALUE, 3), "3 masqués");
+        assert_eq!(value(&en, msg::TIMELINE_PERSONS_VALUE, 0), "Everyone");
+        assert_eq!(value(&en, msg::TIMELINE_PERSONS_VALUE, 1), "1 person");
+        assert_eq!(value(&fr, msg::TIMELINE_PERSONS_VALUE, 0), "Tout le monde");
+        assert_eq!(value(&fr, msg::TIMELINE_PERSONS_VALUE, 2), "2 personnes");
     }
 
     #[test]

@@ -32,7 +32,8 @@ menu-tools-julian = Julian calendar converter
 menu-help = Help
 menu-help-check-updates = Check for updates
 menu-help-about = About Geneiced…
-menu-toggle-navigation = Show or hide the navigation
+menu-reduce-navigation = Reduce the navigation bar
+menu-expand-navigation = Expand the navigation bar
 
 ## Navigation bar
 
@@ -53,7 +54,6 @@ library-error-help = Geneiced stores your trees in { $path }. Check that this fo
 
 ## Dialogs
 
-dialog-cancel = Cancel
 dialog-create = Create
 dialog-open = Open
 dialog-close = Close
@@ -186,15 +186,17 @@ tree-unavailable = The tree cannot be shown.
 
 ## Timeline page
 
-timeline-count = { $count ->
-    [one] { $count } event
-   *[other] { $count } events
-}
 timeline-exact-only = Only events with an exact date (day, month and year) are shown.
 timeline-types = Event types
-timeline-types-hidden = { $count ->
-    [one] { $count } type hidden
-   *[other] { $count } types hidden
+timeline-filters = Filters
+timeline-types-value = { $count ->
+    [0] All
+   *[other] { $count } hidden
+}
+timeline-persons-value = { $count ->
+    [0] Everyone
+    [one] { $count } person
+   *[other] { $count } persons
 }
 timeline-types-all = Show all
 timeline-types-none = Hide all
@@ -209,10 +211,6 @@ timeline-card-help = Click a name to show the person in the family tree.
 timeline-persons = Persons
 timeline-persons-help = Show only the events of some persons.
 timeline-persons-chosen = Only the events of these persons are shown.
-timeline-persons-count = { $count ->
-    [one] Events of 1 person
-   *[other] Events of { $count } persons
-}
 timeline-remove-person = Remove from the filter
 timeline-related-events = All related events
 timeline-related-events-help = Also the events where they are listed as other persons (witnesses, godparents…).
@@ -682,22 +680,19 @@ child-form-title = New child of { $name }
 child-form-other-parent = Other parent
 child-form-copy-help = Choose a person: they become this child. A person without parents joins the family of the two parents, a person with one parent gets the other one.
 child-form-save = Add the child
-outside-form-title = New outside person
+outside-form-title = New person
 outside-form-save = Add the person
 spouse-form-title = New spouse of { $name }
 spouse-form-note = They share this marriage with { $name }. Without a child in the family tree, they are an outside person.
 spouse-form-save = Add the spouse
-outside-search-placeholder = Search an outside person…
-outside-count = { $count ->
-    [one] { $count } outside person
-   *[other] { $count } outside persons
+outside-search-placeholder = { $count ->
+    [0] Search an outside person…
+    [one] Search among { $count } person…
+   *[other] Search among { $count } persons…
 }
 outside-new = New outside person
 outside-empty = No outside person yet. Outside persons are related to the family, but nobody knows how yet: add one, describe them in their notes, and give them a parent or a child of the tree once the link is found.
 outside-no-match = No outside person matches this search.
-outside-help = Click a person to show their full card.
-outside-link-help = Giving this person a parent or a child of the family tree makes them join it.
-outside-close = Close
 parent-form-copy = Copy an existing person
 parent-form-copy-help = Choose a person of the tree: they become this parent and appear at both places in the tree.
 parent-form-copy-placeholder = Search a person…
@@ -738,10 +733,20 @@ settings-language = Language
 settings-theme = Theme
 settings-theme-light = Light
 settings-theme-dark = Dark
+settings-cards = Cards
+settings-show-married-name = Show the married name
+settings-show-married-name-help = When it is hidden, a married name already entered is kept, and still found by the search and exported.
+settings-name-order = Order of the names on the cards:
+settings-name-order-last-name = Last name first
+settings-name-order-first-names = First names first
+settings-show-all-first-names = Show every first name on the cards
+settings-long-names = When the first names do not fit on one line:
+settings-long-names-grow = Make the card taller
+settings-long-names-shrink = Make the text smaller
 settings-undo-history = Undo history size
 settings-undo-history-help = Number of actions that can be undone, from { $min } to { $max }.
 settings-warnings = Warnings
-settings-warnings-help = Data warnings point out impossible or unlikely dates, with an orange badge on the cards, and are counted in the statistics. Untick those you do not want. Import warnings are not concerned: dismiss them one by one.
+settings-warnings-help = Data warnings point out impossible or unlikely dates with an orange badge on the cards. Untick those you do not want.
 settings-warnings-tick-all = Tick all
 settings-warnings-untick-all = Untick all
 settings-warning-death-before-birth = Death before birth
@@ -754,10 +759,9 @@ settings-warning-parent-died-before-birth = Parent dead more than a year before 
 settings-parent-ages = Ages of parents
 settings-parent-youngest = Youngest
 settings-parent-oldest = Oldest
-settings-parent-ages-help = A parent younger or older than these ages at the birth of their child gets a data warning, and so does the child. The youngest age goes from { $youngest_min } to { $youngest_max }, the oldest from { $oldest_min } to { $oldest_max }, and the youngest must be below the oldest.
+settings-parent-ages-help = A parent younger or older than these ages at the birth of their child gets a data warning, and so does the child.
 settings-updates = Updates
 settings-check-updates = Check for a new version when Geneiced starts
-settings-check-updates-help = Geneiced then asks GitHub for the number of its latest version, sending nothing else: this is its only access to the network. You are using version { $version }.
 
 ## About
 
@@ -771,7 +775,12 @@ about-third-party-missing = The third-party licences are installed with the prog
 about-icons = Icons
 about-icon-application = Application icon:
 about-icon-fan-chart = Fan chart button:
-about-icon-tree-view = Tree view button:
+about-icon-fit = Fit to screen button:
+about-icon-tree-view = Tree view button and Family tree page:
+about-icon-outside-persons = Outside persons page:
+about-icon-timeline = Timeline page:
+about-icon-statistics = Statistics page:
+about-icon-relationship = Relationship calculator page:
 language-english = English
 language-french = Français
 

@@ -1372,6 +1372,8 @@ pub struct Fields<'a> {
     pub record: &'a PersonRecord,
     pub lookup: Lookup<'a>,
     pub l: &'a Localizer,
+    /// Whether the married name field is shown.
+    pub married_name: bool,
 }
 
 pub fn label<'a, M: 'a>(content: String) -> Element<'a, M> {
@@ -1437,21 +1439,29 @@ impl<'a> Fields<'a> {
         .padding([4, 8])
         .text_size(14)
         .width(Length::Fill);
-        let mut fields = column![
-            self.text_field(
-                l.text(msg::PERSON_LAST_NAME),
-                Field::LastName,
-                String::new(),
-            ),
+        let sex = column![label(l.text(msg::PERSON_SEX)), sex].spacing(2);
+        // The married name beside the sex, unless the settings hide it.
+        let sex: Element<'a, EditorMessage> = if self.married_name {
             row![
                 self.text_field(
                     l.text(msg::PERSON_MARRIED_NAME),
                     Field::MarriedName,
                     String::new(),
                 ),
-                column![label(l.text(msg::PERSON_SEX)), sex].spacing(2),
+                sex,
             ]
-            .spacing(8),
+            .spacing(8)
+            .into()
+        } else {
+            sex.into()
+        };
+        let mut fields = column![
+            self.text_field(
+                l.text(msg::PERSON_LAST_NAME),
+                Field::LastName,
+                String::new(),
+            ),
+            sex,
             self.text_field(
                 l.text(msg::PERSON_FIRST_NAMES),
                 Field::FirstNames,

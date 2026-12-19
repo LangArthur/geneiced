@@ -15,7 +15,7 @@ use iced::widget::{
 use iced::{Alignment, Element, Font, Length, Padding, Theme};
 
 use crate::app::{App, Message};
-use crate::converter::Calendar;
+use crate::converter::{Calendar, Converter};
 use crate::{icons, measure, theme};
 
 /// Height of the menu bar, compact like the one of VS Code.
@@ -149,6 +149,9 @@ pub struct Entry {
     pub target: Target,
     /// Whether the entry can be chosen now.
     pub enabled: bool,
+    /// For an entry showing something that choosing it again hides: whether
+    /// it is shown. `None` for the others.
+    pub checked: Option<bool>,
 }
 
 impl Entry {
@@ -158,6 +161,15 @@ impl Entry {
             shortcut: None,
             target,
             enabled,
+            checked: None,
+        }
+    }
+
+    /// The entry as a toggle of something, ticked when it is `shown`.
+    fn toggle(self, shown: bool) -> Self {
+        Self {
+            checked: Some(shown),
+            ..self
         }
     }
 }
@@ -215,18 +227,16 @@ pub fn sections(app: &App, menu: Menu) -> Vec<Vec<Entry>> {
                 )],
             ]
         }
-        Menu::Tools => vec![vec![
-            action(
-                msg::MENU_TOOLS_REPUBLICAN,
-                Action::Converter(Calendar::Republican),
-                true,
-            ),
-            action(
-                msg::MENU_TOOLS_JULIAN,
-                Action::Converter(Calendar::Julian),
-                true,
-            ),
-        ]],
+        Menu::Tools => {
+            let open = app.converter().map(Converter::calendar);
+            let converter = |label: MessageId, calendar: Calendar| {
+                action(label, Action::Converter(calendar), true).toggle(open == Some(calendar))
+            };
+            vec![vec![
+                converter(msg::MENU_TOOLS_REPUBLICAN, Calendar::Republican),
+                converter(msg::MENU_TOOLS_JULIAN, Calendar::Julian),
+            ]]
+        }
         Menu::Help => vec![
             vec![action(
                 msg::MENU_HELP_CHECK_UPDATES,
@@ -256,26 +266,41 @@ pub fn submenu_entries(app: &App, submenu: Submenu) -> Vec<Entry> {
 }
 
 fn bar_text(theme: &Theme) -> iced::Color {
-    theme.extended_palette().background.weaker.text
+    theme.extended_palette().background.neutral.text
 }
 
 /// The menu bar: the navigation button, then the menus' buttons.
 pub fn bar(app: &App) -> Element<'_, Message> {
-    bar_of(app.localizer(), app.menu(), app.library_failure().is_none())
+    bar_of(
+        app.localizer(),
+        app.menu(),
+        app.library_failure().is_none(),
+        app.settings().navigation_expanded,
+    )
 }
 
 /// The menu bar with the `open` menu's button highlighted; its buttons only
 /// react when `enabled`.
-fn bar_of<'a>(l: &Localizer, open: Option<Menu>, enabled: bool) -> Element<'a, Message> {
+fn bar_of<'a>(
+    l: &Localizer,
+    open: Option<Menu>,
+    enabled: bool,
+    navigation_expanded: bool,
+) -> Element<'a, Message> {
     let toggle = button(icons::menu(bar_text))
         .padding(TOGGLE_PADDING)
         .width(Length::Fixed(TOGGLE_SIDE))
         .height(Length::Fixed(TOGGLE_SIDE))
         .style(theme::menu_title(false))
         .on_press_maybe(enabled.then_some(Message::ToggleNavigation));
+    let toggle_name = if navigation_expanded {
+        msg::MENU_REDUCE_NAVIGATION
+    } else {
+        msg::MENU_EXPAND_NAVIGATION
+    };
     let toggle = tooltip(
         toggle,
-        container(text(l.text(msg::MENU_TOGGLE_NAVIGATION)).size(13))
+        container(text(l.text(toggle_name)).size(13))
             .padding(6)
             .style(theme::panel),
         tooltip::Position::Bottom,
@@ -306,17 +331,26 @@ fn bar_of<'a>(l: &Localizer, open: Option<Menu>, enabled: bool) -> Element<'a, M
         .height(Length::Fixed(BAR_HEIGHT))
         .width(Length::Fill)
         .align_y(Alignment::Center)
-        .style(theme::bar)
+        .style(theme::menu_bar)
         .into()
 }
 
-/// An entry drawn in a menu: its label, its shortcut, and an arrow when it
-/// opens a submenu.
-fn entry_button<'a>(entry: Entry) -> button::Button<'a, Message> {
-    let mut line = row![text(entry.label).size(ENTRY_SIZE).width(Length::Fill)]
+/// An entry drawn in a menu: its tick in the `ticks` column of a menu that
+/// has one, its label, its shortcut, and an arrow when it opens a submenu.
+fn entry_button<'a>(entry: Entry, ticks: bool) -> button::Button<'a, Message> {
+    let mut line = row![]
         .spacing(12)
         .height(Length::Fill)
         .align_y(Alignment::Center);
+    if ticks {
+        let tick: Element<'a, Message> = if entry.checked == Some(true) {
+            icons::check(theme::panel_text).into()
+        } else {
+            space().into()
+        };
+        line = line.push(container(tick).width(Length::Fixed(icons::CHECK_SIZE)));
+    }
+    line = line.push(text(entry.label).size(ENTRY_SIZE).width(Length::Fill));
     if let Some(shortcut) = entry.shortcut {
         line = line.push(text(shortcut).size(ENTRY_SIZE - 1.0).style(theme::muted));
     }
@@ -339,6 +373,11 @@ fn entry_button<'a>(entry: Entry) -> button::Button<'a, Message> {
 /// click anywhere outside them closes the menu.
 pub fn panel(app: &App, menu: Menu) -> Element<'_, Message> {
     let sections = sections(app, menu);
+    // The labels of a menu with a toggle leave room for its tick.
+    let ticks = sections
+        .iter()
+        .flatten()
+        .any(|entry| entry.checked.is_some());
     let submenu = app.submenu();
     let mut entries = Column::new().width(Length::Fixed(PANEL_WIDTH));
     // Where the open submenu's entry is, from the top of the entries.
@@ -364,7 +403,7 @@ pub fn panel(app: &App, menu: Menu) -> Element<'_, Message> {
                 }
                 Target::Submenu(_) | Target::Action(_) => submenu.map(|_| None),
             };
-            let button = entry_button(entry);
+            let button = entry_button(entry, ticks);
             entries = match hovered {
                 Some(hovered) => {
                     entries.push(mouse_area(button).on_enter(Message::SubmenuHovered(hovered)))
@@ -391,7 +430,7 @@ pub fn panel(app: &App, menu: Menu) -> Element<'_, Message> {
     if let (Some(submenu), Some(entry_top)) = (submenu, submenu_top) {
         let entries = submenu_entries(app, submenu).into_iter().fold(
             Column::new().width(Length::Fixed(PANEL_WIDTH)),
-            |column, entry| column.push(entry_button(entry)),
+            |column, entry| column.push(entry_button(entry, false)),
         );
         layers.push(floating(
             container(entries)
@@ -432,7 +471,7 @@ mod tests {
     fn menus_open_under_buttons_as_wide_as_their_titles() {
         for language in [Language::English, Language::French] {
             let l = Localizer::new(language);
-            let mut ui = simulator(bar_of(&l, None, true));
+            let mut ui = simulator(bar_of(&l, None, true, true));
             for menu in Menu::ALL {
                 let label = l.text(menu.title());
                 // The title fills its button inside the padding.

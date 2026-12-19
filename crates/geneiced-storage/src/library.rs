@@ -16,8 +16,8 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 
 use geneiced_core::{
-    FamilyTree, Language, ParentAges, Person, Settings, ThemePreference, TreeSettings, WarningKind,
-    WarningKinds,
+    FamilyTree, Language, LongNames, NameOrder, ParentAges, Person, Settings, ThemePreference,
+    TreeSettings, WarningKind, WarningKinds,
 };
 use rusqlite::{Connection, OptionalExtension, params};
 use uuid::Uuid;
@@ -42,6 +42,15 @@ const KEY_UNDO_HISTORY_SIZE: &str = "undo_history_size";
 const KEY_PARENT_AGE_YOUNGEST: &str = "parent_age_youngest";
 const KEY_PARENT_AGE_OLDEST: &str = "parent_age_oldest";
 const KEY_CHECK_FOR_UPDATES: &str = "check_for_updates";
+const KEY_SHOW_MARRIED_NAME: &str = "show_married_name";
+const KEY_SHOW_ALL_FIRST_NAMES: &str = "show_all_first_names";
+/// How every first name fits on a summary card: [`LongNames::code`].
+const KEY_LONG_FIRST_NAMES: &str = "long_first_names";
+/// Which name comes first on a summary card: [`NameOrder::code`].
+const KEY_CARD_NAME_ORDER: &str = "card_name_order";
+/// Whether the navigation bar shows the pages' names (`true`) or only their
+/// icons (`false`).
+const KEY_NAVIGATION_EXPANDED: &str = "navigation_expanded";
 /// The kinds of data warnings turned off, separated by commas: kinds added
 /// by later versions are on.
 const KEY_DISABLED_WARNINGS: &str = "disabled_warnings";
@@ -405,6 +414,36 @@ impl Library {
                 Err(_) => tracing::warn!(value, "ignoring invalid update check option"),
             }
         }
+        if let Some(value) = get_setting(&connection, KEY_SHOW_MARRIED_NAME)? {
+            match value.parse() {
+                Ok(shown) => settings.card_display.married_name = shown,
+                Err(_) => tracing::warn!(value, "ignoring invalid married name option"),
+            }
+        }
+        if let Some(value) = get_setting(&connection, KEY_SHOW_ALL_FIRST_NAMES)? {
+            match value.parse() {
+                Ok(shown) => settings.card_display.all_first_names = shown,
+                Err(_) => tracing::warn!(value, "ignoring invalid first names option"),
+            }
+        }
+        if let Some(code) = get_setting(&connection, KEY_LONG_FIRST_NAMES)? {
+            match LongNames::from_code(&code) {
+                Some(mode) => settings.card_display.long_names = mode,
+                None => tracing::warn!(code, "ignoring unknown long first names option"),
+            }
+        }
+        if let Some(code) = get_setting(&connection, KEY_CARD_NAME_ORDER)? {
+            match NameOrder::from_code(&code) {
+                Some(order) => settings.card_display.name_order = order,
+                None => tracing::warn!(code, "ignoring unknown card name order"),
+            }
+        }
+        if let Some(value) = get_setting(&connection, KEY_NAVIGATION_EXPANDED)? {
+            match value.parse() {
+                Ok(expanded) => settings.navigation_expanded = expanded,
+                Err(_) => tracing::warn!(value, "ignoring invalid navigation bar option"),
+            }
+        }
         if let Some(value) = get_setting(&connection, KEY_DISABLED_WARNINGS)? {
             settings.warning_kinds = WarningKinds::ALL;
             for code in value
@@ -450,6 +489,31 @@ impl Library {
             &transaction,
             KEY_CHECK_FOR_UPDATES,
             &settings.check_for_updates.to_string(),
+        )?;
+        set_setting(
+            &transaction,
+            KEY_SHOW_MARRIED_NAME,
+            &settings.card_display.married_name.to_string(),
+        )?;
+        set_setting(
+            &transaction,
+            KEY_SHOW_ALL_FIRST_NAMES,
+            &settings.card_display.all_first_names.to_string(),
+        )?;
+        set_setting(
+            &transaction,
+            KEY_LONG_FIRST_NAMES,
+            settings.card_display.long_names.code(),
+        )?;
+        set_setting(
+            &transaction,
+            KEY_CARD_NAME_ORDER,
+            settings.card_display.name_order.code(),
+        )?;
+        set_setting(
+            &transaction,
+            KEY_NAVIGATION_EXPANDED,
+            &settings.navigation_expanded.to_string(),
         )?;
         let disabled: Vec<&str> = settings
             .warning_kinds

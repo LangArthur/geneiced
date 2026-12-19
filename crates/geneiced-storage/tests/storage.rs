@@ -14,9 +14,9 @@ use geneiced_core::generator::{GeneratorConfig, generate};
 use geneiced_core::merge::{plan_mark_distinct, plan_merge};
 use geneiced_core::{
     Ceremony, Change, Date, Document, Event, EventKind, EventPlace, EventRef, EventTypeId, Family,
-    FamilyTree, History, KindInput, Language, Operation, ParentAges, ParentSlot, Participants,
-    Person, PersonDraft, PersonId, Place, PlaceInput, Settings, Sex, ThemePreference, TreeSettings,
-    WarningKind, WarningKinds,
+    FamilyTree, History, KindInput, Language, LongNames, NameOrder, Operation, ParentAges,
+    ParentSlot, Participants, Person, PersonDraft, PersonId, Place, PlaceInput, Settings, Sex,
+    ThemePreference, TreeSettings, WarningKind, WarningKinds,
 };
 use geneiced_storage::{Library, StorageError, TreeState, UnavailableReason, pictures};
 
@@ -472,6 +472,11 @@ fn settings_round_trip_and_default() {
     settings.theme = None;
     settings.parent_ages = ParentAges::new(14, 70).unwrap();
     settings.check_for_updates = false;
+    settings.card_display.married_name = false;
+    settings.card_display.all_first_names = true;
+    settings.card_display.long_names = LongNames::ShrinkText;
+    settings.card_display.name_order = NameOrder::FirstNamesFirst;
+    settings.navigation_expanded = false;
     settings
         .warning_kinds
         .set(WarningKind::EventAfterDeath, false);
@@ -481,6 +486,11 @@ fn settings_round_trip_and_default() {
     assert_eq!(loaded.theme, None);
     assert_eq!(loaded.parent_ages, settings.parent_ages);
     assert!(!loaded.check_for_updates);
+    assert!(!loaded.card_display.married_name);
+    assert!(loaded.card_display.all_first_names);
+    assert_eq!(loaded.card_display.long_names, LongNames::ShrinkText);
+    assert_eq!(loaded.card_display.name_order, NameOrder::FirstNamesFirst);
+    assert!(!loaded.navigation_expanded);
     assert_eq!(
         loaded.warning_kinds.disabled().collect::<Vec<_>>(),
         [WarningKind::EventAfterDeath, WarningKind::ParentTooOld]

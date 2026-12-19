@@ -1,10 +1,13 @@
-//! The settings dialog: language, theme, undo history, data warnings and
-//! the update check. Every change is applied and saved at once.
+//! The settings dialog: language, theme, what the cards show, undo history,
+//! data warnings and the update check. Every change is applied and saved at
+//! once.
 
-use geneiced_core::{Language, ParentAges, Settings, ThemePreference, WarningKind, WarningKinds};
+use geneiced_core::{
+    Language, LongNames, NameOrder, Settings, ThemePreference, WarningKind, WarningKinds,
+};
 use geneiced_i18n::{MessageId, msg};
 use iced::widget::{button, column, radio, row, space, text, text_input};
-use iced::{Element, Length};
+use iced::{Element, Length, Padding};
 
 use crate::app::{App, Message};
 use crate::check::check;
@@ -12,6 +15,8 @@ use crate::modal::{self, Height};
 use crate::theme;
 
 const WIDTH: f32 = 680.0;
+/// The choice of how every first name fits, set in under its tick.
+const LONG_NAMES_INDENT: f32 = 28.0;
 
 /// The settings dialog.
 pub fn view(app: &App) -> Element<'_, Message> {
@@ -45,6 +50,73 @@ pub fn view(app: &App) -> Element<'_, Message> {
                 Message::ThemeSelected,
             ))
         });
+    // A tick, then the help under it.
+    let option =
+        |label: MessageId, help: Option<MessageId>, on: bool, toggled: fn(bool) -> Message| {
+            let mut content = column![check(l.text(label), on, toggled),].spacing(6);
+            if let Some(help) = help {
+                content = content.push(text(l.text(help)).size(13).style(theme::muted));
+            }
+            content
+        };
+    let display = settings.card_display;
+    let orders = NameOrder::ALL
+        .into_iter()
+        .fold(row![].spacing(24), |row, order| {
+            let label = match order {
+                NameOrder::LastNameFirst => l.text(msg::SETTINGS_NAME_ORDER_LAST_NAME),
+                NameOrder::FirstNamesFirst => l.text(msg::SETTINGS_NAME_ORDER_FIRST_NAMES),
+            };
+            row.push(radio(
+                label,
+                order,
+                Some(display.name_order),
+                Message::NameOrderSelected,
+            ))
+        });
+    let mut cards = column![
+        option(
+            msg::SETTINGS_SHOW_MARRIED_NAME,
+            Some(msg::SETTINGS_SHOW_MARRIED_NAME_HELP),
+            display.married_name,
+            Message::MarriedNameToggled,
+        ),
+        column![text(l.text(msg::SETTINGS_NAME_ORDER)), orders].spacing(8),
+        option(
+            msg::SETTINGS_SHOW_ALL_FIRST_NAMES,
+            None,
+            display.all_first_names,
+            Message::AllFirstNamesToggled,
+        ),
+    ]
+    .spacing(12);
+    // How every first name fits, under its tick, while it is ticked.
+    if display.all_first_names {
+        let modes = LongNames::ALL
+            .into_iter()
+            .fold(row![].spacing(24), |row, mode| {
+                let label = match mode {
+                    LongNames::GrowCard => l.text(msg::SETTINGS_LONG_NAMES_GROW),
+                    LongNames::ShrinkText => l.text(msg::SETTINGS_LONG_NAMES_SHRINK),
+                };
+                row.push(
+                    radio(
+                        label,
+                        mode,
+                        Some(display.long_names),
+                        Message::LongNamesSelected,
+                    )
+                    .size(16)
+                    .text_size(14),
+                )
+            });
+        cards = cards.push(
+            column![text(l.text(msg::SETTINGS_LONG_NAMES)).size(14), modes]
+                .spacing(8)
+                .padding(Padding::ZERO.left(LONG_NAMES_INDENT)),
+        );
+    }
+
     let range = Settings::UNDO_HISTORY_SIZE_RANGE;
     let undo = column![
         text_input("", app.undo_history_size_draft())
@@ -77,7 +149,6 @@ pub fn view(app: &App) -> Element<'_, Message> {
         ]
         .spacing(4)
     };
-    let (young_range, old_range) = (ParentAges::YOUNGEST_RANGE, ParentAges::OLDEST_RANGE);
     let parent_ages = column![
         text(l.text(msg::SETTINGS_PARENT_AGES)).size(15),
         row![
@@ -85,17 +156,9 @@ pub fn view(app: &App) -> Element<'_, Message> {
             age_input(l.text(msg::SETTINGS_PARENT_OLDEST), oldest, true),
         ]
         .spacing(16),
-        text(l.format(
-            msg::SETTINGS_PARENT_AGES_HELP,
-            &[
-                ("youngest_min", i64::from(*young_range.start()).into()),
-                ("youngest_max", i64::from(*young_range.end()).into()),
-                ("oldest_min", i64::from(*old_range.start()).into()),
-                ("oldest_max", i64::from(*old_range.end()).into()),
-            ],
-        ))
-        .size(13)
-        .style(theme::muted),
+        text(l.text(msg::SETTINGS_PARENT_AGES_HELP))
+            .size(13)
+            .style(theme::muted),
     ]
     .spacing(6);
 
@@ -135,39 +198,30 @@ pub fn view(app: &App) -> Element<'_, Message> {
         .push(space().height(8))
         .push(parent_ages);
 
-    let updates = column![
-        check(
-            l.text(msg::SETTINGS_CHECK_UPDATES),
-            settings.check_for_updates,
-            Message::CheckForUpdatesToggled,
-        ),
-        text(l.format(
-            msg::SETTINGS_CHECK_UPDATES_HELP,
-            &[("version", geneiced_update::CURRENT.into())],
-        ))
-        .size(13)
-        .style(theme::muted),
-    ]
+    let updates = column![check(
+        l.text(msg::SETTINGS_CHECK_UPDATES),
+        settings.check_for_updates,
+        Message::CheckForUpdatesToggled,
+    ),]
     .spacing(6);
 
     let sections = column![
         section(l.text(msg::SETTINGS_LANGUAGE), languages.into()),
         section(l.text(msg::SETTINGS_THEME), themes.into()),
+        section(l.text(msg::SETTINGS_CARDS), cards.into()),
         section(l.text(msg::SETTINGS_UNDO_HISTORY), undo.into()),
         section(l.text(msg::SETTINGS_WARNINGS), warnings.into()),
         section(l.text(msg::SETTINGS_UPDATES), updates.into()),
     ]
     .spacing(28);
-    let close = button(text(l.text(msg::DIALOG_CLOSE)))
-        .style(button::secondary)
-        .padding([8, 16])
-        .on_press(Message::CloseDialog);
     modal::frame(
+        l,
         l.text(msg::SETTINGS_TITLE),
         sections,
-        vec![close.into()],
+        Vec::new(),
         WIDTH,
         Height::Scrolling,
+        Some(Message::CloseDialog),
     )
 }
 

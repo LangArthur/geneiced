@@ -89,17 +89,47 @@ impl Camera {
         }
     }
 
-    /// The camera showing the whole of `bounds` with `padding` pixels around
-    /// it, never zoomed in beyond 1.
-    pub fn fit(bounds: Rect, viewport: Size, padding: f32) -> Camera {
+    /// The camera showing the whole of `bounds` centred in the viewport
+    /// less `padding`, never zoomed in beyond 1.
+    pub fn fit(bounds: Rect, viewport: Size, padding: Insets) -> Camera {
         let available = Size::new(
-            (viewport.width - 2.0 * padding).max(1.0),
-            (viewport.height - 2.0 * padding).max(1.0),
+            (viewport.width - padding.left - padding.right).max(1.0),
+            (viewport.height - padding.top - padding.bottom).max(1.0),
         );
         let zoom = (available.width / bounds.width.max(1.0))
             .min(available.height / bounds.height.max(1.0))
             .min(1.0);
-        Camera::new(bounds.center(), zoom)
+        let camera = Camera::new(bounds.center(), zoom);
+        // The centre of the free area, relative to the viewport centre.
+        let shift = Vector::new(
+            (padding.left - padding.right) / 2.0,
+            (padding.top - padding.bottom) / 2.0,
+        );
+        Camera {
+            center: camera.center - shift * (1.0 / camera.zoom),
+            zoom: camera.zoom,
+        }
+    }
+}
+
+/// Space kept free along each edge of a viewport, in pixels.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Insets {
+    pub top: f32,
+    pub right: f32,
+    pub bottom: f32,
+    pub left: f32,
+}
+
+impl Insets {
+    /// The same space along every edge.
+    pub const fn uniform(space: f32) -> Self {
+        Self {
+            top: space,
+            right: space,
+            bottom: space,
+            left: space,
+        }
     }
 }
 
@@ -290,13 +320,55 @@ mod tests {
     #[test]
     fn fitting_shows_the_whole_layout() {
         let bounds = Rect::new(-1000.0, -500.0, 2000.0, 600.0);
-        let camera = Camera::fit(bounds, VIEWPORT, 20.0);
+        let camera = Camera::fit(bounds, VIEWPORT, Insets::uniform(20.0));
         assert_eq!(camera.center, bounds.center());
         let visible = camera.visible(VIEWPORT);
         assert!(visible.x <= bounds.x && visible.right() >= bounds.right());
         assert!(visible.y <= bounds.y && visible.bottom() >= bounds.bottom());
         // Small layouts are not magnified.
-        let small = Camera::fit(Rect::new(0.0, 0.0, 10.0, 10.0), VIEWPORT, 20.0);
+        let small = Camera::fit(
+            Rect::new(0.0, 0.0, 10.0, 10.0),
+            VIEWPORT,
+            Insets::uniform(20.0),
+        );
         assert_eq!(small.zoom(), 1.0);
+    }
+
+    #[test]
+    fn fitting_keeps_the_layout_out_of_the_insets() {
+        let padding = Insets {
+            top: 90.0,
+            right: 10.0,
+            bottom: 30.0,
+            left: 50.0,
+        };
+        // Limited by its height, then by its width.
+        for bounds in [
+            Rect::new(-300.0, -200.0, 600.0, 1200.0),
+            Rect::new(-300.0, -200.0, 3000.0, 400.0),
+        ] {
+            let camera = Camera::fit(bounds, VIEWPORT, padding);
+            let screen = camera.rect_to_screen(bounds, VIEWPORT);
+            assert!(screen.x >= padding.left - 1e-3);
+            assert!(screen.y >= padding.top - 1e-3);
+            assert!(screen.right() <= VIEWPORT.width - padding.right + 1e-3);
+            assert!(screen.bottom() <= VIEWPORT.height - padding.bottom + 1e-3);
+            // Centred in the free area.
+            let free = Rect::new(
+                padding.left,
+                padding.top,
+                VIEWPORT.width - padding.left - padding.right,
+                VIEWPORT.height - padding.top - padding.bottom,
+            );
+            assert!(close(screen.center(), free.center()));
+        }
+        // A small layout, not magnified, is centred in the free area too.
+        let small = Rect::new(0.0, 0.0, 10.0, 10.0);
+        let camera = Camera::fit(small, VIEWPORT, padding);
+        assert_eq!(camera.zoom(), 1.0);
+        assert!(close(
+            camera.to_screen(small.center(), VIEWPORT),
+            Point::new(420.0, 330.0)
+        ));
     }
 }

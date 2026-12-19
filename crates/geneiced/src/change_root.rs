@@ -9,12 +9,11 @@ use geneiced_core::root::{RootChange, plan_change_root};
 use geneiced_core::search::fold;
 use geneiced_core::{EditError, EventKind, FamilyTree, NameIndex, PersonId};
 use geneiced_i18n::{Localizer, msg};
-use iced::widget::{
-    Column, Id, button, column, container, row, scrollable, space, text, text_input,
-};
-use iced::{Alignment, Element, Length};
+use iced::widget::{Column, Id, button, column, container, scrollable, text, text_input};
+use iced::{Element, Length};
 
 use crate::errors;
+use crate::modal::{self, Height};
 use crate::person_search::{self, PersonSearch};
 use crate::shortcuts::Direction;
 use crate::theme;
@@ -204,15 +203,37 @@ impl Dialog {
     }
 
     pub fn view<'a>(&'a self, tree: &'a FamilyTree, l: &Localizer) -> Element<'a, Message> {
-        let content = match &self.stage {
-            Stage::Choose(choice) => choice.view(tree, l),
-            Stage::Done(summary) => summary.view(tree, l),
+        let (title, body, buttons) = match &self.stage {
+            Stage::Choose(choice) => {
+                let confirm = choice
+                    .chosen
+                    .filter(|_| choice.error.is_none())
+                    .map(|_| Message::Confirm);
+                let change = button(text(l.text(msg::CHANGE_ROOT_CONFIRM)))
+                    .style(button::primary)
+                    .padding([8, 16])
+                    .on_press_maybe(confirm);
+                (
+                    msg::CHANGE_ROOT_TITLE,
+                    choice.view(tree, l),
+                    vec![change.into()],
+                )
+            }
+            Stage::Done(summary) => (
+                msg::CHANGE_ROOT_DONE_TITLE,
+                summary.view(tree, l),
+                Vec::new(),
+            ),
         };
-        container(content.spacing(14))
-            .padding(24)
-            .width(Length::Fixed(WIDTH))
-            .style(theme::panel)
-            .into()
+        modal::frame(
+            l,
+            l.text(title),
+            body.spacing(14),
+            buttons,
+            WIDTH,
+            Height::Contents,
+            Some(Message::Close),
+        )
     }
 }
 
@@ -284,7 +305,6 @@ impl Choice {
         }
 
         let mut content = column![
-            text(l.text(msg::CHANGE_ROOT_TITLE)).size(22),
             text(l.format(msg::CHANGE_ROOT_CURRENT, &[("name", current.into())])).size(14),
             text(l.text(msg::CHANGE_ROOT_HELP))
                 .size(13)
@@ -299,32 +319,12 @@ impl Choice {
         if let Some(error) = &self.error {
             content = content.push(text(error.clone()).size(13).style(theme::error_text));
         }
-        let confirm = self
-            .chosen
-            .filter(|_| self.error.is_none())
-            .map(|_| Message::Confirm);
-        content
-            .push(
-                container(text(l.text(msg::CHANGE_ROOT_IRREVERSIBLE)).size(13))
-                    .padding([8, 12])
-                    .width(Length::Fill)
-                    .style(theme::attention_box),
-            )
-            .push(
-                row![
-                    space::horizontal(),
-                    button(text(l.text(msg::DIALOG_CANCEL)))
-                        .style(button::secondary)
-                        .padding([8, 16])
-                        .on_press(Message::Close),
-                    button(text(l.text(msg::CHANGE_ROOT_CONFIRM)))
-                        .style(button::primary)
-                        .padding([8, 16])
-                        .on_press_maybe(confirm),
-                ]
-                .spacing(8)
-                .align_y(Alignment::Center),
-            )
+        content.push(
+            container(text(l.text(msg::CHANGE_ROOT_IRREVERSIBLE)).size(13))
+                .padding([8, 12])
+                .width(Length::Fill)
+                .style(theme::attention_box),
+        )
     }
 }
 
@@ -332,7 +332,6 @@ impl Summary {
     fn view<'a>(&'a self, tree: &'a FamilyTree, l: &Localizer) -> Column<'a, Message> {
         let root = name(tree, self.root, l);
         let mut content = column![
-            text(l.text(msg::CHANGE_ROOT_DONE_TITLE)).size(22),
             text(l.format(msg::CHANGE_ROOT_DONE, &[("name", root.into())])).size(14),
             text(l.format(msg::CHANGE_ROOT_LEFT, &[("count", self.left.len().into())])).size(14),
         ];
@@ -370,16 +369,7 @@ impl Summary {
             };
             content = content.push(scrollable(list).height(height));
         }
-        content.push(
-            row![
-                space::horizontal(),
-                button(text(l.text(msg::DIALOG_CLOSE)))
-                    .style(button::primary)
-                    .padding([8, 16])
-                    .on_press(Message::Close),
-            ]
-            .align_y(Alignment::Center),
-        )
+        content
     }
 }
 

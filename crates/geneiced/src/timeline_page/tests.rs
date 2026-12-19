@@ -167,6 +167,19 @@ impl Fixture {
         .is_ok()
     }
 
+    /// Clicks the element of `id`, `None` if it is not shown.
+    fn click_id(&self, id: &'static str) -> Option<Vec<Message>> {
+        let mut ui = simulator(view(
+            &self.view,
+            self.document.tree(),
+            &self.localizer,
+            None,
+            std::convert::identity,
+        ));
+        ui.click(iced_test::selector::id(id)).ok()?;
+        Some(ui.into_messages().collect())
+    }
+
     /// Clicks the widget showing `label` and returns the produced messages.
     fn click(&self, label: &str) -> Vec<Message> {
         let mut ui = simulator(view(
@@ -188,7 +201,6 @@ fn only_exact_dates_are_placed_and_the_whole_range_is_shown() {
     let fixture = Fixture::new();
     let layout = &fixture.view.layout;
     assert_eq!(layout.len(), 4);
-    assert!(fixture.shows("4 events"));
     assert!(fixture.shows("Only events with an exact date (day, month and year) are shown."));
 
     // Fitted to the viewport: the first event on the left, the chip of the
@@ -262,7 +274,7 @@ fn hidden_types_are_left_out_and_saved_in_the_settings() {
     fixture.send(Message::TypeToggled(EventKind::Custom(CENSUS), false));
     assert_eq!(fixture.view.layout.len(), 3);
     assert!(!fixture.view.settings().is_shown(EventKind::Custom(CENSUS)));
-    assert!(fixture.shows("1 type hidden"));
+    assert!(fixture.shows("1 hidden"));
 
     fixture.send(Message::AllTypes(false));
     assert!(fixture.view.layout.is_empty());
@@ -279,7 +291,68 @@ fn a_tree_without_exact_dates_says_so() {
     let fixture = Fixture::with_tree(FamilyTree::new("Empty", Person::new(id(1))));
     assert!(fixture.view.layout.is_empty());
     assert!(fixture.shows("No event has an exact date yet."));
-    assert!(fixture.shows("0 events"));
+    assert!(fixture.shows("Filters"));
+    assert!(fixture.click_id(view::FIT_BUTTON).is_none());
+}
+
+#[test]
+fn the_filters_float_at_the_top_right_with_their_values() {
+    let mut fixture = Fixture::new();
+    assert!(fixture.shows("Filters"));
+    // The button fitting the timeline is on the left of the box, at the top
+    // right of the page.
+    let mut ui = simulator(view(
+        &fixture.view,
+        fixture.document.tree(),
+        &fixture.localizer,
+        None,
+        std::convert::identity,
+    ));
+    let fit = ui
+        .find(iced_test::selector::id(view::FIT_BUTTON))
+        .unwrap()
+        .bounds();
+    let heading = ui.find("Filters").unwrap().bounds();
+    assert!(fit.x + fit.width < heading.x);
+    assert!(fit.x > VIEWPORT.width / 2.0);
+    assert!(fit.y < heading.y);
+    drop(ui);
+    // It stays beside the box when the wider list of persons opens.
+    fixture.send(Message::TogglePersons);
+    let mut ui = simulator(view(
+        &fixture.view,
+        fixture.document.tree(),
+        &fixture.localizer,
+        None,
+        std::convert::identity,
+    ));
+    let moved = ui
+        .find(iced_test::selector::id(view::FIT_BUTTON))
+        .unwrap()
+        .bounds();
+    assert_eq!(moved, fit);
+    drop(ui);
+    fixture.send(Message::CloseFilter);
+    // Each value opens its list.
+    assert!(matches!(
+        fixture.click("All").as_slice(),
+        [Message::ToggleFilter]
+    ));
+    assert!(matches!(
+        fixture.click("Everyone").as_slice(),
+        [Message::TogglePersons]
+    ));
+    // The button of the family tree fits the timeline to the screen.
+    assert!(matches!(
+        fixture.click_id(view::FIT_BUTTON).as_deref(),
+        Some([Message::Fit])
+    ));
+    // Its list opens under the box; a click outside closes it.
+    fixture.send(Message::ToggleFilter);
+    assert!(fixture.shows("Show all"));
+    assert!(fixture.shows("Filters"));
+    fixture.send(Message::CloseFilter);
+    assert_eq!(fixture.view.panel, None);
 }
 
 #[test]
@@ -355,7 +428,7 @@ fn the_person_filter_keeps_the_events_of_the_chosen_persons() {
     assert!(fixture.view.person_search.is_none());
     // His birth and his marriage.
     assert_eq!(fixture.view.layout.len(), 2);
-    assert!(fixture.shows("Events of 1 person"));
+    assert!(fixture.shows("1 person"));
     assert!(fixture.shows("Only the events of these persons are shown."));
     // All related events: also the census where he was present.
     fixture.send(Message::RelatedToggled(true));

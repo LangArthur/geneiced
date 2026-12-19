@@ -4,8 +4,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use geneiced_core::{
-    Applied, Document, Language, ParentAges, PersonId, Settings, ThemePreference, TreeSettings,
-    WarningKind, WarningKinds,
+    Applied, CardDisplay, Document, Language, LongNames, NameOrder, ParentAges, PersonId, Settings,
+    ThemePreference, TreeSettings, WarningKind, WarningKinds,
 };
 use geneiced_i18n::{Arg, Localizer, MessageId, msg};
 use geneiced_storage::{
@@ -213,6 +213,7 @@ pub struct LibraryFailure {
 #[derive(Debug, Clone)]
 pub enum Message {
     SystemTheme(iced::theme::Mode),
+    /// Expands or reduces the navigation bar.
     ToggleNavigation,
     ToggleMenu(Menu),
     CloseMenu,
@@ -272,6 +273,15 @@ pub enum Message {
     },
     LanguageSelected(Language),
     ThemeSelected(ThemePreference),
+    /// The married name field was shown (`true`) or hidden.
+    MarriedNameToggled(bool),
+    /// The summary cards were set to show every first name (`true`) or the
+    /// first one only.
+    AllFirstNamesToggled(bool),
+    /// How every first name fits on a summary card was chosen.
+    LongNamesSelected(LongNames),
+    /// Which name comes first on the summary cards was chosen.
+    NameOrderSelected(NameOrder),
     UndoHistorySizeChanged(String),
     /// The youngest (`false`) or oldest (`true`) parent age was typed.
     ParentAgeChanged {
@@ -318,7 +328,6 @@ pub struct App {
     localizer: Localizer,
     page: Page,
     tree: TreeState,
-    nav_open: bool,
     menu: Option<Menu>,
     /// The submenu open in the open menu.
     submenu: Option<Submenu>,
@@ -427,7 +436,6 @@ impl App {
             system_theme: None,
             page: Page::FamilyTree,
             tree,
-            nav_open: true,
             menu: None,
             submenu: None,
             recent: Vec::new(),
@@ -462,10 +470,6 @@ impl App {
 
     pub fn tree(&self) -> &TreeState {
         &self.tree
-    }
-
-    pub fn nav_open(&self) -> bool {
-        self.nav_open
     }
 
     /// The open menu of the menu bar.
@@ -638,8 +642,8 @@ impl App {
                 Task::none()
             }
             Message::ToggleNavigation => {
-                self.nav_open = !self.nav_open;
-                Task::none()
+                self.settings.navigation_expanded = !self.settings.navigation_expanded;
+                self.save_settings()
             }
             Message::ToggleMenu(menu) => {
                 let open = (self.menu != Some(menu) && self.library.is_ok()).then_some(menu);
@@ -726,7 +730,7 @@ impl App {
                 ])
             }
             Message::CloseDialog => {
-                self.dialog = None;
+                self.close_dialog();
                 Task::none()
             }
             Message::NewTree(message) => self.update_new_tree(message),
@@ -941,6 +945,34 @@ impl App {
                 self.settings.theme = Some(preference);
                 self.refresh_theme();
                 self.save_settings()
+            }
+            Message::MarriedNameToggled(shown) => {
+                let display = CardDisplay {
+                    married_name: shown,
+                    ..self.settings.card_display
+                };
+                self.set_card_display(display)
+            }
+            Message::AllFirstNamesToggled(shown) => {
+                let display = CardDisplay {
+                    all_first_names: shown,
+                    ..self.settings.card_display
+                };
+                self.set_card_display(display)
+            }
+            Message::LongNamesSelected(long_names) => {
+                let display = CardDisplay {
+                    long_names,
+                    ..self.settings.card_display
+                };
+                self.set_card_display(display)
+            }
+            Message::NameOrderSelected(name_order) => {
+                let display = CardDisplay {
+                    name_order,
+                    ..self.settings.card_display
+                };
+                self.set_card_display(display)
             }
             Message::UndoHistorySizeChanged(draft) => {
                 let draft: String = draft.chars().filter(char::is_ascii_digit).take(4).collect();
@@ -1288,7 +1320,7 @@ impl App {
         let (page, message) = if outside {
             (
                 Page::OutsidePersons,
-                tree_page::Message::OpenOutside(person),
+                tree_page::Message::ShowOutside(person),
             )
         } else {
             (Page::FamilyTree, tree_page::Message::Select(person))
@@ -1311,6 +1343,7 @@ impl App {
                     opened.settings.tree_view,
                     opened.pictures_dir,
                     self.settings.warning_checks(),
+                    self.settings.card_display,
                 );
                 let mut timeline_settings = opened.settings.timeline;
                 // Identifiers of removed custom types may be reused by now.
@@ -1403,6 +1436,14 @@ impl App {
         }
     }
 
+    /// Closes the dialog (Escape, its ×, a click outside it), unless it is
+    /// copying the tree, which cannot be stopped.
+    fn close_dialog(&mut self) {
+        if !matches!(&self.dialog, Some(Dialog::SaveAs(form)) if form.is_busy()) {
+            self.dialog = None;
+        }
+    }
+
     fn shortcut(&mut self, shortcut: Shortcut) -> Task<Message> {
         match shortcut {
             Shortcut::Escape => {
@@ -1415,10 +1456,8 @@ impl App {
                     // Its search results closed first.
                     return Task::none();
                 }
-                if let Some(dialog) = &self.dialog {
-                    if !matches!(dialog, Dialog::SaveAs(form) if form.is_busy()) {
-                        self.dialog = None;
-                    }
+                if self.dialog.is_some() {
+                    self.close_dialog();
                     return Task::none();
                 }
                 let (closed, outcome) = match &mut self.tree {
@@ -1679,12 +1718,14 @@ impl App {
             }
             Action::Find => self.find(),
             Action::Converter(calendar) => {
-                if self.converter.as_ref().map(Converter::calendar) != Some(calendar) {
-                    self.converter = Some(Converter::new(calendar));
+                // Choosing the converter shown closes it; the other replaces it.
+                if self.converter.as_ref().map(Converter::calendar) == Some(calendar) {
+                    self.converter = None;
+                    return Task::none();
                 }
-                self.converter
-                    .as_ref()
-                    .and_then(Converter::first_input)
+                let converter = self.converter.insert(Converter::new(calendar));
+                converter
+                    .first_input()
                     .map_or_else(Task::none, widget::operation::focus)
             }
             Action::About => self.handle(Message::ShowAbout),
@@ -1863,6 +1904,20 @@ impl App {
         }
     }
 
+    /// Changes what the cards show; the open tree's cards follow at once.
+    fn set_card_display(&mut self, display: CardDisplay) -> Task<Message> {
+        if display == self.settings.card_display {
+            return Task::none();
+        }
+        self.settings.card_display = display;
+        if let TreeState::Open(workspace) = &mut self.tree {
+            workspace
+                .view
+                .set_card_display(workspace.document.tree(), &self.localizer, display);
+        }
+        self.save_settings()
+    }
+
     fn save_settings(&mut self) -> Task<Message> {
         let Ok(library) = &self.library else {
             return Task::none();
@@ -2025,6 +2080,28 @@ mod tests {
         simulator(view(app)).find(label).is_ok()
     }
 
+    /// Clicks the close button (×) of the dialog and returns the produced
+    /// messages.
+    fn click_cross(app: &App) -> Vec<Message> {
+        let mut ui = simulator(view(app));
+        if let Err(error) = ui.click(iced_test::selector::id(crate::modal::CLOSE_BUTTON)) {
+            panic!("cannot click the close button: {error}");
+        }
+        ui.into_messages().collect()
+    }
+
+    /// Presses and releases the left button at `position` and returns the
+    /// produced messages.
+    fn press_at(app: &App, position: iced::Point) -> Vec<Message> {
+        let mut ui = simulator(view(app));
+        ui.point_at(position);
+        ui.simulate([
+            iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
+            iced::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)),
+        ]);
+        ui.into_messages().collect()
+    }
+
     fn open_new_tree(app: &mut App, library: &Library) {
         let root = Person {
             first_names: vec!["Aube".into()],
@@ -2071,8 +2148,10 @@ mod tests {
         let _ = app.update(Message::ShowNewTree);
         assert!(matches!(app.dialog(), Some(Dialog::NewTree(_))));
         assert!(shows(&app, "Root person"));
+        // The × replaces the Cancel button.
+        assert!(!shows(&app, "Cancel"));
 
-        let messages = click(&app, "Cancel");
+        let messages = click_cross(&app);
         for message in messages {
             let _ = app.update(message);
         }
@@ -2088,7 +2167,7 @@ mod tests {
 
         assert_eq!(app.page(), Page::FamilyTree);
         assert_eq!(app.title(), "Valbrume — Geneiced");
-        assert!(shows(&app, "Fit to screen"));
+        assert!(shows(&app, "Root person"));
         assert!(shows(&app, "Generations"));
         assert!(shows(&app, "The tree “Valbrume” was created."));
         let TreeState::Open(workspace) = app.tree() else {
@@ -2131,13 +2210,11 @@ mod tests {
         let (mut app, library) = start(dir.path());
         open_new_tree(&mut app, &library);
         let _ = app.update(Message::Navigate(Page::OutsidePersons));
-        assert!(shows(&app, "0 outside persons"));
         let _ = app.update(Message::Tree(tree_page::Message::NewOutsidePerson));
         let _ = app.update(Message::Tree(tree_page::Message::Editor(
             tree_page::EditorMessage::Input(tree_page::Field::FirstNames, "Rozenn".into()),
         )));
         let _ = app.update(Message::Tree(tree_page::Message::SaveForm));
-        assert!(shows(&app, "1 outside person"));
         let TreeState::Open(workspace) = &app.tree else {
             panic!("the tree should be open");
         };
@@ -2148,17 +2225,20 @@ mod tests {
             .find(|person| person.first_names == ["Rozenn"])
             .unwrap()
             .id;
+        assert!(workspace.view.is_outside(rozenn));
 
         // From another page, a link to an outside person opens their card
         // in their section.
         let _ = app.update(Message::Navigate(Page::Timeline));
         let _ = app.update(Message::Kinship(kinship_page::Message::ShowPerson(rozenn)));
         assert_eq!(app.page(), Page::OutsidePersons);
+        // The gallery is drawn on a canvas: the texts found are the full
+        // card's.
         assert!(shows(&app, "Rozenn"));
-        assert!(shows(&app, "Add child"));
+        assert!(shows(&app, "Notes"));
         // And back to the family tree.
         let _ = app.update(Message::Navigate(Page::FamilyTree));
-        assert!(!shows(&app, "1 outside person"));
+        assert!(!shows(&app, "Rozenn"));
     }
 
     #[test]
@@ -2304,8 +2384,31 @@ mod tests {
         let _ = app.update(Message::LanguageSelected(Language::French));
         assert!(shows(&app, "Paramètres"));
         assert_eq!(app.settings().language, Language::French);
-        let messages = click(&app, "Fermer");
+        let messages = click_cross(&app);
         assert!(matches!(messages.as_slice(), [Message::CloseDialog]));
+    }
+
+    #[test]
+    fn dialogs_close_with_their_cross_or_a_click_outside() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut app, _) = start(dir.path());
+        let _ = app.update(Message::MenuAction(menu::Action::Settings));
+        assert!(matches!(app.dialog(), Some(Dialog::Settings)));
+        // No button closes it at the bottom any more.
+        assert!(!shows(&app, "Close"));
+
+        // A press on the dialog keeps it open.
+        let title = simulator(view(&app)).find("Settings").unwrap().bounds();
+        assert!(press_at(&app, title.center()).is_empty());
+        // A press around it closes it, as its × does.
+        let messages = press_at(&app, iced::Point::new(4.0, 400.0));
+        assert!(matches!(messages.as_slice(), [Message::CloseDialog]));
+        assert!(matches!(
+            click_cross(&app).as_slice(),
+            [Message::CloseDialog]
+        ));
+        let _ = app.update(Message::CloseDialog);
+        assert!(app.dialog().is_none());
     }
 
     #[test]
@@ -2346,6 +2449,92 @@ mod tests {
     }
 
     #[test]
+    fn notifications_are_at_the_bottom_centre_of_the_page_area() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut app, _) = start(dir.path());
+        let _ = app.update(Message::UpdateChecked(Ok(Some(Version::new(9, 0, 0)))));
+        app.notify(ToastKind::Info, "A short notification".to_owned());
+        let announcement = format!(
+            "Geneiced 9.0.0 is available. You are using version {}.",
+            geneiced_update::CURRENT
+        );
+        // The size of the simulator's window.
+        let screen = window::Settings::default().size;
+        // Where the texts start: inside the column centred in the area right
+        // of the navigation bar, expanded or reduced.
+        let check = |app: &App, area_left: f32| {
+            let mut ui = simulator(view(app));
+            let update = ui.find(announcement.as_str()).unwrap().bounds();
+            let toast = ui.find("A short notification").unwrap().bounds();
+            let left =
+                area_left + (screen.width - area_left - crate::view::NOTIFICATION_WIDTH) / 2.0;
+            assert!(update.x > left && update.x < left + 20.0, "{update:?}");
+            assert!((toast.x - update.x).abs() < 0.5, "{toast:?}");
+            // The announcement first, the notification under it, at the
+            // bottom.
+            assert!(toast.y > update.y + update.height);
+            let bottom = screen.height - crate::view::NOTIFICATION_MARGIN;
+            let gap = bottom - (toast.y + toast.height);
+            assert!(gap > 0.0 && gap < 30.0, "{toast:?}");
+        };
+
+        assert!(app.settings().navigation_expanded);
+        check(&app, crate::view::NAV_WIDTH);
+        let _ = app.update(Message::ToggleNavigation);
+        check(&app, crate::view::NAV_REDUCED_WIDTH);
+    }
+
+    #[test]
+    fn the_navigation_bar_is_expanded_or_reduced_and_remembered() {
+        use crate::view::{NAV_REDUCED_WIDTH, NAV_WIDTH, navigation_id};
+
+        let dir = tempfile::tempdir().unwrap();
+        let (mut app, library) = start(dir.path());
+        open_new_tree(&mut app, &library);
+        let entry = |app: &App, page: Page| {
+            simulator(view(app))
+                .find(iced_test::selector::id(navigation_id(page)))
+                .unwrap()
+                .bounds()
+        };
+
+        // Expanded: each page's icon and name.
+        assert!(app.settings().navigation_expanded);
+        assert!(shows(&app, "Timeline"));
+        let expanded = entry(&app, Page::Timeline);
+        assert!((2.0 * expanded.x + expanded.width - NAV_WIDTH).abs() < 0.01);
+        assert!(matches!(
+            click(&app, "Timeline").as_slice(),
+            [Message::Navigate(Page::Timeline)]
+        ));
+
+        // Reduced: the icons alone, where they were, still leading to their
+        // pages.
+        let _ = app.update(Message::ToggleNavigation);
+        assert!(!app.settings().navigation_expanded);
+        assert!(!shows(&app, "Timeline"));
+        let reduced = entry(&app, Page::Timeline);
+        assert!((2.0 * reduced.x + reduced.width - NAV_REDUCED_WIDTH).abs() < 0.01);
+        assert_eq!((reduced.x, reduced.y), (expanded.x, expanded.y));
+        let mut ui = simulator(view(&app));
+        ui.click(iced_test::selector::id(navigation_id(Page::Statistics)))
+            .unwrap();
+        let messages: Vec<Message> = ui.into_messages().collect();
+        assert!(matches!(
+            messages.as_slice(),
+            [Message::Navigate(Page::Statistics)]
+        ));
+
+        // Saved with the settings (tests do not run the save task), it is
+        // reduced at the next start, and the same button expands it again.
+        library.save_settings(app.settings()).unwrap();
+        let (mut app, _) = start(dir.path());
+        assert!(!app.settings().navigation_expanded);
+        let _ = app.update(Message::ToggleNavigation);
+        assert!(app.settings().navigation_expanded);
+    }
+
+    #[test]
     fn the_update_check_can_be_turned_off() {
         let dir = tempfile::tempdir().unwrap();
         let (mut app, _) = start(dir.path());
@@ -2357,6 +2546,66 @@ mod tests {
         // A check that was running when it was turned off is ignored.
         let _ = app.update(Message::UpdateChecked(Ok(Some(Version::new(9, 0, 0)))));
         assert_eq!(app.available_update(), None);
+    }
+
+    #[test]
+    fn what_the_cards_show_is_chosen_in_the_settings() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut app, library) = start(dir.path());
+        open_new_tree(&mut app, &library);
+        assert_eq!(app.settings().card_display, CardDisplay::default());
+        let _ = app.update(Message::MenuAction(menu::Action::Settings));
+        assert!(shows(&app, "Cards"));
+        let messages = click(&app, "Show the married name");
+        assert!(matches!(
+            messages.as_slice(),
+            [Message::MarriedNameToggled(false)]
+        ));
+        let _ = app.update(Message::MarriedNameToggled(false));
+        let messages = click(&app, "Show every first name on the cards");
+        assert!(matches!(
+            messages.as_slice(),
+            [Message::AllFirstNamesToggled(true)]
+        ));
+        let _ = app.update(Message::AllFirstNamesToggled(true));
+        let chosen = CardDisplay {
+            married_name: false,
+            all_first_names: true,
+            ..CardDisplay::default()
+        };
+        assert_eq!(app.settings().card_display, chosen);
+        // The cards of the open tree follow.
+        let TreeState::Open(workspace) = &app.tree else {
+            panic!("the tree should be open");
+        };
+        assert_eq!(workspace.view.card_display(), chosen);
+        // The ticks show the settings.
+        let messages = click(&app, "Show the married name");
+        assert!(matches!(
+            messages.as_slice(),
+            [Message::MarriedNameToggled(true)]
+        ));
+        // With every first name, how they fit is chosen too (radio labels
+        // cannot be found by text): the card grows by default.
+        let choice = "When the first names do not fit on one line:";
+        assert!(shows(&app, choice));
+        let _ = app.update(Message::LongNamesSelected(LongNames::ShrinkText));
+        assert_eq!(
+            app.settings().card_display.long_names,
+            LongNames::ShrinkText
+        );
+        let _ = app.update(Message::AllFirstNamesToggled(false));
+        assert!(!shows(&app, choice));
+        // Which name comes first: the last name by default (radio labels
+        // cannot be found by text).
+        assert!(shows(&app, "Order of the names on the cards:"));
+        let _ = app.update(Message::NameOrderSelected(NameOrder::FirstNamesFirst));
+        let order = app.settings().card_display.name_order;
+        assert_eq!(order, NameOrder::FirstNamesFirst);
+        let TreeState::Open(workspace) = &app.tree else {
+            panic!("the tree should be open");
+        };
+        assert_eq!(workspace.view.card_display().name_order, order);
     }
 
     #[test]
@@ -2579,7 +2828,7 @@ mod tests {
             .view
             .tree_changed(workspace.document.tree(), &operations, &app.localizer);
         let _ = app.update(Message::Tick(Instant::now()));
-        assert!(shows(&app, "1 event"));
+        assert!(!shows(&app, "No event has an exact date yet."));
 
         let _ = app.update(Message::Timeline(timeline_page::Message::ShowPerson(
             parent,
@@ -3221,9 +3470,13 @@ mod tests {
         )));
         let _ = app.update(Message::SaveAs(save_as::Message::Save));
         assert!(shows(&app, "Saving…"));
-        // Not cancelled while the copy is written.
+        // Not cancelled while the copy is written: neither Escape nor a
+        // click outside closes it, and its × is disabled.
         let _ = app.update(Message::Shortcut(Shortcut::Escape));
         assert!(matches!(app.dialog(), Some(Dialog::SaveAs(_))));
+        let _ = app.update(Message::CloseDialog);
+        assert!(matches!(app.dialog(), Some(Dialog::SaveAs(_))));
+        assert!(click_cross(&app).is_empty());
 
         // What the background tasks do.
         let copy = library.copy_tree(&original, "Valbrume 1900").unwrap();
@@ -3278,7 +3531,7 @@ mod tests {
     }
 
     #[test]
-    fn a_converter_opens_under_the_toolbar_until_escape() {
+    fn a_converter_opens_in_a_band_until_escape() {
         let dir = tempfile::tempdir().unwrap();
         let (mut app, library) = start(dir.path());
         // Available without a tree.
@@ -3301,7 +3554,7 @@ mod tests {
         let _ = app.update(Message::MenuAction(menu::Action::Converter(
             converter::Calendar::Julian,
         )));
-        assert!(shows(&app, "Fit to screen"));
+        assert!(shows(&app, "Root person"));
         assert!(shows(&app, "Julian calendar"));
         let _ = app.update(Message::Converter(converter::Message::Julian(
             "25/10/1917".into(),
@@ -3328,6 +3581,47 @@ mod tests {
         )));
         let _ = app.update(Message::Converter(converter::Message::Close));
         assert!(app.converter().is_none());
+    }
+
+    #[test]
+    fn choosing_the_converter_shown_closes_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut app, _) = start(dir.path());
+        let ticks = |app: &App| -> Vec<Option<bool>> {
+            menu::sections(app, Menu::Tools)
+                .into_iter()
+                .flatten()
+                .map(|entry| entry.checked)
+                .collect()
+        };
+        let choose = |app: &mut App, calendar| {
+            let _ = app.update(Message::MenuAction(menu::Action::Converter(calendar)));
+        };
+        assert_eq!(ticks(&app), [Some(false), Some(false)]);
+
+        choose(&mut app, converter::Calendar::Republican);
+        assert_eq!(ticks(&app), [Some(true), Some(false)]);
+        // The other converter replaces it.
+        choose(&mut app, converter::Calendar::Julian);
+        assert_eq!(
+            app.converter().map(Converter::calendar),
+            Some(converter::Calendar::Julian)
+        );
+        assert_eq!(ticks(&app), [Some(false), Some(true)]);
+        // Choosing it again closes it.
+        choose(&mut app, converter::Calendar::Julian);
+        assert!(app.converter().is_none());
+        assert_eq!(ticks(&app), [Some(false), Some(false)]);
+        // The menu draws the tick of the converter shown.
+        choose(&mut app, converter::Calendar::Republican);
+        open_menu(&mut app, Menu::Tools);
+        let messages = click(&app, "Republican calendar converter");
+        assert!(matches!(
+            messages.as_slice(),
+            [Message::MenuAction(menu::Action::Converter(
+                converter::Calendar::Republican
+            ))]
+        ));
     }
 
     #[test]

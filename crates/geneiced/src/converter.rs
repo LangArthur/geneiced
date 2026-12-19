@@ -1,6 +1,6 @@
-//! The calendar converters of the Tools menu, in a band under the toolbar
-//! of the page: a republican or Julian date on one side, the Gregorian date
-//! on the other.
+//! The calendar converters of the Tools menu, in a band at the top of the
+//! page, in its tone with a line under it: a republican or Julian date on
+//! one side, the Gregorian date on the other, centred.
 //!
 //! Both sides can be edited, and each follows the other at once. A
 //! republican date is chosen in three lists (day, month, year I to XIV);
@@ -26,6 +26,8 @@ pub const GREGORIAN_INPUT: &str = "converter-gregorian";
 const HEIGHT: f32 = 44.0;
 const FIELD_TEXT_SIZE: f32 = 14.0;
 const DATE_WIDTH: f32 = 120.0;
+/// Space between the parts of the band.
+const SPACING: f32 = 12.0;
 
 /// The calendar converted to and from the Gregorian calendar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -248,13 +250,19 @@ impl Converter {
                 .style(theme::panel),
             tooltip::Position::Bottom,
         );
-        let mut controls = row![
+        let sides = row![
             side(l, label, other),
             text("↔").size(15).style(theme::muted),
             side(l, msg::CONVERTER_GREGORIAN, gregorian),
         ]
-        .spacing(12)
+        .spacing(SPACING)
         .align_y(Alignment::Center);
+        // What follows the sides takes as much room as what is before them,
+        // so that they stay centred whatever the message says.
+        let mut after = row![]
+            .spacing(SPACING)
+            .width(Length::Fill)
+            .align_y(Alignment::Center);
         if let Some(problem) = self.problem {
             let style = match problem {
                 Problem::Incomplete => theme::muted,
@@ -262,16 +270,21 @@ impl Converter {
                     theme::error_text
                 }
             };
-            controls = controls.push(text(explain(l, problem)).size(13).style(style));
+            after = after.push(text(explain(l, problem)).size(13).style(style));
         }
+        let after = after.push(space::horizontal()).push(close);
         column![
+            container(
+                row![space::horizontal(), sides, after]
+                    .spacing(SPACING)
+                    .align_y(Alignment::Center)
+            )
+            .padding([6, 12])
+            .height(Length::Fill)
+            .width(Length::Fill)
+            .align_y(Alignment::Center)
+            .style(theme::band),
             rule::horizontal(1),
-            container(controls.push(space::horizontal()).push(close))
-                .padding([6, 12])
-                .height(Length::Fill)
-                .width(Length::Fill)
-                .align_y(Alignment::Center)
-                .style(theme::bar),
         ]
         .height(Length::Fixed(HEIGHT))
         .into()

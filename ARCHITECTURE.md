@@ -189,7 +189,7 @@ Choosing an entry that leaves the field being typed (a dialog, another tree, Fin
 
 ## Calendar converters
 
-- The Tools menu opens a converter in a band at the end of the page's toolbar: under the search bar on the family tree page and in the outside persons section, under the toolbar of the timeline, at the top of the pages without a toolbar. It stays open on every page until its "×" or Escape (once the page has nothing else open to close).
+- The Tools menu opens a converter in a band at the top of the page, the controls floating over the page staying under it. It stays open on every page until its "×" or Escape (once the page has nothing else open to close).
 - A converter has two sides: the republican or Julian date, and the Gregorian date. Both can be edited, and each follows the other at once: there is no button to press. A date that is incomplete, impossible or without equivalent clears the other side and says why.
 - In the republican converter, the republican date is chosen in a day list, a month list (Vendémiaire to Fructidor, then the complementary days) and a year list (I to XIV). A Gregorian date outside these years leaves the lists blank and says which dates can be converted.
 - Julian and Gregorian dates are typed `DD/MM/YYYY` and written so when converted (for example 07/11/1917), so that they can be copied as they are.
@@ -221,6 +221,7 @@ A dialog opened from the File menu, available whether or not a tree is open. Eve
 
 - Language: English or French.
 - Theme: light or dark. Defaults to the operating system's theme when it can be detected, otherwise light.
+- Cards: show the married name field in the full card and the person form (ticked by default; a married name already recorded is kept when hidden), and show every first name on the summary cards (unticked by default: the first one only). While every first name is shown, a choice says how those too long for one line fit: a taller card (the default) or a smaller text.
 - Undo history size (default 20).
 - Warnings: a tick per kind of data warning (see [Data quality](#data-quality)), all ticked by default, with buttons ticking or unticking them all, then the ages of parents: the youngest (default 10) and oldest (default 80) ages a parent is expected to have at the birth of their child.
 - Updates: check for a new version when Geneiced starts (on by default; see [Update check](#update-check)).
@@ -229,16 +230,31 @@ A dialog opened from the File menu, available whether or not a tree is open. Eve
 
 - Short, non-blocking notifications that disappear on their own, used for example after an undo or redo.
 - The notification of a new version is the exception: it stays until it is closed (see [Update check](#update-check)).
+- They are stacked at the bottom centre of the page area (right of the navigation bar when it is shown), the notification of a new version above the others, the newest at the bottom.
+
+## Dialogs
+
+- Dialogs float over the dimmed window. They close with a × at their top right, with Escape, or with a click outside them; they have no Close or Cancel button, only their action button when they have one (Export, Import, Save, Delete...).
+- The form of a new person (add parent, add child, outside person, spouse) closes with its × or Escape only, never with a click outside, so that a stray click does not lose what was typed.
 
 # Family tree page
 
-The most important page of the application. It offers several views of the tree: the tree view (default) and the fan chart, chosen with two icon buttons on the toolbar, named by their tooltips. The graph view comes in V2.
+The most important page of the application. It offers several views of the tree: the tree view (default) and the fan chart, chosen with two icon buttons, named by their tooltips. The graph view comes in V2.
+
+## Controls
+
+The page has no toolbar: the tree view and the fan chart take all its space, and their controls float over them.
+
+- The search bar floats at the top centre, (see [Search](#search)), its results under it.
+- At the bottom left, one box holds the settings of the chart: the "Close relatives" tick, the number of generations and the person selection buttons (the "Root person" and "Previous person"). When the tree is too large to show completely, a note above the settings says how many generations are shown.
+- At the bottom right, icon buttons named by their tooltips: the tree view and the fan chart (the active one filled), then Fit to screen.
+- Fitting the tree or the fan to the screen keeps it under the search bar. A full card opens over the controls at the bottom, but stays under the search bar.
 
 ## Tree view
 
 - Shows the selected person, all their ancestors, and a single generation of descendants: their children.
 - The selected person's partner (the other parent of the child shown below them) is shown next to them. The partner's own ancestors are not shown until the partner becomes the selected person.
-- A "Close relatives" tick on the toolbar, saved per tree, shows the selected person's close relatives:
+- A "Close relatives" tick (see [Controls](#controls)), saved per tree, shows the selected person's close relatives:
   - their full and half siblings beside them, in birth order, with the partners on the outside;
   - their uncles and aunts (the full and half siblings of their parents) beside the parents: those of the parent in the first slot on that parent's left, those of the parent in the second slot on that parent's right, in birth order.
   Only the selected person's close relatives are shown, never those of other ancestors; the partners and children of a sibling, an uncle or an aunt appear when that person is selected. The selected person's children are always shown, ticked or not.
@@ -252,7 +268,8 @@ The most important page of the application. It offers several views of the tree:
 
 Each person in the tree is shown as a summary card with:
 
-- name;
+- name: the last name, then the first of the first names, or all of them separated by spaces when the settings ask for it; the settings can also put the first names first, the last name on the line under them. All the first names are never cut: as chosen in the settings, they wrap onto as many lines as needed and the card grows taller, or they get a smaller font until they fit on one line;
+- the title of nobility, when known, on a small muted line under the first names;
 - picture (the person's own, or the default picture for their sex);
 - birth date and death date ("Unknown" when missing);
 - sex, shown by a coloured border: blue for male, pink for female, neutral for unknown;
@@ -268,7 +285,7 @@ Each person in the tree is shown as a summary card with:
 - Contents:
   - the name, the title of nobility and the sex in the header, with the profile picture (the person's own or the default);
   - data warnings, if any;
-  - all names, in this order: last name, married name and sex, first names, nicknames; then the profession, and a "Noble" tick that shows the title field;
+  - all names, in this order: last name, married name (unless the settings hide it) and sex, first names, nicknames; then the profession, and a "Noble" tick that shows the title field;
   - the birth, the other events and the death in chronological order: the birth first, then the events by date (undated ones last), then the death, then events dated after the death (such as a burial). Each event has its type, date, place, other persons, description and source; the description and source may hold several lines, their fields growing with their text; the list adding an event comes after them;
   - the other persons of an event are a list of names, each a link to the person (as for the relationships below) with a button removing them from the event. A small "+ Add a person" link under the list opens a search of every person in its place; choosing a person (Enter or a click) adds them and the search closes again, as it does when it is left or on Escape. Without other persons, the event only shows the link;
   - the other persons of a baptism or a custom event also have a link button, next to the button removing them, which shares the event with them. The persons it is shared with, besides the person of the card, are listed above the other persons, under "Shared with": each a link to the person, with an unlink button (back among the other persons) and a button removing them from the event;
@@ -308,7 +325,7 @@ Each person in the tree is shown as a summary card with:
 
 ## Search
 
-- A search bar on the family tree page focuses the tree on a person. It lists the persons of the family tree only.
+- A search bar floating at the top of the family tree page focuses the tree on a person. It lists the persons of the family tree only.
 - Matches first names, last name (maiden name) and married name.
 - Partial matches. Case and accents are ignored (`e` matches `é`). No spelling variants.
 - Each result shows the person's name and birth date, to tell apart persons with the same name.
@@ -319,13 +336,15 @@ Each person in the tree is shown as a summary card with:
 
 - Shows the ancestors of the selected person only, as a fan (never their siblings).
 - The number of generations is configurable.
+- Cells show the texts of the summary cards that fit them (last name, first name, title of nobility, years).
 - Same hover and click behaviour as the tree view.
 
 # Outside persons section
 
-- An entry of the navigation bar. A searchable gallery of the outside persons as cards drawn like the summary cards of the tree (picture, name, dates), with a "New outside person" button opening the same form as Add parent.
-- Clicking an outside person opens their full card over the gallery, in a drawer on the right: the same editable card as on the family tree, with the usual notes to describe how they may be related.
-- The full card of an outside person has Add parent, Add child and Delete buttons above it. Choosing a person of the family tree as their parent or child makes them join the family tree (a notification says so), and they leave this section.
+- An entry of the navigation bar. A gallery of the outside persons as cards drawn like the summary cards of the tree (picture, name, dates).
+- Its controls float over the gallery: the search field, a "New person" button, opening the same form as Add parent. A full card stays under the search field.
+- Pointing at an outside person or clicking them opens their full card over the gallery, beside their card, with the same behaviour as on the family tree: the same editable card, with the usual notes to describe how they may be related.
+- Right-clicking an outside person offers Add parent, Add child and Delete. Choosing a person of the family tree as their parent or child makes them join the family tree (a notification says so), and they leave this section.
 - A link to an outside person from another page (timeline, relationship calculator...) opens their card in this section.
 
 # Timeline page

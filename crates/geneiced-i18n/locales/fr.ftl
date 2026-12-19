@@ -32,7 +32,8 @@ menu-tools-julian = Convertisseur du calendrier julien
 menu-help = Aide
 menu-help-check-updates = Rechercher des mises à jour
 menu-help-about = À propos de Geneiced…
-menu-toggle-navigation = Afficher ou masquer la navigation
+menu-reduce-navigation = Réduire la barre de navigation
+menu-expand-navigation = Développer la barre de navigation
 
 ## Navigation bar
 
@@ -53,7 +54,6 @@ library-error-help = Geneiced enregistre vos arbres dans { $path }. Vérifiez qu
 
 ## Dialogs
 
-dialog-cancel = Annuler
 dialog-create = Créer
 dialog-open = Ouvrir
 dialog-close = Fermer
@@ -191,15 +191,18 @@ tree-unavailable = L’arbre ne peut pas être affiché.
 
 ## Timeline page
 
-timeline-count = { $count ->
-    [one] { $count } événement
-   *[other] { $count } événements
-}
 timeline-exact-only = Seuls les événements à date exacte (jour, mois et année) sont affichés.
 timeline-types = Types d’événements
-timeline-types-hidden = { $count ->
-    [one] { $count } type masqué
-   *[other] { $count } types masqués
+timeline-filters = Filtres
+timeline-types-value = { $count ->
+    [0] Tous
+    [one] { $count } masqué
+   *[other] { $count } masqués
+}
+timeline-persons-value = { $count ->
+    [0] Tout le monde
+    [one] { $count } personne
+   *[other] { $count } personnes
 }
 timeline-types-all = Tout afficher
 timeline-types-none = Tout masquer
@@ -214,10 +217,6 @@ timeline-card-help = Cliquez sur un nom pour afficher la personne dans l’arbre
 timeline-persons = Personnes
 timeline-persons-help = N’afficher que les événements de certaines personnes.
 timeline-persons-chosen = Seuls les événements de ces personnes sont affichés.
-timeline-persons-count = { $count ->
-    [one] Événements d’une personne
-   *[other] Événements de { $count } personnes
-}
 timeline-remove-person = Retirer du filtre
 timeline-related-events = Tous les événements liés
 timeline-related-events-help = Aussi les événements où elles figurent parmi les autres personnes (témoins, parrains…).
@@ -707,22 +706,19 @@ child-form-title = Nouvel enfant de { $name }
 child-form-other-parent = Autre parent
 child-form-copy-help = Choisissez une personne : elle devient cet enfant. Une personne sans parents rejoint la famille des deux parents, une personne avec un seul parent reçoit l’autre.
 child-form-save = Ajouter l’enfant
-outside-form-title = Nouvelle personne extérieure
+outside-form-title = Nouvelle personne
 outside-form-save = Ajouter la personne
 spouse-form-title = Nouveau conjoint de { $name }
 spouse-form-note = Partage ce mariage avec { $name }. Sans enfant dans l’arbre, c’est une personne extérieure.
 spouse-form-save = Ajouter le conjoint
-outside-search-placeholder = Rechercher une personne extérieure…
-outside-count = { $count ->
-    [one] { $count } personne extérieure
-   *[other] { $count } personnes extérieures
+outside-search-placeholder = { $count ->
+    [0] Rechercher une personne extérieure…
+    [one] Rechercher parmi { $count } personne…
+   *[other] Rechercher parmi { $count } personnes…
 }
 outside-new = Nouvelle personne extérieure
 outside-empty = Aucune personne extérieure pour l’instant. Les personnes extérieures sont liées à la famille, sans que l’on sache encore comment : ajoutez-en une, décrivez-la dans ses notes, et donnez-lui un parent ou un enfant de l’arbre une fois le lien trouvé.
 outside-no-match = Aucune personne extérieure ne correspond à cette recherche.
-outside-help = Cliquez sur une personne pour afficher sa fiche complète.
-outside-link-help = Donner à cette personne un parent ou un enfant de l’arbre la fait rejoindre l’arbre.
-outside-close = Fermer
 parent-form-copy = Copier une personne existante
 parent-form-copy-help = Choisissez une personne de l’arbre : elle devient ce parent et apparaît aux deux endroits de l’arbre.
 parent-form-copy-placeholder = Rechercher une personne…
@@ -763,10 +759,20 @@ settings-language = Langue
 settings-theme = Thème
 settings-theme-light = Clair
 settings-theme-dark = Sombre
+settings-cards = Fiches
+settings-show-married-name = Afficher le nom d’usage
+settings-show-married-name-help = Masqué, un nom d’usage déjà saisi est conservé, toujours trouvé par la recherche et exporté.
+settings-name-order = Ordre des noms sur les fiches :
+settings-name-order-last-name = Nom en premier
+settings-name-order-first-names = Prénoms en premier
+settings-show-all-first-names = Afficher tous les prénoms sur les fiches
+settings-long-names = Quand les prénoms ne tiennent pas sur une ligne :
+settings-long-names-grow = Agrandir la fiche
+settings-long-names-shrink = Réduire la taille du texte
 settings-undo-history = Taille de l’historique d’annulation
 settings-undo-history-help = Nombre d’actions pouvant être annulées, de { $min } à { $max }.
 settings-warnings = Avertissements
-settings-warnings-help = Les avertissements signalent des dates impossibles ou peu vraisemblables, par une pastille orange sur les fiches, et sont comptés dans les statistiques. Décochez ceux dont vous ne voulez pas. Les avertissements d’import ne sont pas concernés : ignorez-les un par un.
+settings-warnings-help = Les avertissements signalent des dates impossibles ou peu vraisemblables par une pastille orange. Décochez ceux dont vous ne voulez pas.
 settings-warnings-tick-all = Tout cocher
 settings-warnings-untick-all = Tout décocher
 settings-warning-death-before-birth = Décès avant la naissance
@@ -779,10 +785,9 @@ settings-warning-parent-died-before-birth = Parent décédé plus d’un an avan
 settings-parent-ages = Âge des parents
 settings-parent-youngest = Le plus jeune
 settings-parent-oldest = Le plus âgé
-settings-parent-ages-help = Un parent plus jeune ou plus âgé que ces âges à la naissance de son enfant reçoit un avertissement, son enfant aussi. L’âge le plus jeune va de { $youngest_min } à { $youngest_max }, le plus âgé de { $oldest_min } à { $oldest_max }, et le plus jeune doit être inférieur au plus âgé.
+settings-parent-ages-help = Un parent plus jeune ou plus âgé que ces âges à la naissance de son enfant reçoit un avertissement, son enfant aussi.
 settings-updates = Mises à jour
 settings-check-updates = Rechercher une nouvelle version au démarrage de Geneiced
-settings-check-updates-help = Geneiced demande alors à GitHub le numéro de sa dernière version, sans rien envoyer d’autre : c’est son seul accès au réseau. Vous utilisez la version { $version }.
 
 ## À propos
 
@@ -796,7 +801,12 @@ about-third-party-missing = Les licences tierces sont installées avec le progra
 about-icons = Icônes
 about-icon-application = Icône de l’application :
 about-icon-fan-chart = Bouton de l’éventail :
-about-icon-tree-view = Bouton de la vue en arbre :
+about-icon-fit = Bouton d’ajustement à l’écran :
+about-icon-tree-view = Vue en arbre et page Arbre généalogique :
+about-icon-outside-persons = Page des personnes extérieures :
+about-icon-timeline = Page de la frise chronologique :
+about-icon-statistics = Page des statistiques :
+about-icon-relationship = Page du calcul de parenté :
 language-english = English
 language-french = Français
 

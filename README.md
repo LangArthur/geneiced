@@ -107,4 +107,9 @@ these credits:
 
 - Application icon: [Dna icons created by Smashicons - Flaticon](https://www.flaticon.com/free-icons/dna)
 - Fan chart button: [Chart analysis icons created by Ida Desi Mariana - Flaticon](https://www.flaticon.com/free-icons/chart-analysis)
-- Tree view button: [Family tree icons created by Magnific - Flaticon](https://www.flaticon.com/free-icons/family-tree)
+- Fit to screen button: [1080p full hd icons created by creative_designer - Flaticon](https://www.flaticon.com/free-icons/1080p-full-hd)
+- Tree view button and Family tree page: [Family tree icons created by Magnific - Flaticon](https://www.flaticon.com/free-icons/family-tree)
+- Outside persons page: [Unknown icons created by Luch Phou - Flaticon](https://www.flaticon.com/free-icons/unknown)
+- Timeline page: [Timeline icons created by Magnific - Flaticon](https://www.flaticon.com/free-icons/timeline)
+- Statistics page: [Statistics icons created by Magnific - Flaticon](https://www.flaticon.com/free-icons/statistics)
+- Relationship calculator page: [Relationship icons created by Magnific - Flaticon](https://www.flaticon.com/free-icons/relationship)

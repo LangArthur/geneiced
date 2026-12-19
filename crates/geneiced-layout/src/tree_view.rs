@@ -15,6 +15,10 @@
 //! the ancestors of a person keep the same relative positions whoever is
 //! selected. The cost is proportional to the number of nodes times the
 //! number of generations.
+//!
+//! Cards may be taller than [`TreeViewConfig::card`] (a person with many
+//! first names): each generation's row is then as tall as its tallest card,
+//! the cards of a row sharing their top.
 
 use std::collections::HashMap;
 use std::ops::Range;
@@ -28,7 +32,8 @@ use crate::geometry::{Point, Rect, Segment, Size};
 /// Dimensions of the tree view, in layout units.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TreeViewConfig {
-    /// Size of a summary card.
+    /// Size of a summary card; some cards may be taller (see
+    /// [`TreeLayout::build_with_heights`]).
     pub card: Size,
     /// Horizontal space between the two members of a couple, and between
     /// siblings.
@@ -128,6 +133,8 @@ pub struct Node {
 #[derive(Debug, Clone, PartialEq)]
 struct Row {
     top: f32,
+    /// The height of its tallest card.
+    height: f32,
     nodes: Range<usize>,
 }
 
@@ -175,12 +182,25 @@ struct Occurrence {
 type Contour = Vec<(f32, f32)>;
 
 impl TreeLayout {
-    /// Lays out the view of `request.selected`. Returns `None` when that
-    /// person is not in the tree.
+    /// Lays out the view of `request.selected`, every card of the size of
+    /// `config`. Returns `None` when that person is not in the tree.
     pub fn build(
         tree: &FamilyTree,
         request: &TreeViewRequest,
         config: TreeViewConfig,
+    ) -> Option<TreeLayout> {
+        let height = config.card.height;
+        Self::build_with_heights(tree, request, config, |_| height)
+    }
+
+    /// Lays out the view of `request.selected`, the card of a person
+    /// `card_height` high (at least the height of `config`'s card). Returns
+    /// `None` when that person is not in the tree.
+    pub fn build_with_heights(
+        tree: &FamilyTree,
+        request: &TreeViewRequest,
+        config: TreeViewConfig,
+        card_height: impl FnMut(PersonId) -> f32,
     ) -> Option<TreeLayout> {
         tree.person(request.selected)?;
         // A line that no longer leads to the selected person (the tree
@@ -235,6 +255,7 @@ impl TreeLayout {
             .find(|(occurrence, _)| *occurrence == 0)
             .map(|(_, placed)| placed);
         builder.place_descendants(tree, request, selected, siblings);
+        builder.set_heights(card_height);
         builder.sort_rows();
 
         // Connectors of the ancestors, one family per occurrence with
@@ -329,7 +350,7 @@ impl TreeLayout {
         let row = self
             .rows
             .iter()
-            .find(|row| point.y >= row.top && point.y <= row.top + self.config.card.height)?;
+            .find(|row| point.y >= row.top && point.y <= row.top + row.height)?;
         let nodes = &self.nodes[row.nodes.clone()];
         let start = nodes.partition_point(|node| node.rect.right() < point.x);
         nodes
@@ -340,10 +361,9 @@ impl TreeLayout {
 
     /// Nodes whose cards intersect `area`.
     pub fn nodes_in(&self, area: Rect) -> impl Iterator<Item = NodeId> + '_ {
-        let card_height = self.config.card.height;
         self.rows
             .iter()
-            .filter(move |row| row.top <= area.bottom() && row.top + card_height >= area.y)
+            .filter(move |row| row.top <= area.bottom() && row.top + row.height >= area.y)
             .flat_map(move |row| {
                 let nodes = &self.nodes[row.nodes.clone()];
                 let start = nodes.partition_point(|node| node.rect.right() < area.x);
@@ -848,6 +868,41 @@ impl Builder {
         self.order = order;
     }
 
+    /// Gives each card its height, `card_height` of its person but never
+    /// less than the configured one, and places the rows again: each as
+    /// tall as its tallest card, the selected person's row keeping its top
+    /// at y = 0, the generation gap between rows.
+    fn set_heights(&mut self, mut card_height: impl FnMut(PersonId) -> f32) {
+        let minimum = self.config.card.height;
+        let mut row_heights: HashMap<i32, f32> = HashMap::new();
+        for node in &mut self.nodes {
+            node.rect.height = card_height(node.person).max(minimum);
+            let row = row_heights.entry(node.generation).or_insert(minimum);
+            *row = row.max(node.rect.height);
+        }
+        let gap = self.config.generation_gap;
+        let mut generations: Vec<i32> = row_heights.keys().copied().collect();
+        generations.sort_unstable();
+        let mut tops: HashMap<i32, f32> = HashMap::with_capacity(generations.len());
+        // Ancestors upwards from the selected person's row, children
+        // downwards.
+        let mut top = 0.0;
+        for generation in generations.iter().copied().filter(|g| *g >= 0) {
+            if generation > 0 {
+                top -= gap + row_heights[&generation];
+            }
+            tops.insert(generation, top);
+        }
+        let mut bottom = row_heights.get(&0).copied().unwrap_or(minimum);
+        for generation in generations.iter().rev().copied().filter(|g| *g < 0) {
+            tops.insert(generation, bottom + gap);
+            bottom += gap + row_heights[&generation];
+        }
+        for node in &mut self.nodes {
+            node.rect.y = tops[&node.generation];
+        }
+    }
+
     fn final_index(&self, pushed: usize) -> usize {
         self.order[pushed]
     }
@@ -871,13 +926,25 @@ impl Builder {
         let mut rows: Vec<Row> = Vec::new();
         for (index, node) in nodes.iter().enumerate() {
             match rows.last_mut() {
-                Some(row) if row.top == node.rect.y => row.nodes.end = index + 1,
+                Some(row) if row.top == node.rect.y => {
+                    row.nodes.end = index + 1;
+                    row.height = row.height.max(node.rect.height);
+                }
                 _ => rows.push(Row {
                     top: node.rect.y,
+                    height: node.rect.height,
                     nodes: index..index + 1,
                 }),
             }
         }
+        // The bottom of each generation's row: its tallest card.
+        let row_bottoms: HashMap<i32, f32> = rows
+            .iter()
+            .filter_map(|row| {
+                let node = nodes.get(row.nodes.start)?;
+                Some((node.generation, row.top + row.height))
+            })
+            .collect();
 
         // Connector segments, grouped by the gap between two rows.
         let mut by_gap: HashMap<i32, Vec<Segment>> = HashMap::new();
@@ -886,16 +953,22 @@ impl Builder {
             else {
                 continue;
             };
-            let parent_bottom = nodes[*first_parent].rect.bottom();
+            // The horizontal line runs in the middle of the gap under the
+            // parents' row; each parent's line starts from their own card.
+            let parent_row_bottom = row_bottoms
+                .get(&nodes[*first_parent].generation)
+                .copied()
+                .unwrap_or_else(|| nodes[*first_parent].rect.bottom());
             let child_top = nodes[*first_child].rect.y;
-            let middle = (parent_bottom + child_top) / 2.0 + *lane as f32 * 6.0;
+            let middle = (parent_row_bottom + child_top) / 2.0 + *lane as f32 * 6.0;
             let segments = by_gap.entry(nodes[*first_child].generation).or_default();
             let mut low = f32::INFINITY;
             let mut high = f32::NEG_INFINITY;
             for parent in parents {
-                let x = nodes[*parent].rect.center_x();
+                let rect = nodes[*parent].rect;
+                let x = rect.center_x();
                 segments.push(Segment::new(
-                    Point::new(x, parent_bottom),
+                    Point::new(x, rect.bottom()),
                     Point::new(x, middle),
                 ));
                 low = low.min(x);

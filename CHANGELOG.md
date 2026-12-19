@@ -17,12 +17,44 @@ of its version: its text becomes the notes of the GitHub release.
   cursor in the search of the family tree, and "Change the root person…",
   moved from the former Tree menu.
 - **Calendar converters** (Tools menu): republican and Julian dates converted
-  to Gregorian dates and back, in a band under the toolbar of the page. Both
-  sides can be edited, and each follows the other at once.
+  to Gregorian dates and back, centred in a band at the top of the page. Both
+  sides can be edited, and each follows the other at once. The converter shown
+  is ticked in the Tools menu, and choosing it again closes it.
 - **Check for updates** (Help menu) asks GitHub at once, even when the
   automatic check is turned off, and says when Geneiced is up to date.
 - **UI update**: menu bar has been compacted, text in export and import modals
-has be rephrased and simplified.
+has be rephrased and simplified. menu bar tone has been sets apart from the
+navigation bar.
+- **Outside persons**: their cards are drawn like those of the family tree,
+  with the check of a complete card and the warning badges. Pointing at a card
+  or clicking it opens the full card beside it, as in the family tree, and a
+  right-click offers Add parent, Add child and Delete. Like the family tree,
+  the tools of this page has been reorganized and reworked.
+- **Titles of nobility** are shown on the cards, under the first name, and in
+  the fan chart cells that have room for them.
+- **Cards settings**: several apperance changes:
+- the married name field of a person's details can be
+  hidden from the full cards
+- A card can show every first name instead of the first one only. A field in
+the settings allow to change the way it is rendered for persons with a lot / long
+first names.
+- The cards can show the first names before the last name, as chosen in the
+  settings.
+- **Family tree page rework**: reorganised the differents buttons and tools of
+the family tree and move them to harmonize the interface. Fit to screen is now
+an icon.
+- **Timeline**: its toolbar is replaced by a Filters box at the top right,
+  where each filter shows its value (for example "3 hidden") and opens its
+  list, above the note on exact dates.
+- **Relationship calculator**: center the content of the page.
+- **Navigation bar**: each page has an icon beside its name, The button at the
+  left of the menu bar now reduces the bar to its icons instead of hiding it.
+- **Notifications** are shown at the bottom centre of the page instead of the
+  bottom right.
+- **Dialogs** close with the × at their top right, Escape or a click outside
+  them; their Close and Cancel buttons are gone. The form of a new person
+  closes with its × or Escape only, so that a stray click does not lose what
+  was typed.
 
 ## 0.2.0
 

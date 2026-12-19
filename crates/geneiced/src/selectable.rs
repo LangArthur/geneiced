@@ -6,7 +6,7 @@
 //! Pressing anywhere else clears it, so that one text at most is selected.
 //!
 //! It is meant for data shown as text (names, dates, places...) aligned to
-//! the top left, on one line or wrapped. Texts with line breaks are shown
+//! the top, on the left or centred, on one line or wrapped. Texts with line breaks are shown
 //! whole, but only their first line selects precisely.
 
 use std::ops::Range;
@@ -64,6 +64,12 @@ impl<'a> Selectable<'a> {
 
     pub fn width(mut self, width: impl Into<Length>) -> Self {
         self.text = self.text.width(width);
+        self
+    }
+
+    /// Aligns the lines of the text in its width; the selection follows.
+    pub fn align_x(mut self, alignment: impl Into<core_text::Alignment>) -> Self {
+        self.text = self.text.align_x(alignment);
         self
     }
 
@@ -144,6 +150,17 @@ fn word_at(content: &str, index: usize) -> Range<usize> {
         .next()
         .map_or(index, |c| index + c.len_utf8());
     index..next
+}
+
+/// Where the text of `paragraph` starts in its `bounds`, the origin of the
+/// paragraph's own coordinates: iced lays a text out as wide as its longest
+/// line, then draws it there, as its alignment says.
+fn origin(paragraph: &Raw, bounds: Rectangle) -> Point {
+    bounds.anchor(
+        paragraph.min_bounds(),
+        paragraph.align_x(),
+        paragraph.align_y(),
+    )
 }
 
 /// The offset in `content` under `point`, relative to the text's origin.
@@ -255,7 +272,7 @@ impl<Message> Widget<Message, Theme, Renderer> for Selectable<'_> {
     ) {
         let state = tree.state.downcast_ref::<State>();
         if !state.highlight.is_empty() {
-            let origin = layout.bounds().position();
+            let origin = origin(raw(tree), layout.bounds());
             let color = theme.extended_palette().primary.weak.color;
             for rectangle in &state.highlight {
                 renderer::Renderer::fill_quad(
@@ -308,7 +325,7 @@ impl<Message> Widget<Message, Theme, Renderer> for Selectable<'_> {
         _viewport: &Rectangle,
     ) {
         let bounds = layout.bounds();
-        let origin = bounds.position();
+        let origin = origin(raw(tree), bounds);
         let selection = match event {
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
                 let state = tree.state.downcast_mut::<State>();
@@ -460,13 +477,17 @@ mod tests {
     }
 
     fn paragraph(content: &str, width: f32) -> Raw {
+        aligned(content, width, Alignment::Default)
+    }
+
+    fn aligned(content: &str, width: f32, align_x: Alignment) -> Raw {
         Raw::with_text(core_text::Text {
             content,
             bounds: Size::new(width, f32::INFINITY),
             size: Pixels(16.0),
             line_height: LineHeight::default(),
             font: Font::DEFAULT,
-            align_x: Alignment::Default,
+            align_x,
             align_y: Vertical::Top,
             shaping: Shaping::Advanced,
             wrapping: Wrapping::Word,
@@ -497,6 +518,26 @@ mod tests {
             offset_at(&raw, content, Point::new(start.x + 1.0, height / 2.0)),
             second_word
         );
+    }
+
+    #[test]
+    fn a_centred_text_is_selected_where_it_is_drawn() {
+        let content = "Zéphyrine Valbrume";
+        let centred = aligned(content, 600.0, Alignment::Center);
+        let size = centred.min_bounds();
+        let bounds = Rectangle::new(Point::new(20.0, 10.0), Size::new(600.0, size.height));
+        // In the middle of its bounds, where iced draws it.
+        let start = origin(&centred, bounds);
+        assert!((start.x - (20.0 + (600.0 - size.width) / 2.0)).abs() < 0.01);
+        assert_eq!(start.y, 10.0);
+        // Laid out as wide as its line: the same coordinates as on the left.
+        let word = content.find('V').unwrap();
+        let left = paragraph(content, 600.0);
+        assert_eq!(
+            highlight(&centred, content, word..content.len()),
+            highlight(&left, content, word..content.len())
+        );
+        assert_eq!(origin(&left, bounds), bounds.position());
     }
 
     #[test]
