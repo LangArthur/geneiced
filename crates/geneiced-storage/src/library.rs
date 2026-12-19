@@ -46,6 +46,9 @@ const KEY_SHOW_MARRIED_NAME: &str = "show_married_name";
 const KEY_SHOW_ALL_FIRST_NAMES: &str = "show_all_first_names";
 /// How every first name fits on a summary card: [`LongNames::code`].
 const KEY_LONG_FIRST_NAMES: &str = "long_first_names";
+/// Whether the navigation bar shows the pages' names (`true`) or only their
+/// icons (`false`).
+const KEY_NAVIGATION_EXPANDED: &str = "navigation_expanded";
 /// The kinds of data warnings turned off, separated by commas: kinds added
 /// by later versions are on.
 const KEY_DISABLED_WARNINGS: &str = "disabled_warnings";
@@ -427,6 +430,12 @@ impl Library {
                 None => tracing::warn!(code, "ignoring unknown long first names option"),
             }
         }
+        if let Some(value) = get_setting(&connection, KEY_NAVIGATION_EXPANDED)? {
+            match value.parse() {
+                Ok(expanded) => settings.navigation_expanded = expanded,
+                Err(_) => tracing::warn!(value, "ignoring invalid navigation bar option"),
+            }
+        }
         if let Some(value) = get_setting(&connection, KEY_DISABLED_WARNINGS)? {
             settings.warning_kinds = WarningKinds::ALL;
             for code in value
@@ -487,6 +496,11 @@ impl Library {
             &transaction,
             KEY_LONG_FIRST_NAMES,
             settings.card_display.long_names.code(),
+        )?;
+        set_setting(
+            &transaction,
+            KEY_NAVIGATION_EXPANDED,
+            &settings.navigation_expanded.to_string(),
         )?;
         let disabled: Vec<&str> = settings
             .warning_kinds

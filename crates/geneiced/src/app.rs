@@ -213,6 +213,7 @@ pub struct LibraryFailure {
 #[derive(Debug, Clone)]
 pub enum Message {
     SystemTheme(iced::theme::Mode),
+    /// Expands or reduces the navigation bar.
     ToggleNavigation,
     ToggleMenu(Menu),
     CloseMenu,
@@ -325,7 +326,6 @@ pub struct App {
     localizer: Localizer,
     page: Page,
     tree: TreeState,
-    nav_open: bool,
     menu: Option<Menu>,
     /// The submenu open in the open menu.
     submenu: Option<Submenu>,
@@ -434,7 +434,6 @@ impl App {
             system_theme: None,
             page: Page::FamilyTree,
             tree,
-            nav_open: true,
             menu: None,
             submenu: None,
             recent: Vec::new(),
@@ -469,10 +468,6 @@ impl App {
 
     pub fn tree(&self) -> &TreeState {
         &self.tree
-    }
-
-    pub fn nav_open(&self) -> bool {
-        self.nav_open
     }
 
     /// The open menu of the menu bar.
@@ -645,8 +640,8 @@ impl App {
                 Task::none()
             }
             Message::ToggleNavigation => {
-                self.nav_open = !self.nav_open;
-                Task::none()
+                self.settings.navigation_expanded = !self.settings.navigation_expanded;
+                self.save_settings()
             }
             Message::ToggleMenu(menu) => {
                 let open = (self.menu != Some(menu) && self.library.is_ok()).then_some(menu);
@@ -2457,7 +2452,7 @@ mod tests {
         // The size of the simulator's window.
         let screen = window::Settings::default().size;
         // Where the texts start: inside the column centred in the area right
-        // of the navigation bar, or in the window without it.
+        // of the navigation bar, expanded or reduced.
         let check = |app: &App, area_left: f32| {
             let mut ui = simulator(view(app));
             let update = ui.find(announcement.as_str()).unwrap().bounds();
@@ -2474,10 +2469,60 @@ mod tests {
             assert!(gap > 0.0 && gap < 30.0, "{toast:?}");
         };
 
-        assert!(app.nav_open());
+        assert!(app.settings().navigation_expanded);
         check(&app, crate::view::NAV_WIDTH);
         let _ = app.update(Message::ToggleNavigation);
-        check(&app, 0.0);
+        check(&app, crate::view::NAV_REDUCED_WIDTH);
+    }
+
+    #[test]
+    fn the_navigation_bar_is_expanded_or_reduced_and_remembered() {
+        use crate::view::{NAV_REDUCED_WIDTH, NAV_WIDTH, navigation_id};
+
+        let dir = tempfile::tempdir().unwrap();
+        let (mut app, library) = start(dir.path());
+        open_new_tree(&mut app, &library);
+        let entry = |app: &App, page: Page| {
+            simulator(view(app))
+                .find(iced_test::selector::id(navigation_id(page)))
+                .unwrap()
+                .bounds()
+        };
+
+        // Expanded: each page's icon and name.
+        assert!(app.settings().navigation_expanded);
+        assert!(shows(&app, "Timeline"));
+        let expanded = entry(&app, Page::Timeline);
+        assert!((2.0 * expanded.x + expanded.width - NAV_WIDTH).abs() < 0.01);
+        assert!(matches!(
+            click(&app, "Timeline").as_slice(),
+            [Message::Navigate(Page::Timeline)]
+        ));
+
+        // Reduced: the icons alone, where they were, still leading to their
+        // pages.
+        let _ = app.update(Message::ToggleNavigation);
+        assert!(!app.settings().navigation_expanded);
+        assert!(!shows(&app, "Timeline"));
+        let reduced = entry(&app, Page::Timeline);
+        assert!((2.0 * reduced.x + reduced.width - NAV_REDUCED_WIDTH).abs() < 0.01);
+        assert_eq!((reduced.x, reduced.y), (expanded.x, expanded.y));
+        let mut ui = simulator(view(&app));
+        ui.click(iced_test::selector::id(navigation_id(Page::Statistics)))
+            .unwrap();
+        let messages: Vec<Message> = ui.into_messages().collect();
+        assert!(matches!(
+            messages.as_slice(),
+            [Message::Navigate(Page::Statistics)]
+        ));
+
+        // Saved with the settings (tests do not run the save task), it is
+        // reduced at the next start, and the same button expands it again.
+        library.save_settings(app.settings()).unwrap();
+        let (mut app, _) = start(dir.path());
+        assert!(!app.settings().navigation_expanded);
+        let _ = app.update(Message::ToggleNavigation);
+        assert!(app.settings().navigation_expanded);
     }
 
     #[test]

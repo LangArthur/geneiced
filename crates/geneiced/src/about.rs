@@ -18,6 +18,14 @@ const THIRD_PARTY_LICENCES: &str = "THIRD-PARTY-LICENSES.html";
 /// Side of the application icon in the dialog.
 const PICTURE_SIZE: u32 = 64;
 const WIDTH: f32 = 600.0;
+/// Space between the edges of the dialog and its contents.
+const PADDING: f32 = 24.0;
+/// Text size of the credits.
+const CREDIT_SIZE: f32 = 13.0;
+/// Space between the label of a credit and its link.
+const CREDIT_SPACING: f32 = 4.0;
+/// Space on each side of the link of a credit, inside its button.
+const CREDIT_LINK_PADDING: f32 = 4.0;
 
 /// An icon made by someone else, with the credit its licence asks for.
 struct Credit {
@@ -28,7 +36,7 @@ struct Credit {
     url: &'static str,
 }
 
-const CREDITS: [Credit; 4] = [
+const CREDITS: [Credit; 8] = [
     Credit {
         label: msg::ABOUT_ICON_APPLICATION,
         text: "Dna icons created by Smashicons - Flaticon",
@@ -48,6 +56,26 @@ const CREDITS: [Credit; 4] = [
         label: msg::ABOUT_ICON_TREE_VIEW,
         text: "Family tree icons created by Magnific - Flaticon",
         url: "https://www.flaticon.com/free-icons/family-tree",
+    },
+    Credit {
+        label: msg::ABOUT_ICON_OUTSIDE_PERSONS,
+        text: "Create profile icons created by Amazona Adorada - Flaticon",
+        url: "https://www.flaticon.com/free-icons/create-profile",
+    },
+    Credit {
+        label: msg::ABOUT_ICON_TIMELINE,
+        text: "Timeline icons created by Magnific - Flaticon",
+        url: "https://www.flaticon.com/free-icons/timeline",
+    },
+    Credit {
+        label: msg::ABOUT_ICON_STATISTICS,
+        text: "Statistics icons created by Magnific - Flaticon",
+        url: "https://www.flaticon.com/free-icons/statistics",
+    },
+    Credit {
+        label: msg::ABOUT_ICON_RELATIONSHIP,
+        text: "Relationship icons created by Magnific - Flaticon",
+        url: "https://www.flaticon.com/free-icons/relationship",
     },
 ];
 
@@ -119,13 +147,13 @@ impl About {
             .fold(Column::new().spacing(2), |credits, credit| {
                 credits.push(
                     row![
-                        text(l.text(credit.label)).size(13),
-                        button(text(credit.text).size(13))
-                            .padding([0, 4])
+                        text(l.text(credit.label)).size(CREDIT_SIZE),
+                        button(text(credit.text).size(CREDIT_SIZE))
+                            .padding([0.0, CREDIT_LINK_PADDING])
                             .style(theme::link)
                             .on_press(Message::OpenPage(credit.url.to_owned())),
                     ]
-                    .spacing(4)
+                    .spacing(CREDIT_SPACING)
                     .align_y(Alignment::Center),
                 )
             });
@@ -144,7 +172,7 @@ impl About {
             ]
             .spacing(16),
         )
-        .padding(24)
+        .padding(PADDING)
         .width(Length::Fixed(WIDTH))
         .style(theme::panel)
         .into()
@@ -171,7 +199,10 @@ fn copyright() -> &'static str {
 
 #[cfg(test)]
 mod tests {
+    use geneiced_core::settings::Language;
+
     use super::*;
+    use crate::measure;
 
     #[test]
     fn the_copyright_comes_from_the_licence() {
@@ -187,6 +218,26 @@ mod tests {
                     .starts_with("https://www.flaticon.com/free-icons/")
             );
             assert!(credit.text.ends_with(" - Flaticon"));
+        }
+    }
+
+    /// Each credit, its label and its link, holds on one line of the dialog
+    /// in both languages.
+    #[test]
+    fn every_credit_fits_on_one_line() {
+        let width = |content: &str| measure::text_width(content, CREDIT_SIZE, iced::Font::DEFAULT);
+        for language in Language::ALL {
+            let l = Localizer::new(language);
+            for credit in &CREDITS {
+                let label = l.text(credit.label);
+                let line =
+                    width(&label) + CREDIT_SPACING + width(credit.text) + 2.0 * CREDIT_LINK_PADDING;
+                assert!(
+                    line <= WIDTH - 2.0 * PADDING,
+                    "{label} {}: {line} wide",
+                    credit.text
+                );
+            }
         }
     }
 }

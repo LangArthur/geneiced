@@ -32,7 +32,8 @@ menu-tools-julian = Convertisseur du calendrier julien
 menu-help = Aide
 menu-help-check-updates = Rechercher des mises à jour
 menu-help-about = À propos de Geneiced…
-menu-toggle-navigation = Afficher ou masquer la navigation
+menu-reduce-navigation = Réduire la barre de navigation
+menu-expand-navigation = Développer la barre de navigation
 
 ## Navigation bar
 
@@ -800,7 +801,11 @@ about-icons = Icônes
 about-icon-application = Icône de l’application :
 about-icon-fan-chart = Bouton de l’éventail :
 about-icon-fit = Bouton d’ajustement à l’écran :
-about-icon-tree-view = Bouton de la vue en arbre :
+about-icon-tree-view = Vue en arbre et page Arbre généalogique :
+about-icon-outside-persons = Page des personnes extérieures :
+about-icon-timeline = Page de la frise chronologique :
+about-icon-statistics = Page des statistiques :
+about-icon-relationship = Page du calcul de parenté :
 language-english = English
 language-french = Français
 

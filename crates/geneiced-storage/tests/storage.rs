@@ -475,6 +475,7 @@ fn settings_round_trip_and_default() {
     settings.card_display.married_name = false;
     settings.card_display.all_first_names = true;
     settings.card_display.long_names = LongNames::ShrinkText;
+    settings.navigation_expanded = false;
     settings
         .warning_kinds
         .set(WarningKind::EventAfterDeath, false);
@@ -487,6 +488,7 @@ fn settings_round_trip_and_default() {
     assert!(!loaded.card_display.married_name);
     assert!(loaded.card_display.all_first_names);
     assert_eq!(loaded.card_display.long_names, LongNames::ShrinkText);
+    assert!(!loaded.navigation_expanded);
     assert_eq!(
         loaded.warning_kinds.disabled().collect::<Vec<_>>(),
         [WarningKind::EventAfterDeath, WarningKind::ParentTooOld]

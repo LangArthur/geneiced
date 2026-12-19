@@ -768,6 +768,20 @@ pub fn menu_entry(selected: bool) -> impl Fn(&Theme, button::Status) -> button::
     }
 }
 
+/// The colour of the icon of an entry drawn with [`menu_entry`]: its text
+/// colour when `enabled` (when not under the pointer, where the text of an
+/// entry not `selected` is one shade darker in the light theme), else the
+/// colour of its disabled text.
+pub fn menu_entry_icon(selected: bool, enabled: bool) -> fn(&Theme) -> Color {
+    if !enabled {
+        |theme| theme.extended_palette().background.strong.color
+    } else if selected {
+        |theme| theme.extended_palette().primary.base.text
+    } else {
+        |theme| theme.extended_palette().background.weak.text
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use geneiced_core::Sex;
@@ -859,6 +873,23 @@ mod tests {
             assert_eq!(highlight, navigation, "{preference:?}");
             let ratio = contrast(highlight, open.text_color);
             assert!(ratio >= 4.5, "{preference:?} open: contrast {ratio:.2}");
+        }
+    }
+
+    #[test]
+    fn the_icons_of_entries_have_the_colour_of_their_texts() {
+        for preference in ThemePreference::ALL {
+            let theme = theme(preference);
+            for (selected, enabled) in [(false, false), (false, true), (true, true)] {
+                let status = if enabled {
+                    button::Status::Active
+                } else {
+                    button::Status::Disabled
+                };
+                let text = menu_entry(selected)(&theme, status).text_color;
+                let icon = menu_entry_icon(selected, enabled)(&theme);
+                assert_eq!(icon, text, "{preference:?} {selected} {enabled}");
+            }
         }
     }
 

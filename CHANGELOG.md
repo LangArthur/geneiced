@@ -45,6 +45,8 @@ an icon.
   where each filter shows its value (for example "3 hidden") and opens its
   list, above the note on exact dates.
 - **Relationship calculator**: center the content of the page.
+- **Navigation bar**: each page has an icon beside its name, The button at the
+  left of the menu bar now reduces the bar to its icons instead of hiding it.
 - **Notifications** are shown at the bottom centre of the page instead of the
   bottom right.
 - **Dialogs** close with the × at their top right, Escape or a click outside

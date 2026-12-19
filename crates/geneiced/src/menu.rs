@@ -271,21 +271,36 @@ fn bar_text(theme: &Theme) -> iced::Color {
 
 /// The menu bar: the navigation button, then the menus' buttons.
 pub fn bar(app: &App) -> Element<'_, Message> {
-    bar_of(app.localizer(), app.menu(), app.library_failure().is_none())
+    bar_of(
+        app.localizer(),
+        app.menu(),
+        app.library_failure().is_none(),
+        app.settings().navigation_expanded,
+    )
 }
 
 /// The menu bar with the `open` menu's button highlighted; its buttons only
 /// react when `enabled`.
-fn bar_of<'a>(l: &Localizer, open: Option<Menu>, enabled: bool) -> Element<'a, Message> {
+fn bar_of<'a>(
+    l: &Localizer,
+    open: Option<Menu>,
+    enabled: bool,
+    navigation_expanded: bool,
+) -> Element<'a, Message> {
     let toggle = button(icons::menu(bar_text))
         .padding(TOGGLE_PADDING)
         .width(Length::Fixed(TOGGLE_SIDE))
         .height(Length::Fixed(TOGGLE_SIDE))
         .style(theme::menu_title(false))
         .on_press_maybe(enabled.then_some(Message::ToggleNavigation));
+    let toggle_name = if navigation_expanded {
+        msg::MENU_REDUCE_NAVIGATION
+    } else {
+        msg::MENU_EXPAND_NAVIGATION
+    };
     let toggle = tooltip(
         toggle,
-        container(text(l.text(msg::MENU_TOGGLE_NAVIGATION)).size(13))
+        container(text(l.text(toggle_name)).size(13))
             .padding(6)
             .style(theme::panel),
         tooltip::Position::Bottom,
@@ -456,7 +471,7 @@ mod tests {
     fn menus_open_under_buttons_as_wide_as_their_titles() {
         for language in [Language::English, Language::French] {
             let l = Localizer::new(language);
-            let mut ui = simulator(bar_of(&l, None, true));
+            let mut ui = simulator(bar_of(&l, None, true, true));
             for menu in Menu::ALL {
                 let label = l.text(menu.title());
                 // The title fills its button inside the padding.

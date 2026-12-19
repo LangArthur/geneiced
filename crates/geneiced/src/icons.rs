@@ -38,6 +38,14 @@ const TREE_VIEW: &[u8] = include_bytes!("../assets/tree-view.svg");
 const FAN_CHART: &[u8] = include_bytes!("../assets/fan-chart.svg");
 /// Four corner brackets around the screen.
 const FIT_TO_SCREEN: &[u8] = include_bytes!("../assets/fit-to-screen.svg");
+/// A person with a plus sign beside them.
+const OUTSIDE_PERSONS: &[u8] = include_bytes!("../assets/outside-persons.svg");
+/// Events hanging above and below a line of time.
+const TIMELINE: &[u8] = include_bytes!("../assets/timeline.svg");
+/// A pie chart of three slices.
+const STATISTICS: &[u8] = include_bytes!("../assets/statistics.svg");
+/// Three persons joined to a point between them.
+const RELATIONSHIP: &[u8] = include_bytes!("../assets/relationship.svg");
 
 /// The application icon, 512 pixels a side.
 const APPLICATION: &[u8] = include_bytes!("../assets/geneiced.png");
@@ -58,7 +66,7 @@ fn icon<'a>(bytes: &'static [u8], size: f32, color: fn(&Theme) -> Color) -> Svg<
 /// Side of the [`menu`] icon.
 pub const MENU_SIZE: f32 = 20.0;
 
-/// The hamburger icon that opens the navigation bar.
+/// The hamburger icon that expands or reduces the navigation bar.
 pub fn menu<'a>(color: fn(&Theme) -> Color) -> Svg<'a> {
     icon(MENU, MENU_SIZE, color)
 }
@@ -106,14 +114,38 @@ pub fn previous<'a>(color: fn(&Theme) -> Color) -> Svg<'a> {
     icon(PREVIOUS, BUTTON_ICON_SIZE, color)
 }
 
-/// The tree view of the family tree page.
+/// Side of the icons of the view buttons and of the navigation bar.
+pub const PAGE_ICON_SIZE: f32 = 20.0;
+
+/// The tree view of the family tree page, and the family tree in the
+/// navigation bar.
 pub fn tree_view<'a>(color: fn(&Theme) -> Color) -> Svg<'a> {
-    icon(TREE_VIEW, 20.0, color)
+    icon(TREE_VIEW, PAGE_ICON_SIZE, color)
+}
+
+/// The outside persons section in the navigation bar.
+pub fn outside_persons<'a>(color: fn(&Theme) -> Color) -> Svg<'a> {
+    icon(OUTSIDE_PERSONS, PAGE_ICON_SIZE, color)
+}
+
+/// The timeline in the navigation bar.
+pub fn timeline<'a>(color: fn(&Theme) -> Color) -> Svg<'a> {
+    icon(TIMELINE, PAGE_ICON_SIZE, color)
+}
+
+/// The statistics in the navigation bar.
+pub fn statistics<'a>(color: fn(&Theme) -> Color) -> Svg<'a> {
+    icon(STATISTICS, PAGE_ICON_SIZE, color)
+}
+
+/// The relationship calculator in the navigation bar.
+pub fn relationship<'a>(color: fn(&Theme) -> Color) -> Svg<'a> {
+    icon(RELATIONSHIP, PAGE_ICON_SIZE, color)
 }
 
 /// The fan chart of the family tree page.
 pub fn fan_chart<'a>(color: fn(&Theme) -> Color) -> Svg<'a> {
-    icon(FAN_CHART, 20.0, color)
+    icon(FAN_CHART, PAGE_ICON_SIZE, color)
 }
 
 /// Adds a new outside person.

@@ -122,6 +122,9 @@ pub struct Settings {
     pub theme: Option<ThemePreference>,
     /// What the cards of the persons show.
     pub card_display: CardDisplay,
+    /// Whether the navigation bar shows the pages' names beside their icons;
+    /// reduced, it shows the icons only.
+    pub navigation_expanded: bool,
     undo_history_size: usize,
     /// The kinds of data warnings turned on.
     pub warning_kinds: WarningKinds,
@@ -140,6 +143,7 @@ impl Settings {
             language,
             theme: None,
             card_display: CardDisplay::default(),
+            navigation_expanded: true,
             undo_history_size: History::DEFAULT_CAPACITY,
             warning_kinds: WarningKinds::ALL,
             parent_ages: ParentAges::default(),
@@ -304,6 +308,11 @@ mod tests {
     #[test]
     fn updates_are_checked_by_default() {
         assert!(Settings::default().check_for_updates);
+    }
+
+    #[test]
+    fn the_navigation_bar_is_expanded_by_default() {
+        assert!(Settings::default().navigation_expanded);
     }
 
     #[test]

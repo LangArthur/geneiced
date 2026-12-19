@@ -32,7 +32,8 @@ menu-tools-julian = Julian calendar converter
 menu-help = Help
 menu-help-check-updates = Check for updates
 menu-help-about = About Geneiced…
-menu-toggle-navigation = Show or hide the navigation
+menu-reduce-navigation = Reduce the navigation bar
+menu-expand-navigation = Expand the navigation bar
 
 ## Navigation bar
 
@@ -774,7 +775,11 @@ about-icons = Icons
 about-icon-application = Application icon:
 about-icon-fan-chart = Fan chart button:
 about-icon-fit = Fit to screen button:
-about-icon-tree-view = Tree view button:
+about-icon-tree-view = Tree view button and Family tree page:
+about-icon-outside-persons = Outside persons page:
+about-icon-timeline = Timeline page:
+about-icon-statistics = Statistics page:
+about-icon-relationship = Relationship calculator page:
 language-english = English
 language-french = Français
 

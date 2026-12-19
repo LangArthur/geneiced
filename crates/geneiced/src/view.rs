@@ -3,7 +3,7 @@
 use geneiced_i18n::{Localizer, msg};
 use geneiced_storage::TreeState as StoredTreeState;
 use iced::widget::{
-    Column, button, center, column, container, row, scrollable, space, stack, text,
+    Column, button, center, column, container, row, scrollable, space, stack, text, tooltip,
 };
 use iced::{Alignment, Element, Length, Padding, Theme};
 
@@ -17,8 +17,18 @@ use crate::modal::{self, Height};
 use crate::theme;
 use crate::toast::ToastKind;
 
-/// Width of the navigation bar, on the left of the pages.
+/// Width of the navigation bar expanded, on the left of the pages: the
+/// pages' icons and names.
 pub const NAV_WIDTH: f32 = 230.0;
+/// Space between the edges of the navigation bar and its entries.
+const NAV_PADDING: f32 = 6.0;
+/// Space around the contents of an entry of the navigation bar.
+const NAV_ENTRY_PADDING: f32 = 8.0;
+/// Space between the icon and the name of a page, in the expanded bar.
+const NAV_ICON_SPACING: f32 = 10.0;
+/// Width of the navigation bar reduced: the pages' icons only, where they
+/// are in the expanded bar.
+pub const NAV_REDUCED_WIDTH: f32 = icons::PAGE_ICON_SIZE + 2.0 * (NAV_PADDING + NAV_ENTRY_PADDING);
 /// Trees shown in the open dialog before its list scrolls.
 const TREE_LIST_VISIBLE: usize = 7;
 const TREE_LIST_HEIGHT: f32 = 420.0;
@@ -60,26 +70,87 @@ pub fn view(app: &App) -> Element<'_, Message> {
 
 /// Whether the navigation bar is shown on the left of the pages.
 fn shows_navigation(app: &App) -> bool {
-    app.nav_open() && app.library_failure().is_none()
+    app.library_failure().is_none()
 }
 
+/// Width of the navigation bar as it is shown: expanded, reduced, or none.
+fn navigation_width(app: &App) -> f32 {
+    if !shows_navigation(app) {
+        0.0
+    } else if app.settings().navigation_expanded {
+        NAV_WIDTH
+    } else {
+        NAV_REDUCED_WIDTH
+    }
+}
+
+/// Identifier of the entry of `page` in the navigation bar, which has no
+/// text once the bar is reduced, so that tests can click it.
+pub fn navigation_id(page: Page) -> &'static str {
+    match page {
+        Page::FamilyTree => "navigation-family-tree",
+        Page::OutsidePersons => "navigation-outside-persons",
+        Page::Timeline => "navigation-timeline",
+        Page::Statistics => "navigation-statistics",
+        Page::Relationship => "navigation-relationship",
+    }
+}
+
+/// The icon of `page` in the navigation bar.
+fn page_icon<'a>(page: Page, color: fn(&Theme) -> iced::Color) -> iced::widget::Svg<'a> {
+    match page {
+        Page::FamilyTree => icons::tree_view(color),
+        Page::OutsidePersons => icons::outside_persons(color),
+        Page::Timeline => icons::timeline(color),
+        Page::Statistics => icons::statistics(color),
+        Page::Relationship => icons::relationship(color),
+    }
+}
+
+/// The navigation bar: an entry per page, its icon and its name when the bar
+/// is expanded, its icon only, named by a tooltip, when it is reduced. The
+/// entries can only be chosen while a tree is open.
 fn navigation(app: &App) -> Element<'_, Message> {
     let l = app.localizer();
     let available = matches!(app.tree(), TreeState::Open(_));
+    let expanded = app.settings().navigation_expanded;
     let entries = Page::ALL
         .into_iter()
         .fold(Column::new().spacing(2), |entries, page| {
-            entries.push(
-                button(text(l.text(page.title())).size(14))
-                    .width(Length::Fill)
-                    .padding([8, 12])
-                    .style(theme::menu_entry(available && app.page() == page))
-                    .on_press_maybe(available.then_some(Message::Navigate(page))),
-            )
+            let selected = available && app.page() == page;
+            let icon = page_icon(page, theme::menu_entry_icon(selected, available));
+            let name = l.text(page.title());
+            let content: Element<'_, Message> = if expanded {
+                row![icon, text(name.clone()).size(14)]
+                    .spacing(NAV_ICON_SPACING)
+                    .align_y(Alignment::Center)
+                    .into()
+            } else {
+                icon.into()
+            };
+            let entry = button(content)
+                .width(Length::Fill)
+                .padding(NAV_ENTRY_PADDING)
+                .style(theme::menu_entry(selected))
+                .on_press_maybe(available.then_some(Message::Navigate(page)));
+            let entry: Element<'_, Message> = if expanded {
+                entry.into()
+            } else {
+                tooltip(
+                    entry,
+                    container(text(name).size(13))
+                        .padding(6)
+                        .style(theme::panel),
+                    tooltip::Position::Right,
+                )
+                .gap(4)
+                .into()
+            };
+            entries.push(container(entry).id(navigation_id(page)))
         });
     container(entries)
-        .padding(8)
-        .width(Length::Fixed(NAV_WIDTH))
+        .padding(NAV_PADDING)
+        .width(Length::Fixed(navigation_width(app)))
         .height(Length::Fill)
         .style(theme::bar)
         .into()
@@ -332,11 +403,7 @@ fn toasts(app: &App) -> Element<'_, Message> {
         )
     });
     // Centred on the page area, right of the navigation bar.
-    let navigation = if shows_navigation(app) {
-        NAV_WIDTH
-    } else {
-        0.0
-    };
+    let navigation = navigation_width(app);
     container(items.width(Length::Fixed(NOTIFICATION_WIDTH)))
         .width(Length::Fill)
         .height(Length::Fill)
