@@ -1,6 +1,6 @@
 # Heredis file format
 
-What is known of the Heredis format, for the future Heredis import (decisions in `CLAUDE.md`, "Heredis import research"). Heredis publishes no specification: everything below was observed in two files, and anything inferred is marked as such.
+What is known of the Heredis format. Heredis publishes no specification: everything below was observed in two files, and anything inferred is marked as such.
 
 | Schema | Heredis | File studied |
 | --- | --- | --- |
