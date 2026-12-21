@@ -337,6 +337,55 @@ fn add_marriage(document: &mut Document, person: i64) -> Event {
         .clone()
 }
 
+#[test]
+fn copies_of_an_event_merge_into_the_one_chosen() {
+    let mut document = document();
+    let first = add_marriage(&mut document, 1);
+    let second = add_marriage(&mut document, 1);
+    let third = add_marriage(&mut document, 1);
+    let changes = [
+        (
+            first.id,
+            Change::Description(EventRef::Event(first.id), "Witnesses".into()),
+        ),
+        (
+            second.id,
+            Change::Source(EventRef::Event(second.id), "Register 12".into()),
+        ),
+        (
+            second.id,
+            Change::Ceremony(second.id, Some(Ceremony::Civil)),
+        ),
+    ];
+    for (_, change) in changes {
+        edit(&mut document, 1, change);
+    }
+    for event in [first.id, second.id, third.id] {
+        edit(
+            &mut document,
+            1,
+            Change::Date(EventRef::Event(event), date("1875-06-30")),
+        );
+    }
+
+    let applied = edit(&mut document, 1, Change::MergeDuplicates(second.id)).unwrap();
+    assert_eq!(applied.kind, CommandKind::MergeEvents);
+    let tree = document.tree();
+    assert!(tree.event(first.id).is_none() && tree.event(third.id).is_none());
+    let kept = tree.event(second.id).unwrap();
+    assert_eq!(kept.source, "Register 12");
+    assert_eq!(kept.description, "Witnesses");
+    assert_eq!(kept.ceremony, Some(Ceremony::Civil));
+    assert_eq!(kept.date, date("1875-06-30"));
+    // Nothing left to merge.
+    assert!(edit(&mut document, 1, Change::MergeDuplicates(second.id)).is_none());
+
+    document.undo().unwrap().unwrap();
+    let tree = document.tree();
+    assert!(tree.event(first.id).is_some() && tree.event(third.id).is_some());
+    assert_eq!(tree.event(second.id).unwrap().description, "");
+}
+
 /// The document with a mother 3 (female) for the root person 1.
 fn document_with_mother() -> Document {
     let mut document = document();

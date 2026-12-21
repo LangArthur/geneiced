@@ -89,7 +89,8 @@ Every v1 page exists, and the Heredis import is done. Not done yet:
   - an event before birth, or certainly more than one calendar month after the death;
   - a parent born after their child;
   - a parent younger or older than the settings' ages at a birth (default 10 and 80);
-  - a parent who died more than a year before a birth.
+  - a parent who died more than a year before a birth;
+  - an event entered more than once: same type, same known date, same persons. Each copy is flagged.
 - The parent-and-child checks flag both. Each kind can be turned off in the settings (stored as the codes turned off, so new kinds are on).
 - Import warnings: every value the [import](#import) could not read or had to change, stored in the tree with the original text, about an event's date or a person's picture. They cannot be turned off; each goes away when its value changes, its record is deleted, or it is dismissed (undoable).
 - Warnings show as an orange badge on the card and a box in the full card.

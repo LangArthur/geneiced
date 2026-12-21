@@ -23,6 +23,7 @@ use std::time::Instant;
 
 use geneiced_core::date_input::{self, DateInputError, DateMode};
 use geneiced_core::search::fold;
+use geneiced_core::warnings::copies_of;
 use geneiced_core::{
     Ceremony, Change, CustomEventType, Date, Event, EventId, EventKind, EventPlace, EventRef,
     FamilyTree, KindInput, LifeEntry, NameIndex, PersonDraft, PersonId, PersonRecord, Place,
@@ -188,6 +189,9 @@ pub enum EditorMessage {
     /// field.
     SuggestionsPointer(Field, bool),
     RemoveEvent(EventRef),
+    /// The Merge button of a copy of an event: the other copies are merged
+    /// into it.
+    MergeDuplicates(EventId),
     /// An action in a field of several lines: the notes, a description or
     /// a source.
     Text(Field, text_editor::Action),
@@ -951,6 +955,10 @@ impl Editor {
                 }
                 output.changes.push(Change::RemoveEvent(target));
             }
+            EditorMessage::MergeDuplicates(id) => {
+                output.changes.extend(self.commit(record, lookup));
+                output.changes.push(Change::MergeDuplicates(id));
+            }
             EditorMessage::Text(field, action) => {
                 if action.is_edit() {
                     self.switch_to(field, record, lookup, &mut output);
@@ -1374,6 +1382,9 @@ pub struct Fields<'a> {
     pub l: &'a Localizer,
     /// Whether the married name field is shown.
     pub married_name: bool,
+    /// The events flagged as one of several copies, each offered to be
+    /// deleted or to take the others in.
+    pub duplicated: Vec<EventId>,
 }
 
 pub fn label<'a, M: 'a>(content: String) -> Element<'a, M> {
@@ -1747,6 +1758,9 @@ impl<'a> Fields<'a> {
         );
         let mut content =
             column![row![kind, remove].spacing(6).align_y(Alignment::Center)].spacing(6);
+        if self.duplicated.contains(&id) {
+            content = content.push(self.duplicate_warning(event));
+        }
         if let Some(input) = self.new_type_input(Some(id)) {
             content = content.push(input);
         }
@@ -1761,6 +1775,49 @@ impl<'a> Fields<'a> {
             .push(self.persons(target))
             .push(self.details(target))
             .into()
+    }
+
+    /// The warning of a copy of an event, with the buttons deleting it or
+    /// merging the other copies into it.
+    fn duplicate_warning(&self, event: &Event) -> Element<'a, EditorMessage> {
+        let l = self.l;
+        let copies = copies_of(self.lookup.tree, event.id);
+        let action = |label: MessageId, help: MessageId, message: EditorMessage| {
+            tooltip(
+                button(text(l.text(label)).size(12))
+                    .padding([2, 8])
+                    .style(button::secondary)
+                    .on_press(message),
+                container(text(l.text(help)).size(13))
+                    .padding(6)
+                    .style(theme::panel),
+                tooltip::Position::Top,
+            )
+        };
+        container(
+            row![
+                text(l.format(msg::EVENT_DUPLICATE, &[("count", copies.into())]))
+                    .size(13)
+                    .style(theme::warning_text)
+                    .width(Length::Fill),
+                action(
+                    msg::EVENT_DUPLICATE_DELETE,
+                    msg::EVENT_DUPLICATE_DELETE_HELP,
+                    EditorMessage::RemoveEvent(EventRef::Event(event.id)),
+                ),
+                action(
+                    msg::EVENT_DUPLICATE_MERGE,
+                    msg::EVENT_DUPLICATE_MERGE_HELP,
+                    EditorMessage::MergeDuplicates(event.id),
+                ),
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center),
+        )
+        .padding(8)
+        .width(Length::Fill)
+        .style(theme::attention_box)
+        .into()
     }
 
     fn name(&self, person: PersonId) -> String {

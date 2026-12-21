@@ -148,6 +148,10 @@ pub enum Change {
     /// partner, if they have one.
     AddEvent(KindInput),
     RemoveEvent(EventRef),
+    /// Merges the other copies of an event into it
+    /// ([`Event::is_duplicate_of`]): it takes in their details
+    /// ([`Event::absorb`]), and they are removed.
+    MergeDuplicates(EventId),
     /// Renames a place record, for every event that takes place there.
     RenamePlace(PlaceId, String),
 }
@@ -335,6 +339,7 @@ fn command_kind(change: &Change) -> CommandKind {
         | Change::Picture(_) => CommandKind::EditPerson,
         Change::AddEvent(_) => CommandKind::AddEvent,
         Change::RemoveEvent(_) => CommandKind::DeleteEvent,
+        Change::MergeDuplicates(_) => CommandKind::MergeEvents,
         Change::RenamePlace(..) => CommandKind::EditPlace,
         Change::Date(..)
         | Change::Place(..)
@@ -1084,6 +1089,25 @@ fn apply_change(
             if let Some(index) = record.index(target) {
                 record.events.remove(index);
             }
+        }
+        Change::MergeDuplicates(id) => {
+            let kept = record
+                .index(EventRef::Event(id))
+                .ok_or(ModelError::EventNotFound(id))?;
+            let mut merged = record.events[kept].clone();
+            let copies: Vec<Event> = record
+                .events
+                .iter()
+                .filter(|event| event.is_duplicate_of(&merged))
+                .cloned()
+                .collect();
+            for copy in &copies {
+                merged.absorb(copy);
+            }
+            record.events[kept] = merged;
+            record
+                .events
+                .retain(|event| !copies.iter().any(|copy| copy.id == event.id));
         }
         Change::RenamePlace(..) => {}
     }

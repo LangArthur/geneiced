@@ -243,5 +243,6 @@ fn warning_kind_label(kind: WarningKind) -> MessageId {
         WarningKind::ParentTooYoung => msg::SETTINGS_WARNING_PARENT_TOO_YOUNG,
         WarningKind::ParentTooOld => msg::SETTINGS_WARNING_PARENT_TOO_OLD,
         WarningKind::ParentDiedBeforeBirth => msg::SETTINGS_WARNING_PARENT_DIED_BEFORE_BIRTH,
+        WarningKind::DuplicateEvent => msg::SETTINGS_WARNING_DUPLICATE_EVENT,
     }
 }

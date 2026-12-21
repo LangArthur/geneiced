@@ -633,6 +633,10 @@ full-card-duplicates = Doublons possibles
 warning-death-before-birth = Le décès est daté avant la naissance.
 warning-event-before-birth = L’événement « { $event } » est daté avant la naissance.
 warning-event-after-death = L’événement « { $event } » est daté de plus d’un mois après le décès.
+warning-duplicate-event = L’événement « { $event } » est saisi { $count ->
+        [2] deux fois
+       *[other] { $count } fois
+    }.
 warning-born-after-child = Né(e) après son enfant { $name }.
 warning-parent-born-after = Son parent { $name } est né(e) après cette personne.
 warning-too-young-at-birth = Avait moins de { $age } ans à la naissance de son enfant { $name }.
@@ -690,6 +694,14 @@ event-source-placeholder = D’où vient cette information
 event-type-other = Autre…
 event-type-name-placeholder = Nom du nouveau type, puis Entrée
 event-remove = Supprimer
+event-duplicate = Saisi { $count ->
+        [2] deux fois
+       *[other] { $count } fois
+    }, avec le même type, la même date et les mêmes personnes.
+event-duplicate-delete = Supprimer
+event-duplicate-delete-help = Supprime cette copie.
+event-duplicate-merge = Fusionner
+event-duplicate-merge-help = Garde cette copie et y ajoute les informations des autres.
 event-field-ceremony = Cérémonie
 ceremony-unknown = Non précisée
 ceremony-civil = Civile
@@ -792,6 +804,7 @@ settings-warning-parent-born-after-child = Parent né après son enfant
 settings-warning-parent-too-young = Parent trop jeune à la naissance de son enfant
 settings-warning-parent-too-old = Parent trop âgé à la naissance de son enfant
 settings-warning-parent-died-before-birth = Parent décédé plus d’un an avant la naissance de son enfant
+settings-warning-duplicate-event = Événement saisi plusieurs fois
 settings-parent-ages = Âge des parents
 settings-parent-youngest = Le plus jeune
 settings-parent-oldest = Le plus âgé
@@ -906,6 +919,7 @@ command-delete-event = suppression d’un événement
 command-edit-place = modification d’un lieu
 command-edit-event-type = modification d’un type d’événement
 command-merge-persons = fusion
+command-merge-events = fusion d’événements
 command-mark-distinct = marquage comme personnes différentes
 command-dismiss-import-warning = suppression d’un avertissement d’import
 command-change-root = changement de personne racine

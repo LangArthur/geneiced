@@ -43,6 +43,10 @@ first names.
 - **Strict completion** (settings, off by default): a card gets its complete
   check only when its birth, death and marriage dates are exact (a day, a
   month and a year). The incomplete cards of the statistics follow it too.
+- **Duplicate events warning** (can be turned off in the settings): two
+  events of the same type, with the same date and the same persons, are each
+  flagged in the life of the full card, with buttons to delete that copy or
+  to merge the others into it.
 - **Family tree page rework**: reorganised the differents buttons and tools of
 the family tree and move them to harmonize the interface. Fit to screen is now
 an icon.

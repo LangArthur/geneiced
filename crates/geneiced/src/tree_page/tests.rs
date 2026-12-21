@@ -2479,6 +2479,94 @@ fn a_link_to_an_outside_person_opens_their_section() {
     assert!(card.record.events.is_empty());
 }
 
+/// Two baptisms of Aube on the same day, the second with a source.
+fn baptised_twice(fixture: &mut Fixture) -> (EventId, EventId) {
+    for _ in 0..2 {
+        edit_elsewhere(
+            fixture,
+            1,
+            Change::AddEvent(KindInput::Existing(EventKind::Baptism)),
+        );
+    }
+    let baptisms: Vec<EventId> = fixture
+        .tree()
+        .events_of(id(1))
+        .into_iter()
+        .filter(|event| event.kind == EventKind::Baptism)
+        .map(|event| event.id)
+        .collect();
+    let [first, second] = baptisms[..] else {
+        panic!("two baptisms expected");
+    };
+    for event in [first, second] {
+        edit_elsewhere(
+            fixture,
+            1,
+            Change::Date(EventRef::Event(event), "1850-03-14".parse().unwrap()),
+        );
+    }
+    edit_elsewhere(
+        fixture,
+        1,
+        Change::Source(EventRef::Event(second), "Register 12".into()),
+    );
+    (first, second)
+}
+
+#[test]
+fn copies_of_an_event_are_flagged_beside_them_and_merged() {
+    let mut fixture = Fixture::new();
+    let (first, second) = baptised_twice(&mut fixture);
+    assert!(fixture.view.warnings.has_warnings(id(1)));
+    fixture.open_card(1);
+    assert!(shows(
+        &fixture,
+        "Entered twice, with the same type, date and persons."
+    ));
+    assert!(shows(&fixture, "Merge"));
+    // Shown beside the events, not in the warnings at the top.
+    assert!(!shows(&fixture, "The event “Baptism” is entered twice."));
+
+    let outcome = fixture.send(Message::Editor(EditorMessage::MergeDuplicates(first)));
+    assert_eq!(outcome.applied.len(), 1);
+    assert_eq!(outcome.applied[0].kind, CommandKind::MergeEvents);
+    assert!(fixture.tree().event(second).is_none());
+    assert_eq!(fixture.tree().event(first).unwrap().source, "Register 12");
+    assert!(!fixture.view.warnings.has_warnings(id(1)));
+    assert!(!shows(
+        &fixture,
+        "Entered twice, with the same type, date and persons."
+    ));
+}
+
+#[test]
+fn a_copy_of_an_event_is_deleted_from_its_own_warning() {
+    let mut fixture = Fixture::new();
+    let (first, second) = baptised_twice(&mut fixture);
+    fixture.open_card(1);
+    let outcome = fixture.send(Message::Editor(EditorMessage::RemoveEvent(
+        EventRef::Event(second),
+    )));
+    assert_eq!(outcome.applied[0].kind, CommandKind::DeleteEvent);
+    assert!(fixture.tree().event(second).is_none());
+    assert!(fixture.tree().event(first).is_some());
+    assert!(!fixture.view.warnings.has_warnings(id(1)));
+}
+
+#[test]
+fn duplicate_events_are_not_flagged_when_turned_off() {
+    let mut fixture = Fixture::new();
+    baptised_twice(&mut fixture);
+    let mut checks = WarningChecks::default();
+    checks.kinds.set(WarningKind::DuplicateEvent, false);
+    fixture
+        .view
+        .set_warning_checks(fixture.document.tree(), checks);
+    assert!(!fixture.view.warnings.has_warnings(id(1)));
+    fixture.open_card(1);
+    assert!(!shows(&fixture, "Merge"));
+}
+
 #[test]
 fn an_import_warning_is_dismissed_from_the_full_card() {
     use geneiced_core::{ImportIssue, ImportSubject, ImportWarning, ImportWarningId};

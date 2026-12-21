@@ -5,6 +5,7 @@
 
 use std::path::Path;
 
+use geneiced_core::warnings::copies_of;
 use geneiced_core::{
     EventId, FamilyTree, NameIndex, Person, PersonId, PersonRecord, Sex, Sosa, Warning,
 };
@@ -133,6 +134,13 @@ pub fn warning_text(l: &Localizer, tree: &FamilyTree, warning: Warning) -> Strin
             msg::WARNING_EVENT_AFTER_DEATH,
             &[("event", event_name(id).into())],
         ),
+        Warning::DuplicateEvent(id) => l.format(
+            msg::WARNING_DUPLICATE_EVENT,
+            &[
+                ("event", event_name(id).into()),
+                ("count", copies_of(tree, id).into()),
+            ],
+        ),
         Warning::BornAfterChild(id) => l.format(
             msg::WARNING_BORN_AFTER_CHILD,
             &[("name", person_name(id).into())],
@@ -220,7 +228,21 @@ pub fn view<'a>(
         },
         l,
         married_name: info.married_name,
+        duplicated: info
+            .warnings
+            .iter()
+            .filter_map(|warning| match warning {
+                Warning::DuplicateEvent(id) => Some(*id),
+                _ => None,
+            })
+            .collect(),
     };
+    // A copy of an event is flagged beside it, in the life section.
+    let warnings: Vec<Warning> = info
+        .warnings
+        .into_iter()
+        .filter(|warning| !matches!(warning, Warning::DuplicateEvent(_)))
+        .collect();
 
     let mut subtitle = l.sex_long(person.sex);
     if let Some(sosa) = info.sosa {
@@ -248,8 +270,8 @@ pub fn view<'a>(
     .align_y(Alignment::Center);
 
     let mut sections: Vec<Element<'a, Message>> = vec![header.into()];
-    if !info.warnings.is_empty() {
-        let list = info.warnings.iter().fold(
+    if !warnings.is_empty() {
+        let list = warnings.iter().fold(
             column![text(l.text(msg::FULL_CARD_WARNINGS)).size(13).font(BOLD)].spacing(4),
             |list, warning| {
                 let line = selectable(warning_text(l, tree, *warning))

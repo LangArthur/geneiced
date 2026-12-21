@@ -607,6 +607,10 @@ full-card-duplicates = Possible duplicates
 warning-death-before-birth = The death is dated before the birth.
 warning-event-before-birth = The event “{ $event }” is dated before the birth.
 warning-event-after-death = The event “{ $event }” is dated more than a month after the death.
+warning-duplicate-event = The event “{ $event }” is entered { $count ->
+        [2] twice
+       *[other] { $count } times
+    }.
 warning-born-after-child = Born after their child { $name }.
 warning-parent-born-after = Their parent { $name } was born after them.
 warning-too-young-at-birth = Younger than { $age } at the birth of their child { $name }.
@@ -664,6 +668,14 @@ event-source-placeholder = Where this information comes from
 event-type-other = Other…
 event-type-name-placeholder = Name of the new type, then Enter
 event-remove = Remove
+event-duplicate = Entered { $count ->
+        [2] twice
+       *[other] { $count } times
+    }, with the same type, date and persons.
+event-duplicate-delete = Delete
+event-duplicate-delete-help = Deletes this copy.
+event-duplicate-merge = Merge
+event-duplicate-merge-help = Keeps this copy and adds the details of the others to it.
 event-field-ceremony = Ceremony
 ceremony-unknown = Not specified
 ceremony-civil = Civil
@@ -766,6 +778,7 @@ settings-warning-parent-born-after-child = Parent born after their child
 settings-warning-parent-too-young = Parent too young at the birth of their child
 settings-warning-parent-too-old = Parent too old at the birth of their child
 settings-warning-parent-died-before-birth = Parent dead more than a year before the birth of their child
+settings-warning-duplicate-event = Event entered more than once
 settings-parent-ages = Ages of parents
 settings-parent-youngest = Youngest
 settings-parent-oldest = Oldest
@@ -880,6 +893,7 @@ command-delete-event = event deletion
 command-edit-place = place update
 command-edit-event-type = event type update
 command-merge-persons = merge
+command-merge-events = event merge
 command-mark-distinct = marking as different persons
 command-dismiss-import-warning = import warning dismissal
 command-change-root = root person change

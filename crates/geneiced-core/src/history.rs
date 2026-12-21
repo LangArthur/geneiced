@@ -21,6 +21,8 @@ pub enum CommandKind {
     EditPlace,
     EditEventType,
     MergePersons,
+    /// Copies of an event merged into one of them.
+    MergeEvents,
     MarkDistinct,
     DismissImportWarning,
     /// Another person became the root person. Never recorded in the

@@ -843,6 +843,7 @@ fn person_form<'a>(
         },
         l,
         married_name: page.display.married_name,
+        duplicated: Vec::new(),
     };
 
     let copy_input = text_input(&l.text(msg::PARENT_FORM_COPY_PLACEHOLDER), &form.copy.query)
