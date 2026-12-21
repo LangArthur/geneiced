@@ -386,6 +386,51 @@ fn copies_of_an_event_merge_into_the_one_chosen() {
     assert_eq!(tree.event(second.id).unwrap().description, "");
 }
 
+#[test]
+fn a_new_person_joins_an_event_as_one_command() {
+    let mut document = document();
+    let draft = |document: &mut Document, name: &str| {
+        let mut draft = PersonDraft::new(document.new_person_id(), Sex::Male);
+        draft.set_last_name(name.into());
+        draft
+    };
+    // The birth does not exist yet: it is created with its witness.
+    let witness = draft(&mut document, "Ardal");
+    let command = document
+        .with_ids(|tree, ids| plan_add_associate(tree, ids, id(1), EventRef::Birth, &witness))
+        .unwrap();
+    assert_eq!(command.kind, CommandKind::AddOutsidePerson);
+    document.execute(command).unwrap();
+    let added = witness.record().person.id;
+    let birth = document
+        .tree()
+        .unique_event(id(1), EventKind::Birth)
+        .unwrap();
+    assert_eq!(birth.associates, [added]);
+    assert_eq!(document.tree().person(added).unwrap().last_name, "Ardal");
+
+    // An existing event keeps its other persons.
+    let second = draft(&mut document, "Corbel");
+    let command = document
+        .with_ids(|tree, ids| plan_add_associate(tree, ids, id(1), EventRef::Birth, &second))
+        .unwrap();
+    document.execute(command).unwrap();
+    let birth = document
+        .tree()
+        .unique_event(id(1), EventKind::Birth)
+        .unwrap();
+    assert_eq!(birth.associates, [added, second.record().person.id]);
+
+    // Undo removes the person with the link.
+    document.undo().unwrap().unwrap();
+    assert!(document.tree().person(second.record().person.id).is_none());
+    let birth = document
+        .tree()
+        .unique_event(id(1), EventKind::Birth)
+        .unwrap();
+    assert_eq!(birth.associates, [added]);
+}
+
 /// The document with a mother 3 (female) for the root person 1.
 fn document_with_mother() -> Document {
     let mut document = document();
@@ -607,6 +652,13 @@ fn the_draft_of_a_new_parent_is_saved_as_one_command() {
     let mut document = document();
     let sex = suggested_parent_sex(document.tree(), id(1));
     assert_eq!(sex, Sex::Female);
+    // Without a parent, or with a mother or a parent of unknown sex: a father.
+    assert_eq!(suggested_parent_sex(document.tree(), id(2)), Sex::Male);
+    edit(&mut document, 2, Change::Sex(Sex::Unknown));
+    assert_eq!(suggested_parent_sex(document.tree(), id(1)), Sex::Male);
+    edit(&mut document, 2, Change::Sex(Sex::Female));
+    assert_eq!(suggested_parent_sex(document.tree(), id(1)), Sex::Male);
+    edit(&mut document, 2, Change::Sex(Sex::Male));
     let new = document.new_person_id();
     let mut draft = PersonDraft::new(new, sex);
     let changes = [

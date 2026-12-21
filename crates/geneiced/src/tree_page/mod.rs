@@ -27,16 +27,16 @@ use std::time::{Duration, Instant};
 
 use geneiced_core::delete::{persons_to_delete, plan_delete};
 use geneiced_core::edit::{
-    plan_add_child, plan_add_outside_person, plan_add_parent, plan_add_spouse, plan_link_child,
-    plan_link_parent, suggested_parent_sex,
+    plan_add_associate, plan_add_child, plan_add_outside_person, plan_add_parent, plan_add_spouse,
+    plan_link_child, plan_link_parent, suggested_parent_sex,
 };
 use geneiced_core::import_warning::plan_dismiss;
 use geneiced_core::merge::{plan_mark_distinct, plan_merge};
 use geneiced_core::sosa::smallest_number;
 use geneiced_core::{
     Applied, CardDisplay, Change, Command, CompletenessChecks, CompletenessIndex, Document,
-    DuplicateIndex, EditError, EventId, FamilyTree, ImportWarningId, Membership, NameIndex,
-    Operation, ParentSlot, PersonDraft, PersonId, PersonRecord, PictureFile, Sex, Sosa,
+    DuplicateIndex, EditError, EventId, EventRef, FamilyTree, ImportWarningId, Membership,
+    NameIndex, Operation, ParentSlot, PersonDraft, PersonId, PersonRecord, PictureFile, Sex, Sosa,
     TreeViewSettings, WarningChecks, WarningIndex,
 };
 use geneiced_i18n::{Localizer, msg};
@@ -391,6 +391,8 @@ enum FormPurpose {
     Outside,
     /// The partner of `person` in their marriage `marriage`.
     Spouse { person: PersonId, marriage: EventId },
+    /// One of the other persons of `person`'s event `event`.
+    Associate { person: PersonId, event: EventRef },
 }
 
 impl FormPurpose {
@@ -399,7 +401,8 @@ impl FormPurpose {
         match self {
             FormPurpose::Parent(person)
             | FormPurpose::Child(person)
-            | FormPurpose::Spouse { person, .. } => Some(person),
+            | FormPurpose::Spouse { person, .. }
+            | FormPurpose::Associate { person, .. } => Some(person),
             FormPurpose::Outside => None,
         }
     }
@@ -411,8 +414,34 @@ impl FormPurpose {
         match self {
             FormPurpose::Parent(child) => tree.parents(child).iter().map(|(_, id)| id).collect(),
             FormPurpose::Spouse { person, .. } => vec![person],
-            FormPurpose::Child(_) | FormPurpose::Outside => Vec::new(),
+            FormPurpose::Child(_) | FormPurpose::Outside | FormPurpose::Associate { .. } => {
+                Vec::new()
+            }
         }
+    }
+}
+
+/// The last name a new parent of `child` of sex `sex` takes by default: the
+/// child's for a father, none for a mother or a parent of unknown sex.
+fn parent_last_name(tree: &FamilyTree, child: PersonId, sex: Sex) -> &str {
+    match (sex, tree.person(child)) {
+        (Sex::Male, Some(child)) => &child.last_name,
+        _ => "",
+    }
+}
+
+/// Keeps the last name of a new parent of `child` in step with their sex:
+/// the child's name goes when they become a woman, unless it was typed
+/// over, and comes back to an empty field when they become a man.
+fn follow_parent_sex(draft: &mut PersonDraft, tree: &FamilyTree, child: PersonId, sex: Sex) {
+    let Some(child_name) = tree.person(child).map(|child| &child.last_name) else {
+        return;
+    };
+    let current = &draft.record().person.last_name;
+    match sex {
+        Sex::Female if current == child_name => draft.set_last_name(String::new()),
+        Sex::Male if current.trim().is_empty() => draft.set_last_name(child_name.clone()),
+        _ => {}
     }
 }
 
@@ -1153,15 +1182,16 @@ impl TreeView {
                         // These forms offer no copy: an outside person is
                         // linked to nobody, an existing spouse is chosen in
                         // the search of the marriage.
-                        FormPurpose::Outside | FormPurpose::Spouse { .. } => {
-                            Err(EditError::SamePerson)
-                        }
+                        FormPurpose::Outside
+                        | FormPurpose::Spouse { .. }
+                        | FormPurpose::Associate { .. } => Err(EditError::SamePerson),
                     });
                     let notice = match purpose {
                         FormPurpose::Parent(_) => msg::NOTIFY_PARENT_COPIED,
                         FormPurpose::Child(_)
                         | FormPurpose::Outside
-                        | FormPurpose::Spouse { .. } => msg::NOTIFY_CHILD_COPIED,
+                        | FormPurpose::Spouse { .. }
+                        | FormPurpose::Associate { .. } => msg::NOTIFY_CHILD_COPIED,
                     };
                     match planned {
                         Ok(command) => {
@@ -2045,9 +2075,13 @@ impl TreeView {
     ) {
         let partners = purpose.partners(document.tree());
         let mut draft = PersonDraft::new(document.new_person_id(), sex).with_partners(partners);
-        if let FormPurpose::Child(parent) = purpose {
-            // A child takes their father's last name by default.
-            draft.set_last_name(father_last_name(document.tree(), parent, other_parent).to_owned());
+        match purpose {
+            FormPurpose::Child(parent) => draft
+                .set_last_name(father_last_name(document.tree(), parent, other_parent).to_owned()),
+            FormPurpose::Parent(child) => {
+                draft.set_last_name(parent_last_name(document.tree(), child, sex).to_owned());
+            }
+            _ => {}
         }
         self.form = Some(PersonForm {
             purpose,
@@ -2086,11 +2120,14 @@ impl TreeView {
             FormPurpose::Spouse { person, marriage } => {
                 plan_add_spouse(tree, person, marriage, draft)
             }
+            FormPurpose::Associate { person, event } => {
+                plan_add_associate(tree, ids, person, event, draft)
+            }
         });
         let notice = match purpose {
             FormPurpose::Parent(_) => msg::NOTIFY_PARENT_ADDED,
             FormPurpose::Child(_) => msg::NOTIFY_CHILD_ADDED,
-            FormPurpose::Outside => msg::NOTIFY_OUTSIDE_ADDED,
+            FormPurpose::Outside | FormPurpose::Associate { .. } => msg::NOTIFY_OUTSIDE_ADDED,
             FormPurpose::Spouse { .. } => msg::NOTIFY_SPOUSE_ADDED,
         };
         match planned {
@@ -2150,6 +2187,17 @@ impl TreeView {
             if let Some(marriage) = output.new_partner {
                 self.open_spouse_form(person, marriage, document, outcome);
             }
+            if let Some(event) = output.new_associate {
+                self.menu = None;
+                self.search.open = false;
+                self.open_form(
+                    FormPurpose::Associate { person, event },
+                    None,
+                    Sex::Unknown,
+                    document,
+                    outcome,
+                );
+            }
         }
     }
 
@@ -2208,13 +2256,20 @@ impl TreeView {
         }
         outcome.then(output.task());
         for change in output.changes {
+            let sex = match change {
+                Change::Sex(sex) => Some(sex),
+                _ => None,
+            };
             let result = document.with_ids(|tree, ids| form.draft.apply(tree, ids, change));
             match result {
                 Ok(effect) => {
                     form.error = None;
+                    if let (Some(sex), FormPurpose::Parent(child)) = (sex, form.purpose) {
+                        follow_parent_sex(&mut form.draft, document.tree(), child, sex);
+                    }
                     if let Some(event) = effect.added_event {
                         outcome.then(iced::widget::operation::focus(
-                            Field::Date(geneiced_core::EventRef::Event(event)).id(),
+                            Field::Date(EventRef::Event(event)).id(),
                         ));
                     }
                 }
@@ -2240,7 +2295,7 @@ impl TreeView {
                     outcome.applied.push(applied);
                     if let Some(event) = effect.added_event {
                         outcome.then(iced::widget::operation::focus(
-                            Field::Date(geneiced_core::EventRef::Event(event)).id(),
+                            Field::Date(EventRef::Event(event)).id(),
                         ));
                     }
                 }

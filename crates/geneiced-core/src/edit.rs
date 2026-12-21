@@ -733,6 +733,34 @@ pub fn plan_add_outside_person(
     Ok(Command::new(CommandKind::AddOutsidePerson, operations))
 }
 
+/// Plans adding the person of `draft` to the other persons of `person`'s
+/// event `target`, the birth or death being created when it does not exist
+/// yet. The event links the new person to nobody: without other links to
+/// the family tree, they are an outside person.
+pub fn plan_add_associate(
+    tree: &FamilyTree,
+    ids: &mut Ids<'_>,
+    person: PersonId,
+    target: EventRef,
+    draft: &PersonDraft,
+) -> Result<Command, EditError> {
+    let added = draft.record.person.id;
+    let mut record = PersonRecord::of(tree, person).ok_or(ModelError::PersonNotFound(person))?;
+    let event = event_mut(ids, &mut record, target, true)?.ok_or(EditError::NotInEvent)?;
+    event.associates.push(added);
+    let event = event.clone();
+    let mut operations = draft_person_operations(tree, draft)?;
+    operations.push(match tree.event(event.id) {
+        Some(old) => Operation::UpdateEvent {
+            old: old.clone(),
+            new: event,
+        },
+        None => Operation::InsertEvent(event),
+    });
+    operations.extend(draft_event_operations(draft));
+    Ok(Command::new(CommandKind::AddOutsidePerson, operations))
+}
+
 /// Plans adding the person of `draft` as the partner of `person` in their
 /// marriage `marriage`, in place of its partner if it has one. The marriage
 /// links the new spouse to nobody else: without other links to the family
@@ -861,15 +889,17 @@ fn join_parents(
     Ok(operations)
 }
 
-/// The sex suggested for a new parent of `child`: the opposite of the
-/// existing parent's, if any.
+/// The sex suggested for a new parent of `child`: female when their only
+/// parent is a man, male otherwise.
 pub fn suggested_parent_sex(tree: &FamilyTree, child: PersonId) -> Sex {
     let parents = tree.parents(child);
-    match (parents.first, parents.second) {
-        (Some(only), None) | (None, Some(only)) => tree
-            .person(only)
-            .map_or(Sex::Unknown, |parent| parent.sex.opposite()),
-        _ => Sex::Unknown,
+    let only = match (parents.first, parents.second) {
+        (Some(only), None) | (None, Some(only)) => tree.person(only).map(|parent| parent.sex),
+        _ => None,
+    };
+    match only {
+        Some(Sex::Male) => Sex::Female,
+        _ => Sex::Male,
     }
 }
 

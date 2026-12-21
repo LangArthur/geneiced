@@ -681,7 +681,7 @@ ceremony-unknown = Not specified
 ceremony-civil = Civil
 ceremony-religious = Religious
 event-choose-partner = + Choose the partner
-event-partner-new = New person…
+event-new-person = New person…
 event-remove-partner = Remove the partner
 event-add = Add an event…
 place-placeholder = Town, village, parish…
@@ -703,6 +703,7 @@ outside-form-title = New person
 outside-form-save = Add the person
 spouse-form-title = New spouse of { $name }
 spouse-form-note = They share this marriage with { $name }. Without a child in the family tree, they are an outside person.
+associate-form-note = They are one of the other persons of an event of { $name }. Without links to the family tree, they are an outside person.
 spouse-form-save = Add the spouse
 outside-search-placeholder = { $count ->
     [0] Search an outside person…

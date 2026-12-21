@@ -546,6 +546,104 @@ fn input(field: Field, text: &str) -> Message {
     Message::Editor(EditorMessage::Input(field, text.to_owned()))
 }
 
+/// The last name typed in the open form.
+fn form_last_name(fixture: &Fixture) -> &str {
+    &fixture
+        .view
+        .form
+        .as_ref()
+        .unwrap()
+        .draft
+        .record()
+        .person
+        .last_name
+}
+
+#[test]
+fn a_new_father_takes_the_name_of_the_child_until_made_a_woman() {
+    let mut fixture = Fixture::new();
+    // Odon has only his mother: the new parent is his father.
+    fixture.send(Message::AddParent(id(2)));
+    let sex = |fixture: &Fixture| {
+        fixture
+            .view
+            .form
+            .as_ref()
+            .unwrap()
+            .draft
+            .record()
+            .person
+            .sex
+    };
+    assert_eq!(sex(&fixture), Sex::Male);
+    assert_eq!(form_last_name(&fixture), "Valbrume");
+
+    fixture.send(Message::Editor(EditorMessage::Sex(Sex::Female)));
+    assert_eq!(form_last_name(&fixture), "");
+    fixture.send(Message::Editor(EditorMessage::Sex(Sex::Male)));
+    assert_eq!(form_last_name(&fixture), "Valbrume");
+
+    // A name typed over is kept.
+    fixture.send(input(Field::LastName, "Martin"));
+    fixture.send(Message::Editor(EditorMessage::Submit(Field::LastName)));
+    fixture.send(Message::Editor(EditorMessage::Sex(Sex::Female)));
+    assert_eq!(form_last_name(&fixture), "Martin");
+}
+
+#[test]
+fn a_new_mother_starts_without_a_last_name() {
+    let mut fixture = Fixture::new();
+    fixture.send(Message::AddParentAt {
+        child: id(4),
+        slot: ParentSlot::Second,
+    });
+    let form = fixture.view.form.as_ref().unwrap();
+    assert_eq!(form.draft.record().person.sex, Sex::Female);
+    assert_eq!(form_last_name(&fixture), "");
+}
+
+#[test]
+fn a_new_person_is_created_from_the_search_of_an_event() {
+    let mut fixture = Fixture::new();
+    fixture.open_card(1);
+    fixture.send(Message::Editor(EditorMessage::OpenPersonSearch(
+        EventRef::Birth,
+    )));
+    assert!(shows(&fixture, "New person…"));
+    fixture.send(Message::Editor(EditorMessage::NewAssociate(
+        EventRef::Birth,
+    )));
+    assert_eq!(fixture.view.card.as_ref().unwrap().editor.editing(), None);
+    let form = fixture.view.form.as_ref().unwrap();
+    assert_eq!(
+        form.purpose,
+        FormPurpose::Associate {
+            person: id(1),
+            event: EventRef::Birth
+        }
+    );
+    assert!(shows(&fixture, "New person"));
+
+    fixture.send(input(Field::FirstNames, "Rozenn"));
+    fixture.send(input(Field::LastName, "Ardal"));
+    let outcome = fixture.send(Message::SaveForm);
+    assert_eq!(outcome.applied.len(), 1);
+    assert_eq!(outcome.applied[0].kind, CommandKind::AddOutsidePerson);
+    assert!(fixture.view.form.is_none());
+    // Back on Aube's card, the new person is one of the others of her birth.
+    assert_eq!(fixture.view.card.as_ref().unwrap().person, id(1));
+    let birth = fixture
+        .tree()
+        .unique_event(id(1), EventKind::Birth)
+        .unwrap();
+    let [added] = birth.associates[..] else {
+        panic!("one other person expected");
+    };
+    assert_eq!(fixture.tree().person(added).unwrap().last_name, "Ardal");
+    assert_eq!(fixture.view.membership.outside_count(), 1);
+    assert!(shows(&fixture, "Rozenn Ardal"));
+}
+
 #[test]
 fn the_typing_of_a_form_is_undone_in_its_field() {
     let mut fixture = Fixture::new();
@@ -2067,20 +2165,24 @@ fn other_persons_are_added_to_an_event_from_the_full_card() {
     fixture.send(input(field, "brune"));
     fixture.send(input(Field::Professions, "Weaver"));
     assert_eq!(persons(&fixture).len(), 2);
-    // Enter on a search matching nobody keeps it open; Escape closes it,
-    // then the card.
+    // Enter on a search matching nobody chooses "New person…": the form
+    // of a new person opens over the card.
     fixture.send(Message::Editor(EditorMessage::OpenPersonSearch(
         EventRef::Birth,
     )));
     fixture.send(input(field, "nobody"));
     fixture.send(Message::Editor(EditorMessage::Submit(field)));
     assert_eq!(
-        fixture.view.card.as_ref().unwrap().editor.editing(),
-        Some(field)
+        fixture.view.form.as_ref().map(|form| form.purpose),
+        Some(FormPurpose::Associate {
+            person: id(1),
+            event: EventRef::Birth
+        })
     );
-    assert!(fixture.escape());
+    fixture.send(Message::CloseDialog);
     assert_eq!(fixture.view.card.as_ref().unwrap().editor.editing(), None);
     assert!(fixture.view.card.is_some());
+    assert_eq!(persons(&fixture).len(), 2);
 
     // Odon does not see the birth in his own card.
     assert!(fixture.tree().events_of(id(2)).is_empty());
@@ -2184,18 +2286,23 @@ fn a_press_on_a_suggestion_keeps_the_field_open() {
             .units()
             > 0
     );
-    // A list that disappears under the pointer stops holding the field.
+    // Matching nobody, the list keeps its "New person…" entry: the pointer
+    // over it still holds the field.
     fixture.send(Message::Editor(EditorMessage::SuggestionsPointer(
         field, true,
     )));
     fixture.send(input(field, "odonxx"));
+    assert!(shows(&fixture, "New person…"));
     let editor = &fixture.view.card.as_ref().unwrap().editor;
     assert!(
         editor
             .focus_check(|field, focused| Message::FocusChecked { field, focused })
             .units()
-            > 0
+            == 0
     );
+    fixture.send(Message::Editor(EditorMessage::SuggestionsPointer(
+        field, false,
+    )));
     // Leaving the field closes the search.
     fixture.send(Message::FocusChecked {
         field,
