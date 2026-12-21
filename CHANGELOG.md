@@ -40,6 +40,9 @@ the settings allow to change the way it is rendered for persons with a lot / lon
 first names.
 - The cards can show the first names before the last name, as chosen in the
   settings.
+- **Strict completion** (settings, off by default): a card gets its complete
+  check only when its birth, death and marriage dates are exact (a day, a
+  month and a year). The incomplete cards of the statistics follow it too.
 - **Family tree page rework**: reorganised the differents buttons and tools of
 the family tree and move them to harmonize the interface. Fit to screen is now
 an icon.

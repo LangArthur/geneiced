@@ -1,6 +1,6 @@
 //! The settings dialog: language, theme, what the cards show, undo history,
-//! data warnings and the update check. Every change is applied and saved at
-//! once.
+//! data warnings, complete cards and the update check. Every change is
+//! applied and saved at once.
 
 use geneiced_core::{
     Language, LongNames, NameOrder, Settings, ThemePreference, WarningKind, WarningKinds,
@@ -198,6 +198,13 @@ pub fn view(app: &App) -> Element<'_, Message> {
         .push(space().height(8))
         .push(parent_ages);
 
+    let completion = option(
+        msg::SETTINGS_STRICT_COMPLETION,
+        Some(msg::SETTINGS_STRICT_COMPLETION_HELP),
+        settings.strict_completion,
+        Message::StrictCompletionToggled,
+    );
+
     let updates = column![check(
         l.text(msg::SETTINGS_CHECK_UPDATES),
         settings.check_for_updates,
@@ -211,6 +218,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
         section(l.text(msg::SETTINGS_CARDS), cards.into()),
         section(l.text(msg::SETTINGS_UNDO_HISTORY), undo.into()),
         section(l.text(msg::SETTINGS_WARNINGS), warnings.into()),
+        section(l.text(msg::SETTINGS_COMPLETION), completion.into()),
         section(l.text(msg::SETTINGS_UPDATES), updates.into()),
     ]
     .spacing(28);

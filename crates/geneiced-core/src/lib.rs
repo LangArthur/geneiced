@@ -39,7 +39,7 @@ pub mod tree;
 pub mod warnings;
 
 pub use calendar::{CalendarError, JulianDate, RepublicanDate};
-pub use completeness::CompletenessIndex;
+pub use completeness::{CompletenessChecks, CompletenessIndex};
 pub use date::{Date, DateError, PartialDate, Precision, Qualifier};
 pub use date_input::{DateInputError, DateMode};
 pub use document::{Applied, Document};

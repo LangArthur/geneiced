@@ -94,7 +94,7 @@ Every v1 page exists, and the Heredis import is done. Not done yet:
 - Import warnings: every value the [import](#import) could not read or had to change, stored in the tree with the original text, about an event's date or a person's picture. They cannot be turned off; each goes away when its value changes, its record is deleted, or it is dismissed (undoable).
 - Warnings show as an orange badge on the card and a box in the full card.
 - Suspected duplicates: same first names, last name, birth date and death date, names compared ignoring case and accents, an unknown date matching an unknown date; persons without a known name are never suspected. The user merges them or marks them "not the same person" (an operation, removed only by undo).
-- Incomplete cards: a person of the family tree missing first names or last name, sex, birth date, death date (unless possibly alive: born less than 100 years ago, no death recorded) or a marriage's date. Vague dates count as known. A complete card gets a small green check.
+- Incomplete cards: a person of the family tree missing first names or last name, sex, birth date, death date (unless possibly alive: born less than 100 years ago, no death recorded) or a marriage's date. Vague dates count as known, unless strict completion is on: then only exact dates (day, month and year, no qualifier) count, though a vague birth date still tells whether the person may be alive. A complete card gets a small green check; the statistics follow the same rule, and say "exact" in their labels when strict.
 
 # Storage
 
@@ -145,6 +145,7 @@ A dialog of the File menu, available without a tree; changes are applied and sav
 - Cards: show the married name field (on by default; a recorded married name is kept when hidden), show every first name on the summary cards (off by default) and how long ones fit (a taller card, the default, or a smaller text), last name or first names first.
 - Undo history size: 20 by default, 1 to 500.
 - Warnings: a tick per data warning kind, with Tick all and Untick all, then the parents' ages (youngest 1–40, oldest 20–120).
+- Complete cards: strict completion (off by default).
 - Updates: the check at start-up (on by default) and the running version.
 
 ## Notifications and dialogs

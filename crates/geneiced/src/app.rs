@@ -294,6 +294,8 @@ pub enum Message {
     /// Every kind of data warning was turned on (`true`) or off.
     AllWarningsToggled(bool),
     CheckForUpdatesToggled(bool),
+    /// Whether a complete card needs exact dates was turned on or off.
+    StrictCompletionToggled(bool),
     /// The update check ended, with the newer version to announce if any.
     UpdateChecked(Result<Option<Version>, Arc<UpdateError>>),
     /// The update check asked from the Help menu ended, with the newer
@@ -617,9 +619,11 @@ impl App {
             let document = &workspace.document;
             match self.page {
                 Page::Timeline => workspace.timeline.refresh(document, &self.localizer),
-                Page::Statistics => workspace
-                    .statistics
-                    .refresh(document, self.settings.warning_checks()),
+                Page::Statistics => workspace.statistics.refresh(
+                    document,
+                    self.settings.warning_checks(),
+                    self.settings.completeness_checks(),
+                ),
                 Page::Relationship => workspace.kinship.refresh(document, &self.localizer),
                 Page::FamilyTree | Page::OutsidePersons => {}
             }
@@ -1047,6 +1051,14 @@ impl App {
                 self.settings.check_for_updates = check;
                 self.save_settings()
             }
+            Message::StrictCompletionToggled(strict) => {
+                if self.settings.strict_completion == strict {
+                    return Task::none();
+                }
+                self.settings.strict_completion = strict;
+                self.completeness_checks_changed();
+                self.save_settings()
+            }
             Message::UpdateChecked(result) => {
                 match result {
                     // Turned off while the check was running.
@@ -1343,6 +1355,7 @@ impl App {
                     opened.settings.tree_view,
                     opened.pictures_dir,
                     self.settings.warning_checks(),
+                    self.settings.completeness_checks(),
                     self.settings.card_display,
                 );
                 let mut timeline_settings = opened.settings.timeline;
@@ -1901,6 +1914,15 @@ impl App {
             workspace
                 .view
                 .set_warning_checks(workspace.document.tree(), self.settings.warning_checks());
+        }
+    }
+
+    fn completeness_checks_changed(&mut self) {
+        if let TreeState::Open(workspace) = &mut self.tree {
+            workspace.view.set_completeness_checks(
+                workspace.document.tree(),
+                self.settings.completeness_checks(),
+            );
         }
     }
 
@@ -2532,6 +2554,55 @@ mod tests {
         assert!(!app.settings().navigation_expanded);
         let _ = app.update(Message::ToggleNavigation);
         assert!(app.settings().navigation_expanded);
+    }
+
+    #[test]
+    fn strict_completion_is_turned_on_in_the_settings() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut app, library) = start(dir.path());
+        assert!(!app.settings().strict_completion);
+        open_new_tree(&mut app, &library);
+        let TreeState::Open(workspace) = &mut app.tree else {
+            panic!("the tree should be open");
+        };
+        // The root person was born about 1990: they may still be alive.
+        let root = workspace.document.tree().root();
+        let (applied, _) = workspace
+            .document
+            .edit(
+                root,
+                Change::Date(EventRef::Birth, "ABT 1990".parse().unwrap()),
+            )
+            .unwrap()
+            .unwrap();
+        workspace.view.tree_changed(
+            workspace.document.tree(),
+            &applied.operations,
+            &app.localizer,
+        );
+        // Whether the card is complete, and the statistics count.
+        let complete = |app: &mut App| {
+            let _ = app.update(Message::Navigate(Page::Statistics));
+            let TreeState::Open(workspace) = app.tree() else {
+                panic!("the tree should be open");
+            };
+            let statistics = workspace.statistics.statistics().unwrap();
+            (
+                workspace.view.is_complete(root),
+                statistics.incomplete.cards.len(),
+            )
+        };
+        assert_eq!(complete(&mut app), (true, 0));
+
+        let _ = app.update(Message::MenuAction(menu::Action::Settings));
+        assert!(shows(&app, "Strict completion"));
+        let _ = app.update(Message::StrictCompletionToggled(true));
+        assert!(app.settings().strict_completion);
+        assert_eq!(complete(&mut app), (false, 1));
+
+        let _ = app.update(Message::StrictCompletionToggled(false));
+        assert!(!app.settings().strict_completion);
+        assert_eq!(complete(&mut app), (true, 0));
     }
 
     #[test]

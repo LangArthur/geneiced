@@ -3,6 +3,7 @@
 
 use std::collections::BTreeSet;
 
+use crate::completeness::CompletenessChecks;
 use crate::event::EventKind;
 use crate::history::History;
 use crate::tree::FamilyTree;
@@ -160,6 +161,9 @@ pub struct Settings {
     pub warning_kinds: WarningKinds,
     /// The ages checked by the data warnings about parents.
     pub parent_ages: ParentAges,
+    /// Whether a complete card needs exact birth, death and marriage dates;
+    /// otherwise vague dates count as known.
+    pub strict_completion: bool,
     /// Whether Geneiced asks GitHub for its latest version when it starts:
     /// its only access to the network.
     pub check_for_updates: bool,
@@ -177,6 +181,7 @@ impl Settings {
             undo_history_size: History::DEFAULT_CAPACITY,
             warning_kinds: WarningKinds::ALL,
             parent_ages: ParentAges::default(),
+            strict_completion: false,
             check_for_updates: true,
         }
     }
@@ -190,6 +195,13 @@ impl Settings {
         WarningChecks {
             kinds: self.warning_kinds,
             ages: self.parent_ages,
+        }
+    }
+
+    /// What a complete card needs.
+    pub fn completeness_checks(&self) -> CompletenessChecks {
+        CompletenessChecks {
+            exact_dates: self.strict_completion,
         }
     }
 
@@ -338,6 +350,17 @@ mod tests {
     #[test]
     fn updates_are_checked_by_default() {
         assert!(Settings::default().check_for_updates);
+    }
+
+    #[test]
+    fn completion_is_not_strict_by_default() {
+        let mut settings = Settings::default();
+        assert_eq!(
+            settings.completeness_checks(),
+            CompletenessChecks::default()
+        );
+        settings.strict_completion = true;
+        assert!(settings.completeness_checks().exact_dates);
     }
 
     #[test]

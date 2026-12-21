@@ -1,6 +1,7 @@
 use geneiced_core::{
-    CardDisplay, CommandKind, EventKind, EventRef, History, KindInput, Language, LongNames,
-    NameOrder, ParentAges, ParentSlot, Person, Sex, TreeViewSettings, WarningKind,
+    CardDisplay, CommandKind, CompletenessChecks, EventKind, EventRef, History, KindInput,
+    Language, LongNames, NameOrder, ParentAges, ParentSlot, Person, Sex, TreeViewSettings,
+    WarningKind,
 };
 use geneiced_layout::Point;
 
@@ -79,6 +80,7 @@ impl Fixture {
             TreeViewSettings::default(),
             dir.path().to_owned(),
             WarningChecks::default(),
+            CompletenessChecks::default(),
             CardDisplay::default(),
         );
         view.update(
@@ -1065,6 +1067,24 @@ fn complete_cards_are_marked() {
         &fixture.localizer,
     );
     assert!(!fixture.view.completeness.is_complete(id(2)));
+}
+
+#[test]
+fn strict_completion_needs_exact_dates() {
+    let mut fixture = Fixture::new();
+    edit_elsewhere(&mut fixture, 1, born(1990));
+    assert!(fixture.view.completeness.is_complete(id(1)));
+    let strict = CompletenessChecks { exact_dates: true };
+    fixture
+        .view
+        .set_completeness_checks(fixture.document.tree(), strict);
+    assert!(!fixture.view.completeness.is_complete(id(1)));
+    edit_elsewhere(
+        &mut fixture,
+        1,
+        Change::Date(EventRef::Birth, "1990-05-02".parse().unwrap()),
+    );
+    assert!(fixture.view.completeness.is_complete(id(1)));
 }
 
 #[test]

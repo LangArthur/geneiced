@@ -34,10 +34,10 @@ use geneiced_core::import_warning::plan_dismiss;
 use geneiced_core::merge::{plan_mark_distinct, plan_merge};
 use geneiced_core::sosa::smallest_number;
 use geneiced_core::{
-    Applied, CardDisplay, Change, Command, CompletenessIndex, Document, DuplicateIndex, EditError,
-    EventId, FamilyTree, ImportWarningId, Membership, NameIndex, Operation, ParentSlot,
-    PersonDraft, PersonId, PersonRecord, PictureFile, Sex, Sosa, TreeViewSettings, WarningChecks,
-    WarningIndex,
+    Applied, CardDisplay, Change, Command, CompletenessChecks, CompletenessIndex, Document,
+    DuplicateIndex, EditError, EventId, FamilyTree, ImportWarningId, Membership, NameIndex,
+    Operation, ParentSlot, PersonDraft, PersonId, PersonRecord, PictureFile, Sex, Sosa,
+    TreeViewSettings, WarningChecks, WarningIndex,
 };
 use geneiced_i18n::{Localizer, msg};
 use geneiced_layout::{
@@ -620,13 +620,14 @@ pub struct TreeView {
 
 impl TreeView {
     /// The view of a tree that was just opened, showing its root person.
-    /// Data warnings are those of `checks`; the cards show what `display`
-    /// asks.
+    /// Data warnings are those of `checks`, complete cards those of
+    /// `completeness`; the cards show what `display` asks.
     pub fn new(
         tree: &FamilyTree,
         settings: TreeViewSettings,
         pictures_dir: PathBuf,
         checks: WarningChecks,
+        completeness: CompletenessChecks,
         display: CardDisplay,
     ) -> Self {
         let mut view = Self {
@@ -663,7 +664,7 @@ impl TreeView {
             membership: Membership::new(tree),
             warnings: WarningIndex::new(tree, checks),
             duplicates: DuplicateIndex::new(tree),
-            completeness: CompletenessIndex::new(tree, crate::clock::current_day()),
+            completeness: CompletenessIndex::new(tree, crate::clock::current_day(), completeness),
             labels: Labels::new(display),
             display,
             pictures: Pictures::new(),
@@ -682,6 +683,12 @@ impl TreeView {
     #[cfg(test)]
     pub fn card_display(&self) -> CardDisplay {
         self.display
+    }
+
+    /// Whether `person`'s card is marked complete.
+    #[cfg(test)]
+    pub fn is_complete(&self, person: PersonId) -> bool {
+        self.completeness.is_complete(person)
     }
 
     /// Whether `person` has data warnings, as their card's badge shows.
@@ -1505,6 +1512,15 @@ impl TreeView {
         if checks != self.warnings.checks() {
             self.warnings.set_checks(tree, checks);
             // The warning badges are drawn in the cached cells.
+            self.fan_cache.clear();
+        }
+    }
+
+    /// Marks complete the cards that meet `checks`.
+    pub fn set_completeness_checks(&mut self, tree: &FamilyTree, checks: CompletenessChecks) {
+        if checks != self.completeness.checks() {
+            self.completeness.set_checks(tree, checks);
+            // The check marks of complete cards are drawn in the cached cells.
             self.fan_cache.clear();
         }
     }

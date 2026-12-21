@@ -23,7 +23,7 @@
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet, VecDeque};
 
-use crate::completeness::missing_of;
+use crate::completeness::{CompletenessChecks, missing_of};
 use crate::date::{Date, PartialDate, Qualifier, compare_chronologically};
 use crate::duplicates::DuplicateIndex;
 use crate::event::{EventKind, EventPlace};
@@ -61,23 +61,39 @@ pub struct Statistics {
 impl Statistics {
     /// The figures of the persons of the family tree; outside persons are
     /// only counted ([`Overview::outside`]). Data warnings are those of
-    /// `checks`; `today` (a day number) tells who may still be alive.
-    pub fn of(tree: &FamilyTree, checks: WarningChecks, today: i64) -> Self {
+    /// `warnings`, incomplete cards those of `completeness`; `today` (a day
+    /// number) tells who may still be alive.
+    pub fn of(
+        tree: &FamilyTree,
+        warnings: WarningChecks,
+        completeness: CompletenessChecks,
+        today: i64,
+    ) -> Self {
         let membership = Membership::new(tree);
         let outside = membership.outside_count();
         let mut statistics = match outside {
-            0 => Self::compute(tree, checks, today),
-            _ => Self::compute(&family_part(tree, &membership), checks, today),
+            0 => Self::compute(tree, warnings, completeness, today),
+            _ => Self::compute(
+                &family_part(tree, &membership),
+                warnings,
+                completeness,
+                today,
+            ),
         };
         statistics.overview.outside = outside;
         statistics
     }
 
-    fn compute(tree: &FamilyTree, checks: WarningChecks, today: i64) -> Self {
+    fn compute(
+        tree: &FamilyTree,
+        warnings: WarningChecks,
+        completeness: CompletenessChecks,
+        today: i64,
+    ) -> Self {
         Self {
             overview: Overview::of(tree),
-            quality: Quality::of(tree, checks),
-            incomplete: Incomplete::of(tree, today),
+            quality: Quality::of(tree, warnings),
+            incomplete: Incomplete::of(tree, today, completeness),
             generations: Generations::of(tree),
             life: LifeFigures::of(tree),
             rankings: Rankings::of(tree),
@@ -263,15 +279,17 @@ pub struct Incomplete {
     pub cards: Vec<IncompleteCard>,
     /// The number of cards missing each item, in [`Missing::ALL`] order.
     pub by_missing: Vec<(Missing, usize)>,
+    /// What the cards were judged by.
+    pub checks: CompletenessChecks,
 }
 
 impl Incomplete {
-    fn of(tree: &FamilyTree, today: i64) -> Self {
+    fn of(tree: &FamilyTree, today: i64, checks: CompletenessChecks) -> Self {
         let distances = distances_from_root(tree);
         let mut cards: Vec<(IncompleteCard, String, String)> = tree
             .persons()
             .filter_map(|person| {
-                let missing = missing_of(tree, person.id, today);
+                let missing = missing_of(tree, person.id, today, checks);
                 (!missing.is_empty()).then(|| {
                     let card = IncompleteCard {
                         person: person.id,
@@ -300,7 +318,11 @@ impl Incomplete {
                 (item, count)
             })
             .collect();
-        Self { cards, by_missing }
+        Self {
+            cards,
+            by_missing,
+            checks,
+        }
     }
 }
 
