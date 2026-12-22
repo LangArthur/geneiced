@@ -23,6 +23,7 @@ use std::time::Instant;
 
 use geneiced_core::date_input::{self, DateInputError, DateMode};
 use geneiced_core::search::fold;
+use geneiced_core::warnings::copies_of;
 use geneiced_core::{
     Ceremony, Change, CustomEventType, Date, Event, EventId, EventKind, EventPlace, EventRef,
     FamilyTree, KindInput, LifeEntry, NameIndex, PersonDraft, PersonId, PersonRecord, Place,
@@ -172,6 +173,9 @@ pub enum EditorMessage {
     OpenPersonSearch(EventRef),
     /// A person found by the search of an event was chosen.
     AddAssociate(EventRef, PersonId),
+    /// The "New person…" entry of the search of a person to add to an
+    /// event: the owner of the editor opens the form of the new person.
+    NewAssociate(EventRef),
     RemoveAssociate(EventRef, PersonId),
     /// The link button of one of the other persons of a baptism or a custom
     /// event: the event becomes part of their life too.
@@ -188,6 +192,9 @@ pub enum EditorMessage {
     /// field.
     SuggestionsPointer(Field, bool),
     RemoveEvent(EventRef),
+    /// The Merge button of a copy of an event: the other copies are merged
+    /// into it.
+    MergeDuplicates(EventId),
     /// An action in a field of several lines: the notes, a description or
     /// a source.
     Text(Field, text_editor::Action),
@@ -290,6 +297,12 @@ impl<'a> Lookup<'a> {
     /// form, whose own person is not saved yet.
     fn offers_new_person(&self) -> bool {
         self.draft.is_none()
+    }
+
+    /// The number of entries listed under the search of a person to add to
+    /// `target`, "New person…" included.
+    fn person_entries(&self, record: &PersonRecord, target: EventRef, query: &str) -> usize {
+        self.persons_for(record, target, query).len() + usize::from(self.offers_new_person())
     }
 
     /// The number of entries listed under the search of the partner of the
@@ -551,6 +564,9 @@ pub struct EditorOutput {
     /// The marriage whose "New person…" entry was chosen: its owner opens
     /// the form of the new spouse.
     pub new_partner: Option<EventId>,
+    /// The event whose search of a person had its "New person…" entry
+    /// chosen: its owner opens the form of the new person.
+    pub new_associate: Option<EventRef>,
 }
 
 impl EditorOutput {
@@ -779,16 +795,19 @@ impl Editor {
                 self.forget_rejected(field);
             }
             EditorMessage::Submit(Field::Person(target)) => {
-                // Enter adds the highlighted person, and an empty search
+                // Enter chooses the highlighted entry, and an empty search
                 // closes; leaving the field adds nobody.
                 if let Some(draft) = self.draft_of(Field::Person(target)) {
                     let found = lookup.persons_for(record, target, &draft.text);
-                    let chosen = found.get(self.highlighted).or_else(|| found.first());
-                    let close = chosen.is_some() || draft.text.trim().is_empty();
-                    if let Some(person) = chosen {
+                    let count = lookup.person_entries(record, target, &draft.text);
+                    let index = self.highlighted.min(count.saturating_sub(1));
+                    if let Some(person) = found.get(index) {
                         output.changes.push(Change::AddAssociate(target, *person));
-                    }
-                    if close {
+                        self.close_person_search();
+                    } else if draft.text.trim().is_empty() {
+                        self.close_person_search();
+                    } else if count > 0 {
+                        output.new_associate = Some(target);
                         self.close_person_search();
                     }
                 }
@@ -904,6 +923,14 @@ impl Editor {
                 self.close_person_search();
                 output.changes.push(Change::AddAssociate(target, person));
             }
+            EditorMessage::NewAssociate(target) => {
+                let field = Field::Person(target);
+                if self.editing() != Some(field) {
+                    output.changes.extend(self.commit(record, lookup));
+                }
+                self.close_search_of(field);
+                output.new_associate = Some(target);
+            }
             EditorMessage::RemoveAssociate(target, person) => {
                 output.changes.extend(self.commit(record, lookup));
                 output.changes.push(Change::RemoveAssociate(target, person));
@@ -950,6 +977,10 @@ impl Editor {
                     self.close_search_of(Field::Partner(id));
                 }
                 output.changes.push(Change::RemoveEvent(target));
+            }
+            EditorMessage::MergeDuplicates(id) => {
+                output.changes.extend(self.commit(record, lookup));
+                output.changes.push(Change::MergeDuplicates(id));
             }
             EditorMessage::Text(field, action) => {
                 if action.is_edit() {
@@ -1239,7 +1270,7 @@ impl Editor {
 fn suggestion_count(draft: &Draft, record: &PersonRecord, lookup: Lookup<'_>) -> usize {
     match draft.field {
         Field::Place(_) => suggestions(&lookup.places(), &draft.text).len(),
-        Field::Person(target) => lookup.persons_for(record, target, &draft.text).len(),
+        Field::Person(target) => lookup.person_entries(record, target, &draft.text),
         Field::Partner(id) => lookup.partner_entries(record, id, &draft.text),
         _ => 0,
     }
@@ -1374,6 +1405,9 @@ pub struct Fields<'a> {
     pub l: &'a Localizer,
     /// Whether the married name field is shown.
     pub married_name: bool,
+    /// The events flagged as one of several copies, each offered to be
+    /// deleted or to take the others in.
+    pub duplicated: Vec<EventId>,
 }
 
 pub fn label<'a, M: 'a>(content: String) -> Element<'a, M> {
@@ -1747,6 +1781,9 @@ impl<'a> Fields<'a> {
         );
         let mut content =
             column![row![kind, remove].spacing(6).align_y(Alignment::Center)].spacing(6);
+        if self.duplicated.contains(&id) {
+            content = content.push(self.duplicate_warning(event));
+        }
         if let Some(input) = self.new_type_input(Some(id)) {
             content = content.push(input);
         }
@@ -1761,6 +1798,49 @@ impl<'a> Fields<'a> {
             .push(self.persons(target))
             .push(self.details(target))
             .into()
+    }
+
+    /// The warning of a copy of an event, with the buttons deleting it or
+    /// merging the other copies into it.
+    fn duplicate_warning(&self, event: &Event) -> Element<'a, EditorMessage> {
+        let l = self.l;
+        let copies = copies_of(self.lookup.tree, event.id);
+        let action = |label: MessageId, help: MessageId, message: EditorMessage| {
+            tooltip(
+                button(text(l.text(label)).size(12))
+                    .padding([2, 8])
+                    .style(button::secondary)
+                    .on_press(message),
+                container(text(l.text(help)).size(13))
+                    .padding(6)
+                    .style(theme::panel),
+                tooltip::Position::Top,
+            )
+        };
+        container(
+            row![
+                text(l.format(msg::EVENT_DUPLICATE, &[("count", copies.into())]))
+                    .size(13)
+                    .style(theme::warning_text)
+                    .width(Length::Fill),
+                action(
+                    msg::EVENT_DUPLICATE_DELETE,
+                    msg::EVENT_DUPLICATE_DELETE_HELP,
+                    EditorMessage::RemoveEvent(EventRef::Event(event.id)),
+                ),
+                action(
+                    msg::EVENT_DUPLICATE_MERGE,
+                    msg::EVENT_DUPLICATE_MERGE_HELP,
+                    EditorMessage::MergeDuplicates(event.id),
+                ),
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center),
+        )
+        .padding(8)
+        .width(Length::Fill)
+        .style(theme::attention_box)
+        .into()
     }
 
     fn name(&self, person: PersonId) -> String {
@@ -1907,7 +1987,7 @@ impl<'a> Fields<'a> {
                 });
         if self.lookup.offers_new_person() {
             entries = entries.push(
-                button(text(l.text(msg::EVENT_PARTNER_NEW)).size(13))
+                button(text(l.text(msg::EVENT_NEW_PERSON)).size(13))
                     .width(Length::Fill)
                     .padding([3, 8])
                     .style(theme::list_entry(highlighted >= found.len()))
@@ -1989,23 +2069,34 @@ impl<'a> Fields<'a> {
         }
         let field = Field::Person(target);
         content = content.push(self.input(field, l.text(msg::EVENT_PERSON_SEARCH_PLACEHOLDER)));
-        if let Some(draft) = self.draft_for(field) {
-            let found = self.lookup.persons_for(self.record, target, &draft.text);
-            if !found.is_empty() {
-                let entries = found.into_iter().enumerate().fold(
-                    Column::new().spacing(1),
-                    |entries, (index, person)| {
-                        entries.push(
-                            button(text(self.name(person)).size(13))
-                                .width(Length::Fill)
-                                .padding([3, 8])
-                                .style(theme::list_entry(index == self.editor.highlighted))
-                                .on_press(EditorMessage::AddAssociate(target, person)),
-                        )
-                    },
-                );
-                content = content.push(suggestion_list(field, entries));
-            }
+        let found = self.draft_for(field).map_or_else(Vec::new, |draft| {
+            self.lookup.persons_for(self.record, target, &draft.text)
+        });
+        let highlighted = self.editor.highlighted;
+        let mut entries =
+            found
+                .iter()
+                .enumerate()
+                .fold(Column::new().spacing(1), |entries, (index, person)| {
+                    entries.push(
+                        button(text(self.name(*person)).size(13))
+                            .width(Length::Fill)
+                            .padding([3, 8])
+                            .style(theme::list_entry(index == highlighted))
+                            .on_press(EditorMessage::AddAssociate(target, *person)),
+                    )
+                });
+        if self.lookup.offers_new_person() {
+            entries = entries.push(
+                button(text(l.text(msg::EVENT_NEW_PERSON)).size(13))
+                    .width(Length::Fill)
+                    .padding([3, 8])
+                    .style(theme::list_entry(highlighted >= found.len()))
+                    .on_press(EditorMessage::NewAssociate(target)),
+            );
+        }
+        if !found.is_empty() || self.lookup.offers_new_person() {
+            content = content.push(suggestion_list(field, entries));
         }
         content.into()
     }

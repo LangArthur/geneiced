@@ -42,6 +42,8 @@ const KEY_UNDO_HISTORY_SIZE: &str = "undo_history_size";
 const KEY_PARENT_AGE_YOUNGEST: &str = "parent_age_youngest";
 const KEY_PARENT_AGE_OLDEST: &str = "parent_age_oldest";
 const KEY_CHECK_FOR_UPDATES: &str = "check_for_updates";
+/// Whether a complete card needs exact dates (`true`) or vague ones count.
+const KEY_STRICT_COMPLETION: &str = "strict_completion";
 const KEY_SHOW_MARRIED_NAME: &str = "show_married_name";
 const KEY_SHOW_ALL_FIRST_NAMES: &str = "show_all_first_names";
 /// How every first name fits on a summary card: [`LongNames::code`].
@@ -414,6 +416,12 @@ impl Library {
                 Err(_) => tracing::warn!(value, "ignoring invalid update check option"),
             }
         }
+        if let Some(value) = get_setting(&connection, KEY_STRICT_COMPLETION)? {
+            match value.parse() {
+                Ok(strict) => settings.strict_completion = strict,
+                Err(_) => tracing::warn!(value, "ignoring invalid strict completion option"),
+            }
+        }
         if let Some(value) = get_setting(&connection, KEY_SHOW_MARRIED_NAME)? {
             match value.parse() {
                 Ok(shown) => settings.card_display.married_name = shown,
@@ -489,6 +497,11 @@ impl Library {
             &transaction,
             KEY_CHECK_FOR_UPDATES,
             &settings.check_for_updates.to_string(),
+        )?;
+        set_setting(
+            &transaction,
+            KEY_STRICT_COMPLETION,
+            &settings.strict_completion.to_string(),
         )?;
         set_setting(
             &transaction,

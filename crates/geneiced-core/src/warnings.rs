@@ -7,7 +7,9 @@
 //! - a parent born after their child;
 //! - a parent younger or older than [`ParentAges`] at the birth of their
 //!   child;
-//! - a parent who died more than a year before the birth of their child.
+//! - a parent who died more than a year before the birth of their child;
+//! - an event entered more than once: each copy is flagged (see
+//!   [`Event::is_duplicate_of`]).
 //!
 //! The checks between a parent and a child flag both of them. Each kind of
 //! check can be turned off in the settings ([`WarningChecks`]); the import
@@ -38,6 +40,8 @@ pub enum Warning {
     /// The event is dated more than [`MONTHS_AFTER_DEATH`] months after the
     /// person's death.
     EventAfterDeath(EventId),
+    /// The event is one of several copies of the same event.
+    DuplicateEvent(EventId),
     /// The person was born after their child.
     BornAfterChild(PersonId),
     /// The person's parent was born after them.
@@ -86,11 +90,13 @@ pub enum WarningKind {
     ParentTooOld,
     /// A parent dead more than a year before a birth.
     ParentDiedBeforeBirth,
+    /// An event entered more than once.
+    DuplicateEvent,
 }
 
 impl WarningKind {
     /// Every kind, in the order of the settings page.
-    pub const ALL: [WarningKind; 7] = [
+    pub const ALL: [WarningKind; 8] = [
         WarningKind::DeathBeforeBirth,
         WarningKind::EventBeforeBirth,
         WarningKind::EventAfterDeath,
@@ -98,6 +104,7 @@ impl WarningKind {
         WarningKind::ParentTooYoung,
         WarningKind::ParentTooOld,
         WarningKind::ParentDiedBeforeBirth,
+        WarningKind::DuplicateEvent,
     ];
 
     /// The name of the kind in the saved settings.
@@ -110,6 +117,7 @@ impl WarningKind {
             WarningKind::ParentTooYoung => "parent_too_young",
             WarningKind::ParentTooOld => "parent_too_old",
             WarningKind::ParentDiedBeforeBirth => "parent_died_before_birth",
+            WarningKind::DuplicateEvent => "duplicate_event",
         }
     }
 
@@ -117,8 +125,8 @@ impl WarningKind {
         Self::ALL.into_iter().find(|kind| kind.code() == code)
     }
 
-    fn bit(self) -> u8 {
-        1 << (self as u8)
+    fn bit(self) -> u16 {
+        1 << (self as u16)
     }
 }
 
@@ -130,6 +138,7 @@ impl Warning {
             Warning::DeathBeforeBirth => WarningKind::DeathBeforeBirth,
             Warning::EventBeforeBirth(_) => WarningKind::EventBeforeBirth,
             Warning::EventAfterDeath(_) => WarningKind::EventAfterDeath,
+            Warning::DuplicateEvent(_) => WarningKind::DuplicateEvent,
             Warning::BornAfterChild(_) | Warning::ParentBornAfter(_) => {
                 WarningKind::ParentBornAfterChild
             }
@@ -149,7 +158,7 @@ impl Warning {
 
 /// The kinds of data warnings turned on: all of them by default.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct WarningKinds(u8);
+pub struct WarningKinds(u16);
 
 impl WarningKinds {
     pub const ALL: Self = Self((1 << WarningKind::ALL.len()) - 1);
@@ -334,6 +343,19 @@ fn parent_problems(
     problems
 }
 
+/// How many times the event `id` is entered, itself included: 1 for an
+/// event without copies or missing from `tree`.
+pub fn copies_of(tree: &FamilyTree, id: EventId) -> usize {
+    tree.event(id).map_or(1, |event| {
+        let others = tree
+            .events_of(event.participants.first())
+            .into_iter()
+            .filter(|other| other.is_duplicate_of(event))
+            .count();
+        others + 1
+    })
+}
+
 /// The warnings of a person, in a stable order: those of the kinds `checks`
 /// turns on, then the import warnings.
 pub fn warnings_of(tree: &FamilyTree, person: PersonId, checks: WarningChecks) -> Vec<Warning> {
@@ -352,7 +374,11 @@ pub fn warnings_of(tree: &FamilyTree, person: PersonId, checks: WarningChecks) -
     let own = |event: &Event| {
         Some(event.id) == birth.map(|e| e.id) || Some(event.id) == death.map(|e| e.id)
     };
-    for event in tree.events_of(person) {
+    let events = tree.events_of(person);
+    for event in &events {
+        if events.iter().any(|other| other.is_duplicate_of(event)) {
+            warnings.push(Warning::DuplicateEvent(event.id));
+        }
         if own(event) {
             continue;
         }
@@ -601,6 +627,40 @@ mod tests {
         tree.apply_all(&update).unwrap();
         index.apply(&tree, &update);
         assert!(!index.has_warnings(id(2)));
+    }
+
+    #[test]
+    fn each_copy_of_an_event_is_flagged_until_one_goes() {
+        let mut tree = tree();
+        let first = event(&mut tree, EventKind::Baptism, 2, "1850-03-14");
+        let copy = event(&mut tree, EventKind::Baptism, 2, "1850-03-14");
+        let other_date = event(&mut tree, EventKind::Baptism, 2, "1851");
+        let insert = vec![
+            Operation::InsertEvent(first.clone()),
+            Operation::InsertEvent(copy.clone()),
+            Operation::InsertEvent(other_date),
+        ];
+        tree.apply_all(&insert).unwrap();
+        let mut index = WarningIndex::new(&tree, WarningChecks::default());
+        assert_eq!(
+            warnings_of(&tree, id(2), WarningChecks::default()),
+            [
+                Warning::DuplicateEvent(first.id),
+                Warning::DuplicateEvent(copy.id)
+            ]
+        );
+        assert!(index.has_warnings(id(2)));
+        assert_eq!(copies_of(&tree, first.id), 2);
+        assert_eq!(copies_of(&tree, EventId::from_raw(99)), 1);
+        let mut off = WarningChecks::default();
+        off.kinds.set(WarningKind::DuplicateEvent, false);
+        assert!(warnings_of(&tree, id(2), off).is_empty());
+
+        let remove = vec![Operation::RemoveEvent(copy)];
+        tree.apply_all(&remove).unwrap();
+        index.apply(&tree, &remove);
+        assert!(!index.has_warnings(id(2)));
+        assert_eq!(copies_of(&tree, first.id), 1);
     }
 
     /// Whether an event of 2 on `when` is flagged as after their death on

@@ -42,6 +42,7 @@ nav-outside-persons = Outside persons
 nav-timeline = Timeline
 nav-statistics = Statistics
 nav-relationship = Relationship calculator
+nav-notes = Notes
 
 ## Start-up
 
@@ -264,6 +265,7 @@ stats-with-warnings = With data warnings
 stats-suspected-duplicates = Possible duplicates
 stats-incomplete = Incomplete cards
 stats-incomplete-help = A card is incomplete without first names, a last name, a sex, a birth date, a death date (unless the person may still be alive: born less than 100 years ago, with no death recorded) or the date of one of their marriages.
+stats-incomplete-help-strict = Strict completion is on: a card is incomplete without first names, a last name, a sex, an exact birth date, an exact death date (unless the person may still be alive: born less than 100 years ago, with no death recorded) or the exact date of one of their marriages. An exact date has a day, a month and a year.
 stats-incomplete-total = Incomplete cards
 stats-missing-first-names = Without first names
 stats-missing-last-name = Without a last name
@@ -271,6 +273,9 @@ stats-missing-sex = Sex unknown
 stats-missing-birth-date = Without a birth date
 stats-missing-death-date = Without a death date
 stats-missing-marriage-date = With an undated marriage
+stats-missing-birth-date-exact = Without an exact birth date
+stats-missing-death-date-exact = Without an exact death date
+stats-missing-marriage-date-exact = With a marriage not exactly dated
 stats-incomplete-list = Cards to complete
 stats-incomplete-list-help = Closest to the root person first. Click a name to show the person in the family tree.
 stats-incomplete-none = Every card is complete.
@@ -287,6 +292,9 @@ stats-item-sex = sex
 stats-item-birth-date = birth date
 stats-item-death-date = death date
 stats-item-marriage-date = marriage date
+stats-item-birth-date-exact = exact birth date
+stats-item-death-date-exact = exact death date
+stats-item-marriage-date-exact = exact marriage date
 stats-incomplete-shown = { $shown } of { $total } shown
 stats-incomplete-more = { $count ->
     [one] Show 1 more
@@ -569,6 +577,29 @@ kin-step-child = { $generations ->
    *[other] step-{ $descendant }
 }
 
+## Notes page
+
+notes-new = New note
+notes-empty = No notes yet. Keep here your leads, the records to look for and what is left to do.
+notes-none-tagged = No note has the selected tags.
+notes-tags = Tags
+notes-no-tags = No tags yet: give a note its first one.
+notes-created = Created on { $date }
+notes-empty-note = Empty note
+notes-delete = Delete the note
+# $name is the name of the tag.
+notes-delete-tag = Delete the tag “{ $name }” from every note
+notes-filter-placeholder = Filter by tag
+notes-no-matching-tag = No tag matches.
+notes-unselect-tag = Remove from the filter
+note-title = Note
+note-placeholder = Write in Markdown: # heading, **bold**, *italic*, - list, `code`, [link](address)
+note-add-tag = Add a tag
+note-create-tag = Create the tag “{ $name }”
+note-remove-tag = Remove the tag
+notify-note-deleted = The note was deleted.
+notify-tag-deleted = The tag “{ $name }” was deleted.
+
 ## Summary and full cards
 
 card-sosa = Sosa { $number }
@@ -600,6 +631,10 @@ full-card-duplicates = Possible duplicates
 warning-death-before-birth = The death is dated before the birth.
 warning-event-before-birth = The event “{ $event }” is dated before the birth.
 warning-event-after-death = The event “{ $event }” is dated more than a month after the death.
+warning-duplicate-event = The event “{ $event }” is entered { $count ->
+        [2] twice
+       *[other] { $count } times
+    }.
 warning-born-after-child = Born after their child { $name }.
 warning-parent-born-after = Their parent { $name } was born after them.
 warning-too-young-at-birth = Younger than { $age } at the birth of their child { $name }.
@@ -657,12 +692,20 @@ event-source-placeholder = Where this information comes from
 event-type-other = Other…
 event-type-name-placeholder = Name of the new type, then Enter
 event-remove = Remove
+event-duplicate = Entered { $count ->
+        [2] twice
+       *[other] { $count } times
+    }, with the same type, date and persons.
+event-duplicate-delete = Delete
+event-duplicate-delete-help = Deletes this copy.
+event-duplicate-merge = Merge
+event-duplicate-merge-help = Keeps this copy and adds the details of the others to it.
 event-field-ceremony = Ceremony
 ceremony-unknown = Not specified
 ceremony-civil = Civil
 ceremony-religious = Religious
 event-choose-partner = + Choose the partner
-event-partner-new = New person…
+event-new-person = New person…
 event-remove-partner = Remove the partner
 event-add = Add an event…
 place-placeholder = Town, village, parish…
@@ -684,6 +727,7 @@ outside-form-title = New person
 outside-form-save = Add the person
 spouse-form-title = New spouse of { $name }
 spouse-form-note = They share this marriage with { $name }. Without a child in the family tree, they are an outside person.
+associate-form-note = They are one of the other persons of an event of { $name }. Without links to the family tree, they are an outside person.
 spouse-form-save = Add the spouse
 outside-search-placeholder = { $count ->
     [0] Search an outside person…
@@ -743,6 +787,9 @@ settings-show-all-first-names = Show every first name on the cards
 settings-long-names = When the first names do not fit on one line:
 settings-long-names-grow = Make the card taller
 settings-long-names-shrink = Make the text smaller
+settings-completion = Complete cards
+settings-strict-completion = Strict completion
+settings-strict-completion-help = A card is marked complete only when its birth, death and marriage dates are exact: a day, a month and a year. Otherwise, vague dates such as “about 1850” count. The statistics follow this choice too.
 settings-undo-history = Undo history size
 settings-undo-history-help = Number of actions that can be undone, from { $min } to { $max }.
 settings-warnings = Warnings
@@ -756,6 +803,7 @@ settings-warning-parent-born-after-child = Parent born after their child
 settings-warning-parent-too-young = Parent too young at the birth of their child
 settings-warning-parent-too-old = Parent too old at the birth of their child
 settings-warning-parent-died-before-birth = Parent dead more than a year before the birth of their child
+settings-warning-duplicate-event = Event entered more than once
 settings-parent-ages = Ages of parents
 settings-parent-youngest = Youngest
 settings-parent-oldest = Oldest
@@ -870,9 +918,14 @@ command-delete-event = event deletion
 command-edit-place = place update
 command-edit-event-type = event type update
 command-merge-persons = merge
+command-merge-events = event merge
 command-mark-distinct = marking as different persons
 command-dismiss-import-warning = import warning dismissal
 command-change-root = root person change
+command-add-note = note addition
+command-edit-note = note update
+command-delete-note = note deletion
+command-delete-tag = tag deletion
 
 ## Dates
 

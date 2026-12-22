@@ -821,7 +821,7 @@ fn person_form<'a>(
             msg::CHILD_FORM_COPY_HELP,
             msg::CHILD_FORM_SAVE,
         ),
-        FormPurpose::Outside => (
+        FormPurpose::Outside | FormPurpose::Associate { .. } => (
             msg::OUTSIDE_FORM_TITLE,
             msg::CHILD_FORM_COPY_HELP,
             msg::OUTSIDE_FORM_SAVE,
@@ -843,6 +843,7 @@ fn person_form<'a>(
         },
         l,
         married_name: page.display.married_name,
+        duplicated: Vec::new(),
     };
 
     let copy_input = text_input(&l.text(msg::PARENT_FORM_COPY_PLACEHOLDER), &form.copy.query)
@@ -891,13 +892,23 @@ fn person_form<'a>(
             .style(theme::muted)
             .into(),
         ),
+        FormPurpose::Associate { person, .. } => sections.push(
+            text(l.format(
+                msg::ASSOCIATE_FORM_NOTE,
+                &[("name", relative_name_of(tree, person, l).into())],
+            ))
+            .size(13)
+            .style(theme::muted)
+            .into(),
+        ),
         FormPurpose::Outside => {}
     }
-    // An outside person and a spouse are always new ones: a spouse who
-    // exists is chosen in the search of the marriage.
+    // An outside person, a spouse and a person added to an event are always
+    // new ones: one who exists is chosen in the search of the marriage or of
+    // the event.
     if !matches!(
         form.purpose,
-        FormPurpose::Outside | FormPurpose::Spouse { .. }
+        FormPurpose::Outside | FormPurpose::Spouse { .. } | FormPurpose::Associate { .. }
     ) {
         sections.extend([
             copy.into(),

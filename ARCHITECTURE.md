@@ -2,7 +2,8 @@
 
 Geneiced is a genealogy application focused on simplicity and ease of use. The software remains offline as much as possible. 
 
-This file present the architecture of the software.
+This file present the architecture of the software. Everything written in this document should be specific to general architecture, avoiding implementation fact and decisions, unless mandatory for understanding.
+The only exception is the scop and engineering section.
 
 # Tech stack
 
@@ -25,6 +26,7 @@ Every v1 page exists, and the Heredis import is done. Not done yet:
 - GEDCOM import.
 - Heredis `.hmwsav` archives (waiting for a sample) and Heredis versions other than 20.2.
 - Keyboard shortcuts for the menu entries.
+- Notes: an editor where the Markdown is rendered while it is typed, the syntax hidden outside the line being edited (like Obsidian), replacing the styled source.
 
 # Glossary
 
@@ -37,6 +39,7 @@ Every v1 page exists, and the Heredis import is done. Not done yet:
 - **Selected person**: the person the tree view and fan chart are displayed from.
 - **Repeated node**: an ancestor drawn more than once, because they are reachable through several lines (pedigree collapse).
 - **Suspected duplicate**: two person records that may describe the same real person.
+- **Note**: a Markdown text the user keeps about the tree while researching, sorted with tags.
 
 # Data model
 
@@ -89,12 +92,19 @@ Every v1 page exists, and the Heredis import is done. Not done yet:
   - an event before birth, or certainly more than one calendar month after the death;
   - a parent born after their child;
   - a parent younger or older than the settings' ages at a birth (default 10 and 80);
-  - a parent who died more than a year before a birth.
+  - a parent who died more than a year before a birth;
+  - an event entered more than once: same type, same known date, same persons. Each copy is flagged.
 - The parent-and-child checks flag both. Each kind can be turned off in the settings (stored as the codes turned off, so new kinds are on).
 - Import warnings: every value the [import](#import) could not read or had to change, stored in the tree with the original text, about an event's date or a person's picture. They cannot be turned off; each goes away when its value changes, its record is deleted, or it is dismissed (undoable).
 - Warnings show as an orange badge on the card and a box in the full card.
 - Suspected duplicates: same first names, last name, birth date and death date, names compared ignoring case and accents, an unknown date matching an unknown date; persons without a known name are never suspected. The user merges them or marks them "not the same person" (an operation, removed only by undo).
-- Incomplete cards: a person of the family tree missing first names or last name, sex, birth date, death date (unless possibly alive: born less than 100 years ago, no death recorded) or a marriage's date. Vague dates count as known. A complete card gets a small green check.
+- Incomplete cards: a person of the family tree missing first names or last name, sex, birth date, death date (unless possibly alive: born less than 100 years ago, no death recorded) or a marriage's date. Vague dates count as known, unless strict completion is on: then only exact dates (day, month and year, no qualifier) count, though a vague birth date still tells whether the person may be alive. A complete card gets a small green check; the statistics follow the same rule, and say "exact" in their labels when strict.
+
+## Notes
+
+- Notes belong to the tree: a Markdown text, the time it was created (seconds since 1970-01-01 UTC, shown as its UTC day) and its tags, each once, in the order given.
+- Tags are created by the user. A tag stays when no note has it any more, until it is deleted; deleting it takes it off its notes, in the same action.
+- Not exported to GEDCOM, and not imported.
 
 # Storage
 
@@ -134,7 +144,7 @@ Entries are grouped, separated by lines, greyed out when unusable; pointing at a
 
 ## Navigation bar
 
-- On the left, one entry per page with its icon: Family tree, Outside persons, Timeline, Statistics, Relationship calculator. They need an open tree.
+- On the left, one entry per page with its icon: Family tree, Outside persons, Timeline, Statistics, Relationship calculator, Notes. They need an open tree.
 - The menu bar's hamburger expands it (icons and names) or reduces it (icons with tooltips); saved in the settings.
 
 ## Settings
@@ -145,6 +155,7 @@ A dialog of the File menu, available without a tree; changes are applied and sav
 - Cards: show the married name field (on by default; a recorded married name is kept when hidden), show every first name on the summary cards (off by default) and how long ones fit (a taller card, the default, or a smaller text), last name or first names first.
 - Undo history size: 20 by default, 1 to 500.
 - Warnings: a tick per data warning kind, with Tick all and Untick all, then the parents' ages (youngest 1–40, oldest 20–120).
+- Complete cards: strict completion (off by default).
 - Updates: the check at start-up (on by default) and the running version.
 
 ## Notifications and dialogs
@@ -229,6 +240,13 @@ Two views, the tree view and the fan chart, chosen with icon buttons.
 - Without a blood tie: partner (husband / wife when married), in-laws and step-relatives where a word exists (a father's wife without a child with him is a stepmother), else "not related" through the closest common descendant. Persons not linked at all have "no known relationship".
 - French names: grand-père, arrière-grand-père, arrière-arrière-grand-père, then "grand-père à la 5e génération"; grand-oncle; cousin germain, cousin issu de germain, then "cousin au 3e degré"; "oncle / neveu à la mode de Bretagne" for a parent's or child's first cousin, else for example "cousin issu de germain, à 1 génération d'écart". English: great-great-grandfather, 3rd great-grandfather, great-uncle, second cousin once removed.
 - The chain of persons linking them is drawn from the common ancestors down to each person, or through the common descendant for in-laws.
+
+# Notes page
+
+- The notes, newest first, each with its creation day, its tags and a preview: its first five lines.
+- Filter: a field holding the selected tags on which notes are filtered. With tags selected, only the notes having at least one of them are shown, those having the most first.
+- "New note" and a press on a note open its dialog: the Markdown source in a text editor  and its tags.
+- While a note's dialog is open, Ctrl+Z and Ctrl+Y go through its typing only.
 
 # Export
 
@@ -342,7 +360,7 @@ The user's Flaticon icons are in `crates/geneiced/assets`, traced into vector pa
 
 ## Workspace
 
-- `geneiced-core`: data model, operations and history, editing plans, Sosa numbers, warnings, relationship calculation, statistics, calendars.
+- `geneiced-core`: data model, operations and history, editing plans, Sosa numbers, warnings, relationship calculation, statistics, calendars, notes.
 - `geneiced-storage`: library, trees, migrations, autosave, pictures, import of a whole tree.
 - `geneiced-layout`: tree view, fan chart, timeline and chain layouts, camera.
 - `geneiced-i18n`: localisation.

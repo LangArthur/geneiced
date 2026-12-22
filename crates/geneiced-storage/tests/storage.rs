@@ -46,6 +46,8 @@ fn assert_same_tree(a: &FamilyTree, b: &FamilyTree) {
     assert_eq!(a.event_types, b.event_types);
     assert_eq!(a.distinct_pairs, b.distinct_pairs);
     assert_eq!(a.import_warnings, b.import_warnings);
+    assert_eq!(a.notes, b.notes);
+    assert_eq!(a.tags, b.tags);
 }
 
 /// The operations giving `child`, who has no family yet, a new family with
@@ -472,6 +474,7 @@ fn settings_round_trip_and_default() {
     settings.theme = None;
     settings.parent_ages = ParentAges::new(14, 70).unwrap();
     settings.check_for_updates = false;
+    settings.strict_completion = true;
     settings.card_display.married_name = false;
     settings.card_display.all_first_names = true;
     settings.card_display.long_names = LongNames::ShrinkText;
@@ -486,6 +489,7 @@ fn settings_round_trip_and_default() {
     assert_eq!(loaded.theme, None);
     assert_eq!(loaded.parent_ages, settings.parent_ages);
     assert!(!loaded.check_for_updates);
+    assert!(loaded.strict_completion);
     assert!(!loaded.card_display.married_name);
     assert!(loaded.card_display.all_first_names);
     assert_eq!(loaded.card_display.long_names, LongNames::ShrinkText);

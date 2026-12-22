@@ -7,9 +7,11 @@ use thiserror::Error;
 use crate::date::{DateSortKey, compare_chronologically};
 use crate::event::{CustomEventType, Event, EventKind, EventPlace, Place};
 use crate::id::{
-    EventId, EventTypeId, FamilyId, IdAllocator, Ids, ImportWarningId, PersonId, PlaceId,
+    EventId, EventTypeId, FamilyId, IdAllocator, Ids, ImportWarningId, NoteId, PersonId, PlaceId,
+    TagId,
 };
 use crate::import_warning::{ImportSubject, ImportWarning};
+use crate::note::{Note, Tag};
 use crate::operation::{DistinctPair, Operation};
 use crate::person::Person;
 use crate::relationship::{Family, ParentSlot, Parents};
@@ -64,6 +66,18 @@ pub enum ModelError {
     InvalidParticipants(EventId),
     #[error("{0} has a ceremony but is not a marriage")]
     CeremonyNotAllowed(EventId),
+    #[error("{0} does not exist")]
+    NoteNotFound(NoteId),
+    #[error("{0} already exists")]
+    NoteExists(NoteId),
+    #[error("{0} has a tag twice")]
+    DuplicateNoteTag(NoteId),
+    #[error("{0} does not exist")]
+    TagNotFound(TagId),
+    #[error("{0} already exists")]
+    TagExists(TagId),
+    #[error("{0} is still given to a note")]
+    TagInUse(TagId),
     #[error("the operation does not match the current state of the tree ({0})")]
     Stale(&'static str),
 }
@@ -83,6 +97,8 @@ pub struct TreeParts {
     /// Pairs of persons marked as not being the same person.
     pub distinct_pairs: Vec<DistinctPair>,
     pub import_warnings: Vec<ImportWarning>,
+    pub notes: Vec<Note>,
+    pub tags: Vec<Tag>,
 }
 
 impl TreeParts {
@@ -150,6 +166,7 @@ pub struct Sibling {
 ///   other persons who are not among them;
 /// - an import warning is about an existing event or person, which cannot
 ///   be removed while the warning is left;
+/// - the tags of a note exist, each given once;
 /// - the root person always exists.
 #[derive(Debug, Clone)]
 pub struct FamilyTree {
@@ -175,6 +192,8 @@ pub struct FamilyTree {
     import_warnings: BTreeMap<ImportWarningId, ImportWarning>,
     /// The import warnings about each subject.
     import_warnings_by_subject: HashMap<ImportSubject, Vec<ImportWarningId>>,
+    notes: BTreeMap<NoteId, Note>,
+    tags: BTreeMap<TagId, Tag>,
     ids: IdAllocator,
 }
 
@@ -204,6 +223,8 @@ impl FamilyTree {
             distinct: HashSet::new(),
             import_warnings: BTreeMap::new(),
             import_warnings_by_subject: HashMap::new(),
+            notes: BTreeMap::new(),
+            tags: BTreeMap::new(),
             ids,
         }
     }
@@ -228,6 +249,8 @@ impl FamilyTree {
             distinct: HashSet::with_capacity(parts.distinct_pairs.len()),
             import_warnings: BTreeMap::new(),
             import_warnings_by_subject: HashMap::with_capacity(parts.import_warnings.len()),
+            notes: BTreeMap::new(),
+            tags: BTreeMap::new(),
             ids: IdAllocator::new(),
         };
         for event_type in parts.event_types {
@@ -259,6 +282,12 @@ impl FamilyTree {
         }
         for warning in parts.import_warnings {
             tree.insert_import_warning(warning)?;
+        }
+        for tag in parts.tags {
+            tree.insert_tag(tag)?;
+        }
+        for note in parts.notes {
+            tree.insert_note(note)?;
         }
         Ok(tree)
     }
@@ -574,6 +603,29 @@ impl FamilyTree {
             .any(|event| event.kind == EventKind::Custom(event_type))
     }
 
+    pub fn note(&self, id: NoteId) -> Option<&Note> {
+        self.notes.get(&id)
+    }
+
+    /// The notes, by identifier.
+    pub fn notes(&self) -> impl Iterator<Item = &Note> {
+        self.notes.values()
+    }
+
+    pub fn tag(&self, id: TagId) -> Option<&Tag> {
+        self.tags.get(&id)
+    }
+
+    /// The tags, by identifier.
+    pub fn tags(&self) -> impl Iterator<Item = &Tag> {
+        self.tags.values()
+    }
+
+    /// Whether some note has `tag`.
+    pub fn tag_in_use(&self, tag: TagId) -> bool {
+        self.notes.values().any(|note| note.tags.contains(&tag))
+    }
+
     pub fn new_person_id(&mut self) -> PersonId {
         self.ids.person()
     }
@@ -742,7 +794,74 @@ impl FamilyTree {
             }
             Operation::InsertImportWarning(warning) => self.insert_import_warning(warning.clone()),
             Operation::RemoveImportWarning(warning) => self.remove_import_warning(warning),
+            Operation::InsertNote(note) => self.insert_note(note.clone()),
+            Operation::RemoveNote(note) => {
+                match self.notes.get(&note.id) {
+                    None => return Err(ModelError::NoteNotFound(note.id)),
+                    Some(current) if current != note => return Err(ModelError::Stale("note")),
+                    Some(_) => {}
+                }
+                self.notes.remove(&note.id);
+                Ok(())
+            }
+            Operation::UpdateNote { old, new } => {
+                if old.id != new.id {
+                    return Err(ModelError::Stale("note identifier changed"));
+                }
+                match self.notes.get(&old.id) {
+                    None => return Err(ModelError::NoteNotFound(old.id)),
+                    Some(current) if current != old => return Err(ModelError::Stale("note")),
+                    Some(_) => {}
+                }
+                self.check_note(new)?;
+                self.notes.insert(new.id, new.clone());
+                Ok(())
+            }
+            Operation::InsertTag(tag) => self.insert_tag(tag.clone()),
+            Operation::RemoveTag(tag) => {
+                match self.tags.get(&tag.id) {
+                    None => return Err(ModelError::TagNotFound(tag.id)),
+                    Some(current) if current != tag => return Err(ModelError::Stale("tag")),
+                    Some(_) => {}
+                }
+                if self.tag_in_use(tag.id) {
+                    return Err(ModelError::TagInUse(tag.id));
+                }
+                self.tags.remove(&tag.id);
+                Ok(())
+            }
         }
+    }
+
+    fn insert_note(&mut self, note: Note) -> Result<(), ModelError> {
+        if self.notes.contains_key(&note.id) {
+            return Err(ModelError::NoteExists(note.id));
+        }
+        self.check_note(&note)?;
+        self.ids.observe_note(note.id);
+        self.notes.insert(note.id, note);
+        Ok(())
+    }
+
+    fn check_note(&self, note: &Note) -> Result<(), ModelError> {
+        for (index, tag) in note.tags.iter().enumerate() {
+            if !self.tags.contains_key(tag) {
+                return Err(ModelError::TagNotFound(*tag));
+            }
+            if note.tags[..index].contains(tag) {
+                return Err(ModelError::DuplicateNoteTag(note.id));
+            }
+        }
+        Ok(())
+    }
+
+    fn insert_tag(&mut self, tag: Tag) -> Result<(), ModelError> {
+        if self.tags.contains_key(&tag.id) {
+            return Err(ModelError::TagExists(tag.id));
+        }
+        self.ids.observe_tag(tag.id);
+        self.tags.insert(tag.id, tag);
+        Ok(())
     }
 
     fn insert_import_warning(&mut self, warning: ImportWarning) -> Result<(), ModelError> {
@@ -1268,6 +1387,8 @@ impl FamilyTree {
         let mut distinct_pairs: Vec<DistinctPair> = self.distinct.iter().copied().collect();
         distinct_pairs.sort();
         let import_warnings = self.import_warnings.values().cloned().collect();
+        let notes = self.notes.values().cloned().collect();
+        let tags = self.tags.values().cloned().collect();
         TreeParts {
             name: self.name.clone(),
             root: Some(self.root),
@@ -1279,6 +1400,8 @@ impl FamilyTree {
             event_types,
             distinct_pairs,
             import_warnings,
+            notes,
+            tags,
         }
     }
 }

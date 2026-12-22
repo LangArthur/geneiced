@@ -30,6 +30,8 @@ iced = { workspace = true, features = [
     # dependency, so that unused formats are not built.
     "image-without-codecs",
     "canvas",
+    # Notes are Markdown (pulldown-cmark, MIT).
+    "markdown",
     "advanced",
     "linux-theme-detection",
     "x11",

@@ -40,6 +40,22 @@ the settings allow to change the way it is rendered for persons with a lot / lon
 first names.
 - The cards can show the first names before the last name, as chosen in the
   settings.
+- **Strict completion** (settings, off by default): a card gets its complete
+  check only when its birth, death and marriage dates are exact (a day, a
+  month and a year). The incomplete cards of the statistics follow it too.
+- **Duplicate events warning** (can be turned off in the settings): two
+  events of the same type, with the same date and the same persons, are each
+  flagged in the life of the full card, with buttons to delete that copy or
+  to merge the others into it.
+- **Add parent**: the new parent starts as a man with the child's last name
+  (a woman, without it, from the mother's slot or when the father is already
+  there). Changing the sex to female clears the child's name, unless another
+  name was typed.
+- **New person from an event**: the search adding a person to an event offers
+  "New person…", which creates an outside person and adds them to the event,
+  as for the partner of a marriage.
+- **Notes**: a new page of the navigation bar keeps notes about the tree,
+  written in Markdown.
 - **Family tree page rework**: reorganised the differents buttons and tools of
 the family tree and move them to harmonize the interface. Fit to screen is now
 an icon.

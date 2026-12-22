@@ -146,6 +146,11 @@ impl Participants {
         self.0 == [person]
     }
 
+    /// Whether both are about the same persons, in any order.
+    pub fn same_persons(&self, other: &Participants) -> bool {
+        self.len() == other.len() && self.iter().all(|person| other.contains(person))
+    }
+
     /// Whether some person appears twice.
     pub fn has_duplicates(&self) -> bool {
         self.0
@@ -234,6 +239,37 @@ impl Event {
         self.ceremony.is_none() || self.kind == EventKind::Marriage
     }
 
+    /// Whether `other` is another copy of this event: of the same kind, with
+    /// the same known date, about the same persons. Undated events are never
+    /// copies of each other.
+    pub fn is_duplicate_of(&self, other: &Event) -> bool {
+        self.id != other.id
+            && self.kind == other.kind
+            && !self.date.is_unknown()
+            && self.date == other.date
+            && self.participants.same_persons(&other.participants)
+    }
+
+    /// Takes in the details of `other`, a copy of this event: the place and
+    /// ceremony this event leaves empty come from it, its description and
+    /// source are joined to this event's when they differ, and its other
+    /// persons are added after this event's.
+    pub fn absorb(&mut self, other: &Event) {
+        if self.place.is_none() {
+            self.place = other.place.clone();
+        }
+        if self.ceremony.is_none() {
+            self.ceremony = other.ceremony;
+        }
+        join_text(&mut self.description, &other.description);
+        join_text(&mut self.source, &other.source);
+        for person in &other.associates {
+            if !self.involves(*person) {
+                self.associates.push(*person);
+            }
+        }
+    }
+
     /// Whether `person` is one of the persons the event is about or one of
     /// its other persons.
     pub fn involves(&self, person: PersonId) -> bool {
@@ -269,9 +305,107 @@ impl Event {
     }
 }
 
+/// Adds `other` on a new line of `text`, unless `text` already holds it.
+fn join_text(text: &mut String, other: &str) {
+    let other = other.trim();
+    if other.is_empty() || text.contains(other) {
+        return;
+    }
+    if text.trim().is_empty() {
+        *text = other.to_owned();
+    } else {
+        text.push('\n');
+        text.push_str(other);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn copies_have_the_same_kind_known_date_and_persons() {
+        let (a, b, c) = (
+            PersonId::from_raw(1),
+            PersonId::from_raw(2),
+            PersonId::from_raw(3),
+        );
+        let marriage = |id: i64, date: &str, participants: Participants| Event {
+            date: date.parse().unwrap(),
+            ..Event::new(EventId::from_raw(id), EventKind::Marriage, participants)
+        };
+        let first = marriage(1, "ABT 1850", Participants::couple(a, b));
+        assert!(marriage(2, "ABT 1850", Participants::couple(b, a)).is_duplicate_of(&first));
+        assert!(
+            !first.is_duplicate_of(&first),
+            "an event is not its own copy"
+        );
+        assert!(!marriage(2, "1850", Participants::couple(a, b)).is_duplicate_of(&first));
+        assert!(!marriage(2, "ABT 1850", Participants::couple(a, c)).is_duplicate_of(&first));
+        assert!(!marriage(2, "ABT 1850", Participants::single(a)).is_duplicate_of(&first));
+        let baptism = Event {
+            kind: EventKind::Baptism,
+            ..marriage(2, "ABT 1850", Participants::couple(a, b))
+        };
+        assert!(!baptism.is_duplicate_of(&first));
+        let undated = |id| {
+            Event::new(
+                EventId::from_raw(id),
+                EventKind::Marriage,
+                Participants::single(a),
+            )
+        };
+        assert!(!undated(2).is_duplicate_of(&undated(1)));
+    }
+
+    #[test]
+    fn a_copy_fills_the_blanks_and_joins_the_texts() {
+        let (a, b, c) = (
+            PersonId::from_raw(1),
+            PersonId::from_raw(2),
+            PersonId::from_raw(3),
+        );
+        let mut kept = Event {
+            description: "Civil wedding".into(),
+            associates: vec![b],
+            ..Event::new(
+                EventId::from_raw(1),
+                EventKind::Marriage,
+                Participants::single(a),
+            )
+        };
+        let copy = Event {
+            place: Some(EventPlace::FreeText("Lyon".into())),
+            ceremony: Some(Ceremony::Civil),
+            description: "Two witnesses".into(),
+            source: "  Register 12 ".into(),
+            associates: vec![c, b, a],
+            ..Event::new(
+                EventId::from_raw(2),
+                EventKind::Marriage,
+                Participants::single(a),
+            )
+        };
+        kept.absorb(&copy);
+        assert_eq!(kept.place, Some(EventPlace::FreeText("Lyon".into())));
+        assert_eq!(kept.ceremony, Some(Ceremony::Civil));
+        assert_eq!(kept.description, "Civil wedding\nTwo witnesses");
+        assert_eq!(kept.source, "Register 12");
+        assert_eq!(kept.associates, [b, c]);
+        assert!(kept.associates_are_valid());
+
+        // Its own values win, and a text already there is not repeated.
+        let other = Event {
+            place: Some(EventPlace::FreeText("Paris".into())),
+            ceremony: Some(Ceremony::Religious),
+            description: "Two witnesses".into(),
+            ..copy.clone()
+        };
+        kept.absorb(&other);
+        assert_eq!(kept.place, Some(EventPlace::FreeText("Lyon".into())));
+        assert_eq!(kept.ceremony, Some(Ceremony::Civil));
+        assert_eq!(kept.description, "Civil wedding\nTwo witnesses");
+    }
 
     #[test]
     fn participants_list_every_person_once() {

@@ -300,9 +300,14 @@ impl Localizer {
             CommandKind::EditPlace => msg::COMMAND_EDIT_PLACE,
             CommandKind::EditEventType => msg::COMMAND_EDIT_EVENT_TYPE,
             CommandKind::MergePersons => msg::COMMAND_MERGE_PERSONS,
+            CommandKind::MergeEvents => msg::COMMAND_MERGE_EVENTS,
             CommandKind::MarkDistinct => msg::COMMAND_MARK_DISTINCT,
             CommandKind::DismissImportWarning => msg::COMMAND_DISMISS_IMPORT_WARNING,
             CommandKind::ChangeRoot => msg::COMMAND_CHANGE_ROOT,
+            CommandKind::AddNote => msg::COMMAND_ADD_NOTE,
+            CommandKind::EditNote => msg::COMMAND_EDIT_NOTE,
+            CommandKind::DeleteNote => msg::COMMAND_DELETE_NOTE,
+            CommandKind::DeleteTag => msg::COMMAND_DELETE_TAG,
         })
     }
 

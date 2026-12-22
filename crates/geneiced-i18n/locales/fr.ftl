@@ -42,6 +42,7 @@ nav-outside-persons = Personnes extérieures
 nav-timeline = Frise chronologique
 nav-statistics = Statistiques
 nav-relationship = Calcul de parenté
+nav-notes = Notes
 
 ## Start-up
 
@@ -270,6 +271,7 @@ stats-with-warnings = Avec des alertes sur les données
 stats-suspected-duplicates = Doublons possibles
 stats-incomplete = Fiches incomplètes
 stats-incomplete-help = Une fiche est incomplète sans prénoms, nom, sexe, date de naissance, date de décès (sauf si la personne est peut-être encore en vie : née il y a moins de 100 ans, sans décès enregistré) ou date de l’un de ses mariages.
+stats-incomplete-help-strict = La complétion stricte est activée : une fiche est incomplète sans prénoms, nom, sexe, date de naissance exacte, date de décès exacte (sauf si la personne est peut-être encore en vie : née il y a moins de 100 ans, sans décès enregistré) ou date exacte de l’un de ses mariages. Une date exacte a un jour, un mois et une année.
 stats-incomplete-total = Fiches incomplètes
 stats-missing-first-names = Sans prénoms
 stats-missing-last-name = Sans nom
@@ -277,6 +279,9 @@ stats-missing-sex = Sexe inconnu
 stats-missing-birth-date = Sans date de naissance
 stats-missing-death-date = Sans date de décès
 stats-missing-marriage-date = Avec un mariage non daté
+stats-missing-birth-date-exact = Sans date de naissance exacte
+stats-missing-death-date-exact = Sans date de décès exacte
+stats-missing-marriage-date-exact = Avec un mariage sans date exacte
 stats-incomplete-list = Fiches à compléter
 stats-incomplete-list-help = Les plus proches de la personne racine d’abord. Cliquez sur un nom pour afficher la personne dans l’arbre.
 stats-incomplete-none = Toutes les fiches sont complètes.
@@ -293,6 +298,9 @@ stats-item-sex = sexe
 stats-item-birth-date = date de naissance
 stats-item-death-date = date de décès
 stats-item-marriage-date = date de mariage
+stats-item-birth-date-exact = date de naissance exacte
+stats-item-death-date-exact = date de décès exacte
+stats-item-marriage-date-exact = date de mariage exacte
 stats-incomplete-shown = { $shown } sur { $total } affichées
 stats-incomplete-more = { $count ->
     [one] En afficher 1 de plus
@@ -595,6 +603,29 @@ kin-step-child = { $generations ->
    *[other] { $descendant } par alliance
 }
 
+## Notes page
+
+notes-new = Nouvelle note
+notes-empty = Aucune note pour l’instant. Notez ici vos pistes, les actes à chercher et ce qu’il reste à faire.
+notes-none-tagged = Aucune note n’a les étiquettes choisies.
+notes-tags = Étiquettes
+notes-no-tags = Aucune étiquette : donnez sa première à une note.
+notes-created = Créée le { $date }
+notes-empty-note = Note vide
+notes-delete = Supprimer la note
+# $name is the name of the tag.
+notes-delete-tag = Supprimer l’étiquette « { $name } » de toutes les notes
+notes-filter-placeholder = Filtrer par étiquette
+notes-no-matching-tag = Aucune étiquette ne correspond.
+notes-unselect-tag = Retirer du filtre
+note-title = Note
+note-placeholder = Écrivez en Markdown : # titre, **gras**, *italique*, - liste, `code`, [lien](adresse)
+note-add-tag = Ajouter une étiquette
+note-create-tag = Créer l’étiquette « { $name } »
+note-remove-tag = Retirer l’étiquette
+notify-note-deleted = La note a été supprimée.
+notify-tag-deleted = L’étiquette « { $name } » a été supprimée.
+
 ## Summary and full cards
 
 card-sosa = Sosa { $number }
@@ -626,6 +657,10 @@ full-card-duplicates = Doublons possibles
 warning-death-before-birth = Le décès est daté avant la naissance.
 warning-event-before-birth = L’événement « { $event } » est daté avant la naissance.
 warning-event-after-death = L’événement « { $event } » est daté de plus d’un mois après le décès.
+warning-duplicate-event = L’événement « { $event } » est saisi { $count ->
+        [2] deux fois
+       *[other] { $count } fois
+    }.
 warning-born-after-child = Né(e) après son enfant { $name }.
 warning-parent-born-after = Son parent { $name } est né(e) après cette personne.
 warning-too-young-at-birth = Avait moins de { $age } ans à la naissance de son enfant { $name }.
@@ -683,12 +718,20 @@ event-source-placeholder = D’où vient cette information
 event-type-other = Autre…
 event-type-name-placeholder = Nom du nouveau type, puis Entrée
 event-remove = Supprimer
+event-duplicate = Saisi { $count ->
+        [2] deux fois
+       *[other] { $count } fois
+    }, avec le même type, la même date et les mêmes personnes.
+event-duplicate-delete = Supprimer
+event-duplicate-delete-help = Supprime cette copie.
+event-duplicate-merge = Fusionner
+event-duplicate-merge-help = Garde cette copie et y ajoute les informations des autres.
 event-field-ceremony = Cérémonie
 ceremony-unknown = Non précisée
 ceremony-civil = Civile
 ceremony-religious = Religieuse
 event-choose-partner = + Choisir le conjoint
-event-partner-new = Nouvelle personne…
+event-new-person = Nouvelle personne…
 event-remove-partner = Retirer le conjoint
 event-add = Ajouter un événement…
 place-placeholder = Ville, village, paroisse…
@@ -710,6 +753,7 @@ outside-form-title = Nouvelle personne
 outside-form-save = Ajouter la personne
 spouse-form-title = Nouveau conjoint de { $name }
 spouse-form-note = Partage ce mariage avec { $name }. Sans enfant dans l’arbre, c’est une personne extérieure.
+associate-form-note = Fait partie des autres personnes d’un événement de { $name }. Sans lien avec l’arbre, c’est une personne extérieure.
 spouse-form-save = Ajouter le conjoint
 outside-search-placeholder = { $count ->
     [0] Rechercher une personne extérieure…
@@ -769,6 +813,9 @@ settings-show-all-first-names = Afficher tous les prénoms sur les fiches
 settings-long-names = Quand les prénoms ne tiennent pas sur une ligne :
 settings-long-names-grow = Agrandir la fiche
 settings-long-names-shrink = Réduire la taille du texte
+settings-completion = Fiches complètes
+settings-strict-completion = Règles de complétion stricte
+settings-strict-completion-help = Une fiche n’est marquée complète que si ses dates de naissance, de décès et de mariage sont exactes : un jour, un mois et une année. Sinon, les dates vagues comme « vers 1850 » comptent. Les statistiques suivent également ce choix.
 settings-undo-history = Taille de l’historique d’annulation
 settings-undo-history-help = Nombre d’actions pouvant être annulées, de { $min } à { $max }.
 settings-warnings = Avertissements
@@ -782,6 +829,7 @@ settings-warning-parent-born-after-child = Parent né après son enfant
 settings-warning-parent-too-young = Parent trop jeune à la naissance de son enfant
 settings-warning-parent-too-old = Parent trop âgé à la naissance de son enfant
 settings-warning-parent-died-before-birth = Parent décédé plus d’un an avant la naissance de son enfant
+settings-warning-duplicate-event = Événement saisi plusieurs fois
 settings-parent-ages = Âge des parents
 settings-parent-youngest = Le plus jeune
 settings-parent-oldest = Le plus âgé
@@ -896,9 +944,14 @@ command-delete-event = suppression d’un événement
 command-edit-place = modification d’un lieu
 command-edit-event-type = modification d’un type d’événement
 command-merge-persons = fusion
+command-merge-events = fusion d’événements
 command-mark-distinct = marquage comme personnes différentes
 command-dismiss-import-warning = suppression d’un avertissement d’import
 command-change-root = changement de personne racine
+command-add-note = ajout d’une note
+command-edit-note = modification d’une note
+command-delete-note = suppression d’une note
+command-delete-tag = suppression d’une étiquette
 
 ## Dates
 

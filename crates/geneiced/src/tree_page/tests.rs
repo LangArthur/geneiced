@@ -1,6 +1,7 @@
 use geneiced_core::{
-    CardDisplay, CommandKind, EventKind, EventRef, History, KindInput, Language, LongNames,
-    NameOrder, ParentAges, ParentSlot, Person, Sex, TreeViewSettings, WarningKind,
+    CardDisplay, CommandKind, CompletenessChecks, EventKind, EventRef, History, KindInput,
+    Language, LongNames, NameOrder, ParentAges, ParentSlot, Person, Sex, TreeViewSettings,
+    WarningKind,
 };
 use geneiced_layout::Point;
 
@@ -79,6 +80,7 @@ impl Fixture {
             TreeViewSettings::default(),
             dir.path().to_owned(),
             WarningChecks::default(),
+            CompletenessChecks::default(),
             CardDisplay::default(),
         );
         view.update(
@@ -542,6 +544,104 @@ fn the_card_delay_restarts_after_the_tree_moved() {
 
 fn input(field: Field, text: &str) -> Message {
     Message::Editor(EditorMessage::Input(field, text.to_owned()))
+}
+
+/// The last name typed in the open form.
+fn form_last_name(fixture: &Fixture) -> &str {
+    &fixture
+        .view
+        .form
+        .as_ref()
+        .unwrap()
+        .draft
+        .record()
+        .person
+        .last_name
+}
+
+#[test]
+fn a_new_father_takes_the_name_of_the_child_until_made_a_woman() {
+    let mut fixture = Fixture::new();
+    // Odon has only his mother: the new parent is his father.
+    fixture.send(Message::AddParent(id(2)));
+    let sex = |fixture: &Fixture| {
+        fixture
+            .view
+            .form
+            .as_ref()
+            .unwrap()
+            .draft
+            .record()
+            .person
+            .sex
+    };
+    assert_eq!(sex(&fixture), Sex::Male);
+    assert_eq!(form_last_name(&fixture), "Valbrume");
+
+    fixture.send(Message::Editor(EditorMessage::Sex(Sex::Female)));
+    assert_eq!(form_last_name(&fixture), "");
+    fixture.send(Message::Editor(EditorMessage::Sex(Sex::Male)));
+    assert_eq!(form_last_name(&fixture), "Valbrume");
+
+    // A name typed over is kept.
+    fixture.send(input(Field::LastName, "Martin"));
+    fixture.send(Message::Editor(EditorMessage::Submit(Field::LastName)));
+    fixture.send(Message::Editor(EditorMessage::Sex(Sex::Female)));
+    assert_eq!(form_last_name(&fixture), "Martin");
+}
+
+#[test]
+fn a_new_mother_starts_without_a_last_name() {
+    let mut fixture = Fixture::new();
+    fixture.send(Message::AddParentAt {
+        child: id(4),
+        slot: ParentSlot::Second,
+    });
+    let form = fixture.view.form.as_ref().unwrap();
+    assert_eq!(form.draft.record().person.sex, Sex::Female);
+    assert_eq!(form_last_name(&fixture), "");
+}
+
+#[test]
+fn a_new_person_is_created_from_the_search_of_an_event() {
+    let mut fixture = Fixture::new();
+    fixture.open_card(1);
+    fixture.send(Message::Editor(EditorMessage::OpenPersonSearch(
+        EventRef::Birth,
+    )));
+    assert!(shows(&fixture, "New person…"));
+    fixture.send(Message::Editor(EditorMessage::NewAssociate(
+        EventRef::Birth,
+    )));
+    assert_eq!(fixture.view.card.as_ref().unwrap().editor.editing(), None);
+    let form = fixture.view.form.as_ref().unwrap();
+    assert_eq!(
+        form.purpose,
+        FormPurpose::Associate {
+            person: id(1),
+            event: EventRef::Birth
+        }
+    );
+    assert!(shows(&fixture, "New person"));
+
+    fixture.send(input(Field::FirstNames, "Rozenn"));
+    fixture.send(input(Field::LastName, "Ardal"));
+    let outcome = fixture.send(Message::SaveForm);
+    assert_eq!(outcome.applied.len(), 1);
+    assert_eq!(outcome.applied[0].kind, CommandKind::AddOutsidePerson);
+    assert!(fixture.view.form.is_none());
+    // Back on Aube's card, the new person is one of the others of her birth.
+    assert_eq!(fixture.view.card.as_ref().unwrap().person, id(1));
+    let birth = fixture
+        .tree()
+        .unique_event(id(1), EventKind::Birth)
+        .unwrap();
+    let [added] = birth.associates[..] else {
+        panic!("one other person expected");
+    };
+    assert_eq!(fixture.tree().person(added).unwrap().last_name, "Ardal");
+    assert_eq!(fixture.view.membership.outside_count(), 1);
+    assert!(shows(&fixture, "Rozenn Ardal"));
 }
 
 #[test]
@@ -1068,6 +1168,24 @@ fn complete_cards_are_marked() {
 }
 
 #[test]
+fn strict_completion_needs_exact_dates() {
+    let mut fixture = Fixture::new();
+    edit_elsewhere(&mut fixture, 1, born(1990));
+    assert!(fixture.view.completeness.is_complete(id(1)));
+    let strict = CompletenessChecks { exact_dates: true };
+    fixture
+        .view
+        .set_completeness_checks(fixture.document.tree(), strict);
+    assert!(!fixture.view.completeness.is_complete(id(1)));
+    edit_elsewhere(
+        &mut fixture,
+        1,
+        Change::Date(EventRef::Birth, "1990-05-02".parse().unwrap()),
+    );
+    assert!(fixture.view.completeness.is_complete(id(1)));
+}
+
+#[test]
 fn a_chosen_picture_is_shown_on_the_card() {
     let mut fixture = Fixture::new();
     fixture.open_card(2);
@@ -1535,8 +1653,7 @@ fn clicking_a_card_opens_its_full_card_at_once() {
     fixture.send(Message::Hover(Some(node)));
     fixture.send(Message::OpenCard(node));
     assert_eq!(fixture.view.card.as_ref().unwrap().person, id(2));
-    // Like a hovered card, it closes once the pointer leaves it.
-    assert!(!fixture.view.card.as_ref().unwrap().pinned);
+    assert!(fixture.view.card.as_ref().unwrap().pinned);
 
     // A card closed with Escape opens again on a click.
     assert!(fixture.escape());
@@ -1549,6 +1666,46 @@ fn clicking_a_card_opens_its_full_card_at_once() {
     fixture.send(Message::AddParent(id(3)));
     fixture.send(Message::OpenCard(node));
     assert!(fixture.view.card.is_none());
+}
+
+#[test]
+fn a_card_opened_by_a_click_stays_until_a_click_outside_it() {
+    let mut fixture = Fixture::new();
+    let node = fixture.node_of(2);
+    fixture.send(Message::Hover(Some(node)));
+    fixture.send(Message::OpenCard(node));
+
+    // The pointer leaves it, rests on another card, the view zooms: it stays.
+    fixture.send(Message::Hover(None));
+    fixture.send(Message::HoverTick(Instant::now() + CLOSE_DELAY * 2));
+    let other = fixture.node_of(3);
+    fixture.send(Message::Hover(Some(other)));
+    let since = fixture.view.hovered_since.unwrap();
+    fixture.send(Message::HoverTick(since + HOVER_DELAY * 2));
+    fixture.send(Message::Zoom {
+        factor: 1.2,
+        anchor: Vector::new(0.0, 0.0),
+    });
+    assert_eq!(fixture.view.card.as_ref().unwrap().person, id(2));
+
+    // A click on another card opens that one instead, staying as well.
+    fixture.send(Message::Pressed);
+    fixture.send(Message::OpenCard(other));
+    let card = fixture.view.card.as_ref().unwrap();
+    assert_eq!((card.person, card.pinned), (id(3), true));
+
+    // A click on the background closes it.
+    fixture.send(Message::Pressed);
+    assert!(fixture.view.card.is_none());
+
+    // A card opened by hovering stays once clicked.
+    fixture.open_card(2);
+    assert!(!fixture.view.card.as_ref().unwrap().pinned);
+    fixture.send(Message::OpenCard(node));
+    fixture.send(Message::Hover(None));
+    fixture.send(Message::HoverTick(Instant::now() + CLOSE_DELAY * 2));
+    let card = fixture.view.card.as_ref().unwrap();
+    assert_eq!((card.person, card.pinned), (id(2), true));
 }
 
 #[test]
@@ -1576,7 +1733,8 @@ fn a_click_on_a_fan_cell_opens_its_card_but_a_drag_does_not() {
     };
     assert_eq!(clicked, node);
     fixture.send(Message::OpenCard(clicked));
-    assert_eq!(fixture.view.card.as_ref().unwrap().person, id(2));
+    let card = fixture.view.card.as_ref().unwrap();
+    assert_eq!((card.person, card.pinned), (id(2), true));
 
     let mut state = fan::FanCanvasState::default();
     fixture.fan_event(&mut state, LEFT_PRESS, position);
@@ -2047,20 +2205,24 @@ fn other_persons_are_added_to_an_event_from_the_full_card() {
     fixture.send(input(field, "brune"));
     fixture.send(input(Field::Professions, "Weaver"));
     assert_eq!(persons(&fixture).len(), 2);
-    // Enter on a search matching nobody keeps it open; Escape closes it,
-    // then the card.
+    // Enter on a search matching nobody chooses "New person…": the form
+    // of a new person opens over the card.
     fixture.send(Message::Editor(EditorMessage::OpenPersonSearch(
         EventRef::Birth,
     )));
     fixture.send(input(field, "nobody"));
     fixture.send(Message::Editor(EditorMessage::Submit(field)));
     assert_eq!(
-        fixture.view.card.as_ref().unwrap().editor.editing(),
-        Some(field)
+        fixture.view.form.as_ref().map(|form| form.purpose),
+        Some(FormPurpose::Associate {
+            person: id(1),
+            event: EventRef::Birth
+        })
     );
-    assert!(fixture.escape());
+    fixture.send(Message::CloseDialog);
     assert_eq!(fixture.view.card.as_ref().unwrap().editor.editing(), None);
     assert!(fixture.view.card.is_some());
+    assert_eq!(persons(&fixture).len(), 2);
 
     // Odon does not see the birth in his own card.
     assert!(fixture.tree().events_of(id(2)).is_empty());
@@ -2164,18 +2326,23 @@ fn a_press_on_a_suggestion_keeps_the_field_open() {
             .units()
             > 0
     );
-    // A list that disappears under the pointer stops holding the field.
+    // Matching nobody, the list keeps its "New person…" entry: the pointer
+    // over it still holds the field.
     fixture.send(Message::Editor(EditorMessage::SuggestionsPointer(
         field, true,
     )));
     fixture.send(input(field, "odonxx"));
+    assert!(shows(&fixture, "New person…"));
     let editor = &fixture.view.card.as_ref().unwrap().editor;
     assert!(
         editor
             .focus_check(|field, focused| Message::FocusChecked { field, focused })
             .units()
-            > 0
+            == 0
     );
+    fixture.send(Message::Editor(EditorMessage::SuggestionsPointer(
+        field, false,
+    )));
     // Leaving the field closes the search.
     fixture.send(Message::FocusChecked {
         field,
@@ -2459,6 +2626,94 @@ fn a_link_to_an_outside_person_opens_their_section() {
     assert!(card.record.events.is_empty());
 }
 
+/// Two baptisms of Aube on the same day, the second with a source.
+fn baptised_twice(fixture: &mut Fixture) -> (EventId, EventId) {
+    for _ in 0..2 {
+        edit_elsewhere(
+            fixture,
+            1,
+            Change::AddEvent(KindInput::Existing(EventKind::Baptism)),
+        );
+    }
+    let baptisms: Vec<EventId> = fixture
+        .tree()
+        .events_of(id(1))
+        .into_iter()
+        .filter(|event| event.kind == EventKind::Baptism)
+        .map(|event| event.id)
+        .collect();
+    let [first, second] = baptisms[..] else {
+        panic!("two baptisms expected");
+    };
+    for event in [first, second] {
+        edit_elsewhere(
+            fixture,
+            1,
+            Change::Date(EventRef::Event(event), "1850-03-14".parse().unwrap()),
+        );
+    }
+    edit_elsewhere(
+        fixture,
+        1,
+        Change::Source(EventRef::Event(second), "Register 12".into()),
+    );
+    (first, second)
+}
+
+#[test]
+fn copies_of_an_event_are_flagged_beside_them_and_merged() {
+    let mut fixture = Fixture::new();
+    let (first, second) = baptised_twice(&mut fixture);
+    assert!(fixture.view.warnings.has_warnings(id(1)));
+    fixture.open_card(1);
+    assert!(shows(
+        &fixture,
+        "Entered twice, with the same type, date and persons."
+    ));
+    assert!(shows(&fixture, "Merge"));
+    // Shown beside the events, not in the warnings at the top.
+    assert!(!shows(&fixture, "The event “Baptism” is entered twice."));
+
+    let outcome = fixture.send(Message::Editor(EditorMessage::MergeDuplicates(first)));
+    assert_eq!(outcome.applied.len(), 1);
+    assert_eq!(outcome.applied[0].kind, CommandKind::MergeEvents);
+    assert!(fixture.tree().event(second).is_none());
+    assert_eq!(fixture.tree().event(first).unwrap().source, "Register 12");
+    assert!(!fixture.view.warnings.has_warnings(id(1)));
+    assert!(!shows(
+        &fixture,
+        "Entered twice, with the same type, date and persons."
+    ));
+}
+
+#[test]
+fn a_copy_of_an_event_is_deleted_from_its_own_warning() {
+    let mut fixture = Fixture::new();
+    let (first, second) = baptised_twice(&mut fixture);
+    fixture.open_card(1);
+    let outcome = fixture.send(Message::Editor(EditorMessage::RemoveEvent(
+        EventRef::Event(second),
+    )));
+    assert_eq!(outcome.applied[0].kind, CommandKind::DeleteEvent);
+    assert!(fixture.tree().event(second).is_none());
+    assert!(fixture.tree().event(first).is_some());
+    assert!(!fixture.view.warnings.has_warnings(id(1)));
+}
+
+#[test]
+fn duplicate_events_are_not_flagged_when_turned_off() {
+    let mut fixture = Fixture::new();
+    baptised_twice(&mut fixture);
+    let mut checks = WarningChecks::default();
+    checks.kinds.set(WarningKind::DuplicateEvent, false);
+    fixture
+        .view
+        .set_warning_checks(fixture.document.tree(), checks);
+    assert!(!fixture.view.warnings.has_warnings(id(1)));
+    fixture.open_card(1);
+    assert!(!shows(&fixture, "Merge"));
+}
+
 #[test]
 fn an_import_warning_is_dismissed_from_the_full_card() {
     use geneiced_core::{ImportIssue, ImportSubject, ImportWarning, ImportWarningId};
@@ -2598,7 +2853,8 @@ fn outside_persons_open_their_full_card_like_the_tree() {
     fixture.send(Message::Pressed);
     fixture.send(Message::HoverOutside(Some(mael)));
     fixture.send(Message::OpenOutside(mael));
-    assert_eq!(fixture.view.card.as_ref().unwrap().person, mael);
+    let card = fixture.view.card.as_ref().unwrap();
+    assert_eq!((card.person, card.pinned), (mael, true));
     // Closed with Escape, it does not open again while hovered.
     assert!(fixture.escape());
     let since = fixture.view.hovered_since.unwrap();

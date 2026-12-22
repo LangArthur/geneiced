@@ -326,6 +326,31 @@ pub fn field_input(theme: &Theme, status: text_input::Status) -> text_input::Sty
     }
 }
 
+/// A field holding other widgets (a text input drawn with [`bare_input`]
+/// and labels), drawn like an idle [`field_input`].
+pub fn tag_field(theme: &Theme) -> container::Style {
+    let palette = theme.extended_palette();
+    container::Style {
+        background: Some(palette.background.base.color.into()),
+        text_color: Some(palette.background.base.text),
+        border: Border {
+            color: palette.background.neutral.color,
+            width: 1.0,
+            radius: 4.0.into(),
+        },
+        ..container::Style::default()
+    }
+}
+
+/// A text input inside a [`tag_field`], which draws its border.
+pub fn bare_input(theme: &Theme, status: text_input::Status) -> text_input::Style {
+    text_input::Style {
+        background: Color::TRANSPARENT.into(),
+        border: Border::default(),
+        ..field_input(theme, status)
+    }
+}
+
 /// Text editors of the full card and forms, drawn like [`field_input`].
 pub fn field_editor(theme: &Theme, status: text_editor::Status) -> text_editor::Style {
     let palette = theme.extended_palette();
@@ -415,6 +440,60 @@ pub fn section_card(theme: &Theme) -> container::Style {
             radius: 8.0.into(),
         },
         ..container::Style::default()
+    }
+}
+
+/// A note of the notes page, which opens it: a card on the page
+/// background, outlined in the link colour under the pointer.
+pub fn note_card(theme: &Theme, status: button::Status) -> button::Style {
+    let palette = theme.extended_palette();
+    let border = match status {
+        button::Status::Hovered | button::Status::Pressed => link_text(theme),
+        button::Status::Active | button::Status::Disabled => palette.background.neutral.color,
+    };
+    button::Style {
+        background: Some(palette.background.weak.color.into()),
+        text_color: palette.background.weak.text,
+        border: Border {
+            color: border,
+            width: 1.0,
+            radius: 8.0.into(),
+        },
+        ..button::Style::default()
+    }
+}
+
+/// A tag given to a note.
+pub fn tag_label(theme: &Theme) -> container::Style {
+    let neutral = theme.extended_palette().background.neutral;
+    container::Style {
+        background: Some(neutral.color.into()),
+        text_color: Some(neutral.text),
+        border: Border {
+            radius: 10.0.into(),
+            ..Border::default()
+        },
+        ..container::Style::default()
+    }
+}
+
+/// The Markdown of a note, drawn on a card or a panel.
+pub fn markdown(theme: &Theme) -> iced::widget::markdown::Style {
+    let neutral = theme.extended_palette().background.neutral;
+    iced::widget::markdown::Style {
+        font: iced::Font::DEFAULT,
+        inline_code_highlight: iced::advanced::text::Highlight {
+            background: neutral.color.into(),
+            border: Border {
+                radius: 4.0.into(),
+                ..Border::default()
+            },
+        },
+        inline_code_padding: iced::Padding::from([0, 2]),
+        inline_code_color: neutral.text,
+        inline_code_font: iced::Font::MONOSPACE,
+        code_block_font: iced::Font::MONOSPACE,
+        link_color: link_text(theme),
     }
 }
 
@@ -951,6 +1030,36 @@ mod tests {
             // Filled, an active filter keeps its outline.
             let filled = filter_value(true, true)(&theme, button::Status::Active);
             assert_eq!(filled.border.color, active.border.color);
+        }
+    }
+
+    #[test]
+    fn notes_are_readable() {
+        let color = |background: Option<iced::Background>| match background {
+            Some(iced::Background::Color(color)) => color,
+            other => panic!("not a plain colour: {other:?}"),
+        };
+        for preference in ThemePreference::ALL {
+            let theme = theme(preference);
+            for status in [button::Status::Active, button::Status::Hovered] {
+                let card = note_card(&theme, status);
+                let fill = color(card.background);
+                let ratio = contrast(fill, card.text_color);
+                assert!(ratio >= 4.5, "{preference:?} card: contrast {ratio:.2}");
+                let ratio = contrast(fill, muted_text(&theme));
+                assert!(ratio >= 4.5, "{preference:?} date: contrast {ratio:.2}");
+                let ratio = contrast(fill, link_text(&theme));
+                assert!(ratio >= 4.5, "{preference:?} links: contrast {ratio:.2}");
+            }
+            let tag = tag_label(&theme);
+            let ratio = contrast(color(tag.background), tag.text_color.unwrap_or_default());
+            assert!(ratio >= 4.5, "{preference:?} tag: contrast {ratio:.2}");
+            let code = markdown(&theme);
+            let ratio = contrast(
+                color(Some(code.inline_code_highlight.background)),
+                code.inline_code_color,
+            );
+            assert!(ratio >= 4.5, "{preference:?} code: contrast {ratio:.2}");
         }
     }
 
