@@ -18,6 +18,7 @@ use crate::about::About;
 use crate::background;
 use crate::change_root;
 use crate::clipboard::{self, Targets};
+use crate::clock;
 use crate::converter::{self, Converter};
 use crate::errors;
 use crate::export_dialog::{self, ExportView};
@@ -26,6 +27,7 @@ use crate::import_dialog::{self, ImportError, ImportOutcome, ImportSummary, Impo
 use crate::kinship_page::{self, KinshipView};
 use crate::menu::{self, Menu, Submenu};
 use crate::new_tree;
+use crate::notes_page::{self, NotesView};
 use crate::save_as;
 use crate::shortcuts::{Shortcut, shortcut};
 use crate::statistics_page::{self, StatisticsView};
@@ -49,15 +51,17 @@ pub enum Page {
     Timeline,
     Statistics,
     Relationship,
+    Notes,
 }
 
 impl Page {
-    pub const ALL: [Page; 5] = [
+    pub const ALL: [Page; 6] = [
         Page::FamilyTree,
         Page::OutsidePersons,
         Page::Timeline,
         Page::Statistics,
         Page::Relationship,
+        Page::Notes,
     ];
 
     pub fn title(self) -> MessageId {
@@ -67,6 +71,7 @@ impl Page {
             Page::Timeline => msg::NAV_TIMELINE,
             Page::Statistics => msg::NAV_STATISTICS,
             Page::Relationship => msg::NAV_RELATIONSHIP,
+            Page::Notes => msg::NAV_NOTES,
         }
     }
 
@@ -97,6 +102,8 @@ pub struct Workspace {
     pub statistics: StatisticsView,
     /// The relationship calculator page of this tree.
     pub kinship: KinshipView,
+    /// The notes page of this tree.
+    pub notes: NotesView,
     /// The export dialog of this tree.
     pub export: ExportView,
     autosaver: Autosaver,
@@ -263,6 +270,7 @@ pub enum Message {
     Timeline(timeline_page::Message),
     Statistics(statistics_page::Message),
     Kinship(kinship_page::Message),
+    Notes(notes_page::Message),
     Export(export_dialog::Message),
     Import(import_dialog::Message),
     /// An import finished.
@@ -625,6 +633,7 @@ impl App {
                     self.settings.completeness_checks(),
                 ),
                 Page::Relationship => workspace.kinship.refresh(document, &self.localizer),
+                Page::Notes => workspace.notes.refresh(document),
                 Page::FamilyTree | Page::OutsidePersons => {}
             }
             if matches!(self.dialog, Some(Dialog::Export)) {
@@ -672,6 +681,12 @@ impl App {
                 self.menu_action(action)
             }
             Message::Navigate(page) => {
+                // The note being edited is saved and closed with its page.
+                let saved = if self.page == Page::Notes && page != Page::Notes {
+                    self.close_note()
+                } else {
+                    Task::none()
+                };
                 self.page = page;
                 if let Some(section) = page.section()
                     && let TreeState::Open(workspace) = &mut self.tree
@@ -681,7 +696,7 @@ impl App {
                         &mut workspace.document,
                         &self.localizer,
                     );
-                    return self.tree_outcome(outcome);
+                    return Task::batch([saved, self.tree_outcome(outcome)]);
                 }
                 // The calculator starts from the person shown in the tree.
                 if page == Page::Relationship
@@ -692,7 +707,7 @@ impl App {
                         .kinship
                         .prefill(selected, &workspace.document, &self.localizer);
                 }
-                Task::none()
+                saved
             }
             Message::ShowNewTree => {
                 self.menu = None;
@@ -885,6 +900,19 @@ impl App {
                     return Task::none();
                 };
                 self.imported(result)
+            }
+            Message::Notes(message) => {
+                let TreeState::Open(workspace) = &mut self.tree else {
+                    return Task::none();
+                };
+                let outcome = workspace.notes.update(
+                    message,
+                    &mut workspace.document,
+                    &self.localizer,
+                    Instant::now(),
+                    clock::current_time(),
+                );
+                self.notes_outcome(outcome)
             }
             Message::Kinship(message) => {
                 if let TreeState::Open(workspace) = &mut self.tree {
@@ -1368,6 +1396,7 @@ impl App {
                     timeline: TimelineView::new(timeline_settings),
                     statistics: StatisticsView::default(),
                     kinship: KinshipView::default(),
+                    notes: NotesView::default(),
                     export,
                     autosaver: opened.autosaver,
                     next_save: 0,
@@ -1440,6 +1469,32 @@ impl App {
         Task::batch(tasks)
     }
 
+    /// Saves the changes of the notes page, shows its notices and runs its
+    /// task.
+    fn notes_outcome(&mut self, outcome: notes_page::Outcome) -> Task<Message> {
+        let mut tasks = vec![outcome.task.map(Message::Notes)];
+        if let TreeState::Open(workspace) = &mut self.tree {
+            for applied in &outcome.applied {
+                tasks.push(workspace.persist(applied));
+            }
+        }
+        self.show_notices(outcome.notices);
+        Task::batch(tasks)
+    }
+
+    /// Saves the note being edited and closes its dialog.
+    fn close_note(&mut self) -> Task<Message> {
+        let TreeState::Open(workspace) = &mut self.tree else {
+            return Task::none();
+        };
+        let outcome = workspace.notes.close_editor(
+            &mut workspace.document,
+            &self.localizer,
+            clock::current_time(),
+        );
+        self.notes_outcome(outcome)
+    }
+
     fn show_notices(&mut self, notices: Vec<Notice>) {
         for notice in notices {
             match notice {
@@ -1484,6 +1539,10 @@ impl App {
                         Page::Timeline => (workspace.timeline.escape(), None),
                         Page::Relationship => (workspace.kinship.escape(), None),
                         Page::Statistics => (false, None),
+                        Page::Notes if workspace.notes.has_editor() => {
+                            return self.close_note();
+                        }
+                        Page::Notes => (workspace.notes.escape(), None),
                     },
                     TreeState::Loading | TreeState::Closed { .. } => (false, None),
                 };
@@ -1590,6 +1649,15 @@ impl App {
                 };
                 // The typing in the field being typed is the newest part of
                 // the history: it becomes one action when the field is saved.
+                // While a note is open, only its typing is undone.
+                if self.page == Page::Notes
+                    && let Some(stepped) = workspace.notes.step_typing(!undo)
+                {
+                    if !stepped {
+                        self.notify(ToastKind::Info, self.localizer.text(nothing));
+                    }
+                    return Task::none();
+                }
                 if self.page.shows_tree_view() {
                     let (step, task) = workspace.view.step_typing(!undo, &workspace.document);
                     match step {
@@ -1755,8 +1823,9 @@ impl App {
         Task::batch([saved, widget::operation::focus(NO_FOCUS).chain(task)])
     }
 
-    /// Saves the field being typed on the family tree page, before an
-    /// action that leaves it or shows something over it.
+    /// Saves the field being typed on the family tree page, or the note
+    /// being edited, before an action that leaves it or shows something
+    /// over it.
     fn commit_typing(&mut self) -> Task<Message> {
         match &mut self.tree {
             TreeState::Open(workspace) if self.page.shows_tree_view() => {
@@ -1764,6 +1833,14 @@ impl App {
                     .view
                     .commit_pending(&mut workspace.document, &self.localizer);
                 self.tree_outcome(outcome)
+            }
+            TreeState::Open(workspace) if self.page == Page::Notes => {
+                let outcome = workspace.notes.commit(
+                    &mut workspace.document,
+                    &self.localizer,
+                    clock::current_time(),
+                );
+                self.notes_outcome(outcome)
             }
             _ => Task::none(),
         }
@@ -3732,5 +3809,97 @@ mod tests {
             9, 0, 0,
         )))));
         assert_eq!(app.available_update(), Some(&Version::new(9, 0, 0)));
+    }
+
+    /// Opens a new note and types `text` in it.
+    fn write_note(app: &mut App, text: &str) {
+        let _ = app.update(Message::Notes(notes_page::Message::New));
+        let _ = app.update(Message::Notes(notes_page::Message::Editor(
+            notes_page::editor::Message::Edit(widget::text_editor::Action::Edit(
+                widget::text_editor::Edit::Paste(Arc::new(text.to_owned())),
+            )),
+        )));
+    }
+
+    fn note_texts(app: &App) -> Vec<String> {
+        let TreeState::Open(workspace) = &app.tree else {
+            panic!("the tree should be open");
+        };
+        workspace
+            .document
+            .tree()
+            .notes()
+            .map(|note| note.text.clone())
+            .collect()
+    }
+
+    fn note_open(app: &App) -> bool {
+        matches!(&app.tree, TreeState::Open(workspace) if workspace.notes.has_editor())
+    }
+
+    #[test]
+    fn notes_are_saved_when_closed_and_undone_after_their_typing() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut app, library) = start(dir.path());
+        open_new_tree(&mut app, &library);
+        assert!(matches!(
+            click(&app, "Notes").as_slice(),
+            [Message::Navigate(Page::Notes)]
+        ));
+        let _ = app.update(Message::Navigate(Page::Notes));
+        assert!(shows(&app, "New note"));
+        // Escape closes the list of the filter first.
+        let _ = app.update(Message::Notes(notes_page::Message::ToggleFilterList));
+        assert!(shows(&app, "No tags yet: give a note its first one."));
+        let _ = app.update(Message::Shortcut(Shortcut::Escape));
+        assert!(!shows(&app, "No tags yet: give a note its first one."));
+
+        write_note(&mut app, "Ask the archives");
+        // Ctrl+Z goes through the typing of the open note, never the tree.
+        let _ = app.update(Message::Shortcut(Shortcut::Undo));
+        let _ = app.update(Message::Shortcut(Shortcut::Undo));
+        assert!(shows(&app, "Nothing to undo."));
+        let _ = app.update(Message::Shortcut(Shortcut::Redo));
+        assert!(note_texts(&app).is_empty());
+
+        // Escape closes the note, saving it.
+        let _ = app.update(Message::Shortcut(Shortcut::Escape));
+        assert!(!note_open(&app));
+        assert_eq!(note_texts(&app), ["Ask the archives"]);
+        let _ = app.update(Message::Shortcut(Shortcut::Undo));
+        assert!(shows(&app, "Undo: note addition"));
+        assert!(note_texts(&app).is_empty());
+    }
+
+    #[test]
+    fn the_open_note_is_saved_before_leaving_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut app, library) = start(dir.path());
+        open_new_tree(&mut app, &library);
+        let _ = app.update(Message::Navigate(Page::Notes));
+
+        // An action of the menu saves it, and leaves it open.
+        write_note(&mut app, "Saved first");
+        let _ = app.update(Message::MenuAction(menu::Action::Settings));
+        assert_eq!(note_texts(&app), ["Saved first"]);
+        assert!(note_open(&app));
+        let _ = app.update(Message::CloseDialog);
+
+        // Another page saves and closes it.
+        let _ = app.update(Message::Navigate(Page::Timeline));
+        assert!(!note_open(&app));
+        assert_eq!(note_texts(&app), ["Saved first"]);
+
+        // The bin deletes a note at once; the undo brings it back.
+        let _ = app.update(Message::Navigate(Page::Notes));
+        let TreeState::Open(workspace) = &app.tree else {
+            panic!("the tree should be open");
+        };
+        let note = workspace.document.tree().notes().next().unwrap().id;
+        let _ = app.update(Message::Notes(notes_page::Message::Delete(note)));
+        assert!(shows(&app, "The note was deleted."));
+        assert!(note_texts(&app).is_empty());
+        let _ = app.update(Message::Shortcut(Shortcut::Undo));
+        assert_eq!(note_texts(&app), ["Saved first"]);
     }
 }

@@ -7,8 +7,8 @@ use std::collections::HashMap;
 use geneiced_core::{
     Ceremony, CustomEventType, Date, DistinctPair, Event, EventId, EventKind, EventPlace,
     EventTypeId, Family, FamilyId, FamilyTree, ImportIssue, ImportSubject, ImportWarning,
-    ImportWarningId, Operation, ParentSlot, Parents, Participants, Person, PersonId, PictureFile,
-    Place, PlaceId, Sex, TreeParts, TreeSettings,
+    ImportWarningId, Note, NoteId, Operation, ParentSlot, Parents, Participants, Person, PersonId,
+    PictureFile, Place, PlaceId, Sex, Tag, TagId, TreeParts, TreeSettings,
 };
 use rusqlite::{Connection, OpenFlags, OptionalExtension, Transaction, params};
 
@@ -220,6 +220,12 @@ pub(crate) fn write_new(connection: &mut Connection, tree: &FamilyTree) -> Resul
     for warning in &parts.import_warnings {
         insert_import_warning(&transaction, warning)?;
     }
+    for tag in &parts.tags {
+        insert_tag(&transaction, tag)?;
+    }
+    for note in &parts.notes {
+        insert_note(&transaction, note)?;
+    }
     transaction.execute(
         "INSERT INTO tree (id, name, root_person_id) VALUES (1, ?1, ?2)",
         params![parts.name, tree.root().raw()],
@@ -330,7 +336,53 @@ fn apply_one(tx: &Transaction<'_>, operation: &Operation) -> Result<()> {
             )?,
             "remove import warning",
         ),
+        Operation::InsertNote(note) => insert_note(tx, note),
+        Operation::RemoveNote(note) => expect_one(
+            tx.execute("DELETE FROM note WHERE id = ?1", [note.id.raw()])?,
+            "remove note",
+        ),
+        Operation::UpdateNote { new, .. } => {
+            expect_one(
+                tx.execute(
+                    "UPDATE note SET created = ?2, text = ?3 WHERE id = ?1",
+                    params![new.id.raw(), new.created, new.text],
+                )?,
+                "update note",
+            )?;
+            tx.execute("DELETE FROM note_tag WHERE note_id = ?1", [new.id.raw()])?;
+            insert_note_tags(tx, new)
+        }
+        Operation::InsertTag(tag) => insert_tag(tx, tag),
+        Operation::RemoveTag(tag) => expect_one(
+            tx.execute("DELETE FROM tag WHERE id = ?1", [tag.id.raw()])?,
+            "remove tag",
+        ),
     }
+}
+
+fn insert_note(tx: &Transaction<'_>, note: &Note) -> Result<()> {
+    tx.execute(
+        "INSERT INTO note (id, created, text) VALUES (?1, ?2, ?3)",
+        params![note.id.raw(), note.created, note.text],
+    )?;
+    insert_note_tags(tx, note)
+}
+
+fn insert_note_tags(tx: &Transaction<'_>, note: &Note) -> Result<()> {
+    let mut statement =
+        tx.prepare_cached("INSERT INTO note_tag (note_id, position, tag_id) VALUES (?1, ?2, ?3)")?;
+    for (position, tag) in (0_i64..).zip(&note.tags) {
+        statement.execute(params![note.id.raw(), position, tag.raw()])?;
+    }
+    Ok(())
+}
+
+fn insert_tag(tx: &Transaction<'_>, tag: &Tag) -> Result<()> {
+    tx.execute(
+        "INSERT INTO tag (id, name) VALUES (?1, ?2)",
+        params![tag.id.raw(), tag.name],
+    )?;
+    Ok(())
 }
 
 fn insert_import_warning(tx: &Transaction<'_>, warning: &ImportWarning) -> Result<()> {
@@ -616,7 +668,42 @@ pub(crate) fn load(connection: &Connection) -> Result<FamilyTree> {
         parts.distinct_pairs.push(pair);
     }
     parts.import_warnings = load_import_warnings(connection)?;
+    parts.tags = connection
+        .prepare("SELECT id, name FROM tag ORDER BY id")?
+        .query_map([], |row| {
+            Ok(Tag {
+                id: TagId::from_raw(row.get(0)?),
+                name: row.get(1)?,
+            })
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    parts.notes = load_notes(connection)?;
     Ok(FamilyTree::from_parts(parts)?)
+}
+
+fn load_notes(connection: &Connection) -> Result<Vec<Note>> {
+    let mut tags: HashMap<NoteId, Vec<TagId>> = HashMap::new();
+    let mut statement =
+        connection.prepare("SELECT note_id, tag_id FROM note_tag ORDER BY note_id, position")?;
+    let mut rows = statement.query([])?;
+    while let Some(row) = rows.next()? {
+        tags.entry(NoteId::from_raw(row.get(0)?))
+            .or_default()
+            .push(TagId::from_raw(row.get(1)?));
+    }
+    connection
+        .prepare("SELECT id, created, text FROM note ORDER BY id")?
+        .query_map([], |row| {
+            let id = NoteId::from_raw(row.get(0)?);
+            Ok(Note {
+                id,
+                created: row.get(1)?,
+                text: row.get(2)?,
+                tags: tags.remove(&id).unwrap_or_default(),
+            })
+        })?
+        .collect::<rusqlite::Result<_>>()
+        .map_err(Into::into)
 }
 
 fn load_import_warnings(connection: &Connection) -> Result<Vec<ImportWarning>> {
@@ -856,6 +943,85 @@ mod tests {
         let mut connection = Connection::open_in_memory().unwrap();
         schema::migrate(&mut connection, &schema::TREE, Path::new(":memory:")).unwrap();
         connection
+    }
+
+    #[test]
+    fn notes_and_tags_are_written_changed_and_read_back() {
+        let mut connection = connection();
+        let (sources, todo) = (
+            Tag {
+                id: TagId::from_raw(1),
+                name: "Sources".into(),
+            },
+            Tag {
+                id: TagId::from_raw(2),
+                name: "To do".into(),
+            },
+        );
+        let note = Note {
+            id: NoteId::from_raw(1),
+            created: 1_766_400_000,
+            text: "# Archives\n\nAsk for the **1850** register.".into(),
+            tags: vec![todo.id, sources.id],
+        };
+        let untagged = Note {
+            id: NoteId::from_raw(2),
+            created: 1_766_400_060,
+            text: String::new(),
+            tags: Vec::new(),
+        };
+        let tree = FamilyTree::from_parts(TreeParts {
+            name: "Notes".into(),
+            root: Some(PersonId::from_raw(1)),
+            persons: vec![Person::new(PersonId::from_raw(1))],
+            notes: vec![note.clone(), untagged.clone()],
+            tags: vec![sources.clone(), todo.clone()],
+            ..TreeParts::default()
+        })
+        .unwrap();
+        write_new(&mut connection, &tree).unwrap();
+        let parts = load(&connection).unwrap().to_parts();
+        assert_eq!(parts.notes, [note.clone(), untagged.clone()]);
+        assert_eq!(parts.tags, [sources.clone(), todo.clone()]);
+
+        // The tags of a note are rewritten in their new order; a tag no
+        // note has stays; a removed note takes its tags with it.
+        let edited = Note {
+            text: "Done.".into(),
+            tags: vec![sources.id],
+            ..note.clone()
+        };
+        let tagged = Note {
+            tags: vec![sources.id],
+            ..untagged.clone()
+        };
+        apply(
+            &mut connection,
+            &[
+                Operation::UpdateNote {
+                    old: note,
+                    new: edited.clone(),
+                },
+                Operation::UpdateNote {
+                    old: untagged,
+                    new: tagged.clone(),
+                },
+            ],
+        )
+        .unwrap();
+        let parts = load(&connection).unwrap().to_parts();
+        assert_eq!(parts.notes, [edited.clone(), tagged.clone()]);
+        assert_eq!(parts.tags.len(), 2);
+        apply(
+            &mut connection,
+            &[Operation::RemoveNote(edited), Operation::RemoveTag(todo)],
+        )
+        .unwrap();
+        let parts = load(&connection).unwrap().to_parts();
+        assert_eq!(parts.notes, [tagged]);
+        assert_eq!(parts.tags, std::slice::from_ref(&sources));
+        // A tag still given to a note cannot be removed.
+        assert!(apply(&mut connection, &[Operation::RemoveTag(sources)]).is_err());
     }
 
     #[test]

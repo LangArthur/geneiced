@@ -26,6 +26,7 @@ mod measure;
 mod menu;
 mod modal;
 mod new_tree;
+mod notes_page;
 mod opener;
 mod person_search;
 mod pictures;

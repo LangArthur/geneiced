@@ -46,6 +46,8 @@ fn assert_same_tree(a: &FamilyTree, b: &FamilyTree) {
     assert_eq!(a.event_types, b.event_types);
     assert_eq!(a.distinct_pairs, b.distinct_pairs);
     assert_eq!(a.import_warnings, b.import_warnings);
+    assert_eq!(a.notes, b.notes);
+    assert_eq!(a.tags, b.tags);
 }
 
 /// The operations giving `child`, who has no family yet, a new family with

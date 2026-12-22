@@ -262,13 +262,21 @@ impl<Message> overlay::Overlay<Message, Theme, Renderer> for List<'_, '_, Messag
         cursor: mouse::Cursor,
         renderer: &Renderer,
     ) -> mouse::Interaction {
-        self.content.as_widget().mouse_interaction(
+        let interaction = self.content.as_widget().mouse_interaction(
             self.tree,
             layout,
             cursor,
             &layout.bounds(),
             renderer,
-        )
+        );
+        // iced gives the pointer to the page under an overlay reporting no
+        // interaction: between its entries, the list would let presses
+        // through to what it covers.
+        if interaction == mouse::Interaction::None && cursor.is_over(layout.bounds()) {
+            mouse::Interaction::Idle
+        } else {
+            interaction
+        }
     }
 
     fn overlay<'c>(
@@ -296,6 +304,7 @@ mod tests {
     #[derive(Debug, Clone, PartialEq)]
     enum Message {
         Chosen,
+        Under,
     }
 
     fn view(open: bool) -> Element<'static, Message> {
@@ -324,5 +333,33 @@ mod tests {
         // Its entries are used as usual.
         open.click("Ilda Corbel").unwrap();
         assert_eq!(open.into_messages().collect::<Vec<_>>(), [Message::Chosen]);
+    }
+
+    #[test]
+    fn presses_between_entries_do_not_reach_what_the_list_covers() {
+        let list = column![
+            button(text("First")).on_press(Message::Chosen),
+            button(text("Second")).on_press(Message::Chosen),
+        ]
+        .spacing(20)
+        .into();
+        let view: Element<'_, Message> = column![
+            drop_down(text_input("Search", "").id("field"), Some(list)),
+            button(text("Under"))
+                .width(Length::Fill)
+                .height(Length::Fixed(200.0))
+                .on_press(Message::Under),
+        ]
+        .into();
+        let mut ui = simulator(view);
+        let first = ui.find("First").unwrap().bounds();
+        let gap = Point::new(first.x + 2.0, first.y + first.height + 10.0);
+        let under = ui.find("Under").unwrap().bounds();
+        let covered = ui.find(selector::id("field")).unwrap().bounds();
+        assert!(gap.y > covered.y + covered.height && gap.y < under.y + under.height);
+
+        ui.point_at(gap);
+        let _ = ui.simulate(simulator::click());
+        assert_eq!(ui.into_messages().count(), 0);
     }
 }

@@ -93,6 +93,7 @@ pub fn navigation_id(page: Page) -> &'static str {
         Page::Timeline => "navigation-timeline",
         Page::Statistics => "navigation-statistics",
         Page::Relationship => "navigation-relationship",
+        Page::Notes => "navigation-notes",
     }
 }
 
@@ -104,6 +105,8 @@ fn page_icon<'a>(page: Page, color: fn(&Theme) -> iced::Color) -> iced::widget::
         Page::Timeline => icons::timeline(color),
         Page::Statistics => icons::statistics(color),
         Page::Relationship => icons::relationship(color),
+        // Until the notes have an icon of their own.
+        Page::Notes => icons::statistics(color),
     }
 }
 
@@ -204,6 +207,11 @@ fn content(app: &App) -> Element<'_, Message> {
                         band(),
                         crate::kinship_page::view(&workspace.kinship, tree, l)
                             .map(Message::Kinship),
+                    ),
+                    Page::Notes => with_band(
+                        band(),
+                        crate::notes_page::view(&workspace.notes, tree, l, &app.theme())
+                            .map(Message::Notes),
                     ),
                 }
             }

@@ -3,7 +3,7 @@
 //! from the interface (changes, parents, deletions, merges, a new root
 //! person), the undo
 //! history, data warnings, suspected duplicates, Sosa-Stradonitz numbering,
-//! the name search, statistics and the relationship calculator.
+//! the name search, statistics, the relationship calculator and the notes.
 //!
 //! This crate has no user interface and no storage, so that all of its logic
 //! can be unit-tested.
@@ -27,6 +27,7 @@ pub mod import_warning;
 pub mod kinship;
 pub mod membership;
 pub mod merge;
+pub mod note;
 pub mod operation;
 pub mod person;
 pub mod relationship;
@@ -50,9 +51,12 @@ pub use edit::{
 };
 pub use event::{Ceremony, CustomEventType, Event, EventKind, EventPlace, Participants, Place};
 pub use history::{Command, CommandKind, History};
-pub use id::{EventId, EventTypeId, FamilyId, Ids, ImportWarningId, PersonId, PlaceId};
+pub use id::{
+    EventId, EventTypeId, FamilyId, Ids, ImportWarningId, NoteId, PersonId, PlaceId, TagId,
+};
 pub use import_warning::{ImportIssue, ImportSubject, ImportWarning};
 pub use membership::Membership;
+pub use note::{Note, NoteDraft, Tag};
 pub use operation::{DistinctPair, Operation};
 pub use person::{Person, PictureFile, Sex};
 pub use relationship::{Family, ParentSlot, Parents};

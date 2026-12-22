@@ -54,6 +54,8 @@ first names.
 - **New person from an event**: the search adding a person to an event offers
   "New person…", which creates an outside person and adds them to the event,
   as for the partner of a marriage.
+- **Notes**: a new page of the navigation bar keeps notes about the tree,
+  written in Markdown.
 - **Family tree page rework**: reorganised the differents buttons and tools of
 the family tree and move them to harmonize the interface. Fit to screen is now
 an icon.

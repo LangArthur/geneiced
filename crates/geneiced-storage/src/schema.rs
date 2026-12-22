@@ -29,7 +29,7 @@ impl Schema {
 pub(crate) const TREE: Schema = Schema {
     application_id: 0x4745_4E54,
     migrations: &[
-        TREE_V1, TREE_V2, TREE_V3, TREE_V4, TREE_V5, TREE_V6, TREE_V7, TREE_V8,
+        TREE_V1, TREE_V2, TREE_V3, TREE_V4, TREE_V5, TREE_V6, TREE_V7, TREE_V8, TREE_V9,
     ],
 };
 
@@ -326,6 +326,31 @@ CREATE TABLE import_warning (
 
 CREATE INDEX import_warning_by_event ON import_warning (event_id);
 CREATE INDEX import_warning_by_person ON import_warning (person_id);
+"#;
+
+/// Notes: Markdown texts with the time they were created (seconds since
+/// 1970-01-01 UTC), and their tags, which stay when no note has them.
+const TREE_V9: &str = r#"
+CREATE TABLE tag (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL
+) STRICT;
+
+CREATE TABLE note (
+    id INTEGER PRIMARY KEY,
+    created INTEGER NOT NULL,
+    text TEXT NOT NULL
+) STRICT;
+
+CREATE TABLE note_tag (
+    note_id INTEGER NOT NULL REFERENCES note (id) ON DELETE CASCADE,
+    position INTEGER NOT NULL CHECK (position >= 0),
+    tag_id INTEGER NOT NULL REFERENCES tag (id),
+    PRIMARY KEY (note_id, position),
+    UNIQUE (note_id, tag_id)
+) STRICT, WITHOUT ROWID;
+
+CREATE INDEX note_tag_by_tag ON note_tag (tag_id);
 "#;
 
 const LIBRARY_V1: &str = r#"
@@ -779,6 +804,61 @@ mod tests {
         assert!(set(2, "civil").is_err());
         let backup = Connection::open(dir.path().join("tree.sqlite.v6.bak")).unwrap();
         assert_eq!(version(&backup), 6);
+    }
+
+    #[test]
+    fn version_8_trees_get_notes_and_tags() {
+        const TREE_AS_V8: Schema = Schema {
+            application_id: TREE.application_id,
+            migrations: &[
+                TREE_V1, TREE_V2, TREE_V3, TREE_V4, TREE_V5, TREE_V6, TREE_V7, TREE_V8,
+            ],
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("tree.sqlite");
+        let mut connection = Connection::open(&path).unwrap();
+        migrate(&mut connection, &TREE_AS_V8, &path).unwrap();
+        connection
+            .execute_batch(
+                "INSERT INTO person (id, last_name, sex, profession, notes) VALUES
+                     (1, 'Person', 'U', '', 'Kept');
+                 INSERT INTO tree (id, name, root_person_id) VALUES (1, 'Kept', 1);",
+            )
+            .unwrap();
+
+        migrate(&mut connection, &TREE, &path).unwrap();
+        assert_eq!(version(&connection), TREE.version());
+        let notes: String = connection
+            .query_row("SELECT notes FROM person WHERE id = 1", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(notes, "Kept");
+        connection
+            .execute_batch(
+                "INSERT INTO tag (id, name) VALUES (1, 'Sources');
+                 INSERT INTO note (id, created, text) VALUES (1, 0, 'Text');
+                 INSERT INTO note_tag (note_id, position, tag_id) VALUES (1, 0, 1);",
+            )
+            .unwrap();
+        // A tag is given once to a note, and leaves with it.
+        assert!(
+            connection
+                .execute(
+                    "INSERT INTO note_tag (note_id, position, tag_id) VALUES (1, 1, 1)",
+                    [],
+                )
+                .is_err()
+        );
+        connection
+            .execute("DELETE FROM note WHERE id = 1", [])
+            .unwrap();
+        let links: i64 = connection
+            .query_row("SELECT count(*) FROM note_tag", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(links, 0);
+        let backup = Connection::open(dir.path().join("tree.sqlite.v8.bak")).unwrap();
+        assert_eq!(version(&backup), 8);
     }
 
     #[test]

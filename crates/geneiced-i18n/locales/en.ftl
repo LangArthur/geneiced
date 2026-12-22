@@ -42,6 +42,7 @@ nav-outside-persons = Outside persons
 nav-timeline = Timeline
 nav-statistics = Statistics
 nav-relationship = Relationship calculator
+nav-notes = Notes
 
 ## Start-up
 
@@ -576,6 +577,29 @@ kin-step-child = { $generations ->
    *[other] step-{ $descendant }
 }
 
+## Notes page
+
+notes-new = New note
+notes-empty = No notes yet. Keep here your leads, the records to look for and what is left to do.
+notes-none-tagged = No note has the selected tags.
+notes-tags = Tags
+notes-no-tags = No tags yet: give a note its first one.
+notes-created = Created on { $date }
+notes-empty-note = Empty note
+notes-delete = Delete the note
+# $name is the name of the tag.
+notes-delete-tag = Delete the tag “{ $name }” from every note
+notes-filter-placeholder = Filter by tag
+notes-no-matching-tag = No tag matches.
+notes-unselect-tag = Remove from the filter
+note-title = Note
+note-placeholder = Write in Markdown: # heading, **bold**, *italic*, - list, `code`, [link](address)
+note-add-tag = Add a tag
+note-create-tag = Create the tag “{ $name }”
+note-remove-tag = Remove the tag
+notify-note-deleted = The note was deleted.
+notify-tag-deleted = The tag “{ $name }” was deleted.
+
 ## Summary and full cards
 
 card-sosa = Sosa { $number }
@@ -898,6 +922,10 @@ command-merge-events = event merge
 command-mark-distinct = marking as different persons
 command-dismiss-import-warning = import warning dismissal
 command-change-root = root person change
+command-add-note = note addition
+command-edit-note = note update
+command-delete-note = note deletion
+command-delete-tag = tag deletion
 
 ## Dates
 

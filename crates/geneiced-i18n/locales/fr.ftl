@@ -42,6 +42,7 @@ nav-outside-persons = Personnes extérieures
 nav-timeline = Frise chronologique
 nav-statistics = Statistiques
 nav-relationship = Calcul de parenté
+nav-notes = Notes
 
 ## Start-up
 
@@ -602,6 +603,29 @@ kin-step-child = { $generations ->
    *[other] { $descendant } par alliance
 }
 
+## Notes page
+
+notes-new = Nouvelle note
+notes-empty = Aucune note pour l’instant. Notez ici vos pistes, les actes à chercher et ce qu’il reste à faire.
+notes-none-tagged = Aucune note n’a les étiquettes choisies.
+notes-tags = Étiquettes
+notes-no-tags = Aucune étiquette : donnez sa première à une note.
+notes-created = Créée le { $date }
+notes-empty-note = Note vide
+notes-delete = Supprimer la note
+# $name is the name of the tag.
+notes-delete-tag = Supprimer l’étiquette « { $name } » de toutes les notes
+notes-filter-placeholder = Filtrer par étiquette
+notes-no-matching-tag = Aucune étiquette ne correspond.
+notes-unselect-tag = Retirer du filtre
+note-title = Note
+note-placeholder = Écrivez en Markdown : # titre, **gras**, *italique*, - liste, `code`, [lien](adresse)
+note-add-tag = Ajouter une étiquette
+note-create-tag = Créer l’étiquette « { $name } »
+note-remove-tag = Retirer l’étiquette
+notify-note-deleted = La note a été supprimée.
+notify-tag-deleted = L’étiquette « { $name } » a été supprimée.
+
 ## Summary and full cards
 
 card-sosa = Sosa { $number }
@@ -924,6 +948,10 @@ command-merge-events = fusion d’événements
 command-mark-distinct = marquage comme personnes différentes
 command-dismiss-import-warning = suppression d’un avertissement d’import
 command-change-root = changement de personne racine
+command-add-note = ajout d’une note
+command-edit-note = modification d’une note
+command-delete-note = suppression d’une note
+command-delete-tag = suppression d’une étiquette
 
 ## Dates
 

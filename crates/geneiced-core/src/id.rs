@@ -63,6 +63,16 @@ entity_id!(
     ImportWarningId,
     "import warning"
 );
+entity_id!(
+    /// Identifies a [`Note`](crate::note::Note).
+    NoteId,
+    "note"
+);
+entity_id!(
+    /// Identifies a [`Tag`](crate::note::Tag) of the notes.
+    TagId,
+    "tag"
+);
 
 /// Hands out identifiers that were never used in the tree.
 ///
@@ -76,6 +86,8 @@ pub(crate) struct IdAllocator {
     next_place: i64,
     next_event_type: i64,
     next_family: i64,
+    next_note: i64,
+    next_tag: i64,
 }
 
 impl IdAllocator {
@@ -86,6 +98,8 @@ impl IdAllocator {
             next_place: 1,
             next_event_type: 1,
             next_family: 1,
+            next_note: 1,
+            next_tag: 1,
         }
     }
 
@@ -109,6 +123,14 @@ impl IdAllocator {
         FamilyId(Self::take(&mut self.next_family))
     }
 
+    pub(crate) fn note(&mut self) -> NoteId {
+        NoteId(Self::take(&mut self.next_note))
+    }
+
+    pub(crate) fn tag(&mut self) -> TagId {
+        TagId(Self::take(&mut self.next_tag))
+    }
+
     pub(crate) fn observe_person(&mut self, id: PersonId) {
         Self::observe(&mut self.next_person, id.0);
     }
@@ -127,6 +149,14 @@ impl IdAllocator {
 
     pub(crate) fn observe_family(&mut self, id: FamilyId) {
         Self::observe(&mut self.next_family, id.0);
+    }
+
+    pub(crate) fn observe_note(&mut self, id: NoteId) {
+        Self::observe(&mut self.next_note, id.0);
+    }
+
+    pub(crate) fn observe_tag(&mut self, id: TagId) {
+        Self::observe(&mut self.next_tag, id.0);
     }
 
     fn take(counter: &mut i64) -> i64 {
@@ -166,6 +196,14 @@ impl Ids<'_> {
 
     pub fn family(&mut self) -> FamilyId {
         self.0.family()
+    }
+
+    pub fn note(&mut self) -> NoteId {
+        self.0.note()
+    }
+
+    pub fn tag(&mut self) -> TagId {
+        self.0.tag()
     }
 }
 

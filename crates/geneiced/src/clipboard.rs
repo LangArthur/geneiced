@@ -21,6 +21,7 @@ use iced::keyboard::{self, Key, Location, Modifiers, key};
 use iced::widget::{text_editor, text_input};
 use iced::{Element, Event, Length, Rectangle, Size, Vector, touch};
 
+use crate::notes_page::MarkdownHighlighter;
 use crate::selectable;
 
 type Renderer = iced::Renderer;
@@ -341,6 +342,11 @@ fn targets(tree: &Tree) -> Targets {
             targets.field |= state.is_focused();
         } else if tree.tag == tree::Tag::of::<text_editor::State<PlainText>>() {
             let state = tree.state.downcast_ref::<text_editor::State<PlainText>>();
+            targets.field |= state.is_focused();
+        } else if tree.tag == tree::Tag::of::<text_editor::State<MarkdownHighlighter>>() {
+            let state = tree
+                .state
+                .downcast_ref::<text_editor::State<MarkdownHighlighter>>();
             targets.field |= state.is_focused();
         } else {
             targets.selection |= selectable::has_selection(tree);
