@@ -32,6 +32,7 @@ use geneiced_core::edit::{
 };
 use geneiced_core::import_warning::plan_dismiss;
 use geneiced_core::merge::{plan_mark_distinct, plan_merge};
+use geneiced_core::parent_change::{plan_remove_parent, plan_replace_parent};
 use geneiced_core::sosa::smallest_number;
 use geneiced_core::{
     Applied, CardDisplay, Change, Command, CompletenessChecks, CompletenessIndex, Document,
@@ -51,7 +52,7 @@ pub use editor::{EditorMessage, Field, TypingStep, date_error};
 pub use outside::SEARCH_INPUT as OUTSIDE_SEARCH_INPUT;
 pub use view::{SEARCH_INPUT, view};
 
-use editor::{Editor, EditorOutput, Lookup};
+use editor::{Editor, EditorOutput, Lookup, ParentChange};
 use fan::FanCache;
 use labels::Labels;
 
@@ -1524,6 +1525,7 @@ impl TreeView {
             match PersonRecord::of(tree, card.person) {
                 Some(record) => {
                     card.editor.refresh(&record);
+                    card.editor.refresh_parents(&tree.parents(card.person));
                     card.record = record;
                 }
                 None => self.card = None,
@@ -2207,6 +2209,15 @@ impl TreeView {
                     document,
                     outcome,
                 );
+            }
+            if let Some(change) = output.parent_change {
+                let planned = document.with_ids(|tree, ids| match change {
+                    ParentChange::Remove(parent) => plan_remove_parent(tree, ids, person, parent),
+                    ParentChange::Replace { old, new } => {
+                        plan_replace_parent(tree, ids, person, old, new)
+                    }
+                });
+                self.execute(planned, document, localizer, outcome);
             }
         }
     }

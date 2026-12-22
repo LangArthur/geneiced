@@ -698,6 +698,18 @@ impl FamilyTree {
         seen
     }
 
+    /// `person` and all their descendants, each once.
+    pub fn descendants_and_self(&self, person: PersonId) -> HashSet<PersonId> {
+        let mut seen = HashSet::new();
+        let mut stack = vec![person];
+        while let Some(current) = stack.pop() {
+            if seen.insert(current) {
+                stack.extend_from_slice(self.children(current));
+            }
+        }
+        seen
+    }
+
     /// Applies all operations, or none of them.
     pub fn apply_all(&mut self, operations: &[Operation]) -> Result<(), ModelError> {
         for (index, operation) in operations.iter().enumerate() {

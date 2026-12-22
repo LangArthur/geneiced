@@ -58,6 +58,12 @@ impl PictureFile {
     }
 }
 
+/// How a profession is stored: trimmed and in lowercase, so that the same
+/// profession is always written the same way.
+pub fn normalize_profession(profession: &str) -> String {
+    profession.trim().to_lowercase()
+}
+
 /// A person of the tree.
 ///
 /// Names may be empty when they are unknown; the interface shows them as
@@ -72,7 +78,7 @@ pub struct Person {
     pub married_name: Option<String>,
     pub nicknames: Vec<String>,
     pub sex: Sex,
-    /// Professions, typed separated by commas.
+    /// Professions, typed separated by commas, stored in lowercase.
     pub professions: Vec<String>,
     /// `Some` for a noble person, with their title of nobility as free text
     /// (empty when unknown).
@@ -110,8 +116,9 @@ impl Person {
             .filter(|title| !title.is_empty())
     }
 
-    /// Trims every text field and drops empty names, so that equivalent input
-    /// is always stored the same way. Notes keep their inner layout.
+    /// Trims every text field, drops empty names and writes professions in
+    /// lowercase, so that equivalent input is always stored the same way.
+    /// Notes keep their inner layout.
     pub fn normalized(mut self) -> Self {
         fn clean_list(list: Vec<String>) -> Vec<String> {
             list.into_iter()
@@ -127,7 +134,10 @@ impl Person {
             .married_name
             .map(|name| name.trim().to_owned())
             .filter(|name| !name.is_empty());
-        self.professions = clean_list(self.professions);
+        self.professions = clean_list(self.professions)
+            .iter()
+            .map(|profession| normalize_profession(profession))
+            .collect();
         // A noble person keeps their status when their title is unknown.
         self.noble_title = self.noble_title.map(|title| title.trim().to_owned());
         self.notes = self.notes.trim_end().to_owned();
@@ -162,7 +172,7 @@ mod tests {
             last_name: "  Dupont ".into(),
             married_name: Some("   ".into()),
             nicknames: vec![" ".into()],
-            professions: vec![" baker ".into(), " ".into()],
+            professions: vec![" Baker ".into(), " ".into(), "ÉCUYER du Roi".into()],
             noble_title: Some("  ".into()),
             notes: "line one\n  line two  \n\n".into(),
             ..Person::new(PersonId::from_raw(1))
@@ -174,7 +184,7 @@ mod tests {
         assert_eq!(person.last_name, "Dupont");
         assert_eq!(person.married_name, None);
         assert!(person.nicknames.is_empty());
-        assert_eq!(person.professions, ["baker"]);
+        assert_eq!(person.professions, ["baker", "écuyer du roi"]);
         // Still noble, with an unknown title.
         assert_eq!(person.noble_title.as_deref(), Some(""));
         assert!(person.is_noble());

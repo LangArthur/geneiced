@@ -903,7 +903,7 @@ fn a_field_is_saved_when_it_loses_the_focus() {
     assert_eq!(outcome.applied.len(), 1);
     assert_eq!(
         fixture.tree().person(id(2)).unwrap().professions,
-        ["Miller"]
+        ["miller"]
     );
 }
 
@@ -970,7 +970,7 @@ fn an_impossible_date_is_told_while_typed_and_kept_until_corrected() {
     let outcome = fixture.send(Message::Pressed);
     assert!(fixture.view.card.is_none());
     assert_eq!(outcome.applied.len(), 1);
-    assert_eq!(fixture.tree().person(id(2)).unwrap().professions, ["Baker"]);
+    assert_eq!(fixture.tree().person(id(2)).unwrap().professions, ["baker"]);
     assert_eq!(
         outcome.notices,
         [Notice::Error(
@@ -2475,6 +2475,53 @@ fn the_partner_of_a_marriage_is_chosen_in_a_search() {
 }
 
 #[test]
+fn parents_are_replaced_and_removed_from_the_full_card() {
+    let mut fixture = Fixture::new();
+    let yann = fixture.document.new_person_id();
+    fixture.apply(&[Operation::InsertPerson(Person {
+        first_names: vec!["Yann".into()],
+        last_name: "Le Bihan".into(),
+        sex: Sex::Male,
+        ..Person::new(yann)
+    })]);
+    fixture.open_card(1);
+    assert!(shows(&fixture, "Replace"));
+
+    // The search leaves out the parents and the person herself.
+    let field = Field::Parent(id(2));
+    fixture.send(Message::Editor(EditorMessage::OpenParentSearch(id(2))));
+    assert_eq!(card_editor(&fixture).editing(), Some(field));
+    fixture.send(input(field, "valbrume"));
+    assert!(!fixture.move_highlight(Direction::Down), "no match");
+    fixture.send(input(field, "yann"));
+    assert!(shows(&fixture, "Yann Le Bihan"));
+    let outcome = fixture.send(Message::Editor(EditorMessage::Submit(field)));
+    assert_eq!(outcome.applied[0].kind, CommandKind::ReplaceParent);
+    let parents = fixture.tree().parents(id(1));
+    assert_eq!((parents.first, parents.second), (Some(yann), Some(id(3))));
+    assert_eq!(card_editor(&fixture).editing(), None);
+    assert_eq!(fixture.view.card.as_ref().unwrap().person, id(1));
+
+    // Undone, the search of a parent who is no longer one closes.
+    fixture.send(Message::Editor(EditorMessage::OpenParentSearch(yann)));
+    assert_eq!(card_editor(&fixture).editing(), Some(Field::Parent(yann)));
+    let undone = fixture.document.undo().unwrap().unwrap();
+    fixture.view.tree_changed(
+        fixture.document.tree(),
+        &undone.operations,
+        &fixture.localizer,
+    );
+    assert_eq!(card_editor(&fixture).editing(), None);
+    assert_eq!(fixture.tree().parents(id(1)).first, Some(id(2)));
+
+    let outcome = fixture.send(Message::Editor(EditorMessage::RemoveParent(id(2))));
+    assert_eq!(outcome.applied[0].kind, CommandKind::RemoveParent);
+    let parents = fixture.tree().parents(id(1));
+    assert_eq!((parents.first, parents.second), (None, Some(id(3))));
+    assert_eq!(fixture.view.card.as_ref().unwrap().person, id(1));
+}
+
+#[test]
 fn a_new_spouse_is_added_from_the_search_of_the_partner() {
     let mut fixture = Fixture::new();
     fixture.open_card(1);
@@ -2987,7 +3034,7 @@ fn the_name_order_moves_no_card() {
     edit_elsewhere(
         &mut fixture,
         2,
-        Change::FirstNames("Odon Jakez Loeiz Gwenaël Tugdual Maëlig".into()),
+        Change::FirstNames("Odon, Jakez, Loeiz, Gwenaël, Tugdual, Maëlig".into()),
     );
     let grow = CardDisplay {
         all_first_names: true,
@@ -3019,8 +3066,9 @@ fn the_name_order_moves_no_card() {
 #[test]
 fn every_first_name_is_shown_without_being_cut() {
     const NAMES: &str = "Odon Jakez Loeiz Gwenaël Tugdual Maëlig";
+    const TYPED: &str = "Odon, Jakez, Loeiz, Gwenaël, Tugdual, Maëlig";
     let mut fixture = Fixture::new();
-    edit_elsewhere(&mut fixture, 2, Change::FirstNames(NAMES.into()));
+    edit_elsewhere(&mut fixture, 2, Change::FirstNames(TYPED.into()));
     let outside = fixture.document.new_person_id();
     fixture.apply(&[Operation::InsertPerson(Person {
         first_names: NAMES.split(' ').map(str::to_owned).collect(),
@@ -3072,7 +3120,7 @@ fn every_first_name_is_shown_without_being_cut() {
     // A shorter name gives the usual card back.
     edit_elsewhere(&mut fixture, 2, Change::FirstNames("Odon".into()));
     assert_eq!(height(&fixture, 2), metrics::CARD_HEIGHT);
-    edit_elsewhere(&mut fixture, 2, Change::FirstNames(NAMES.into()));
+    edit_elsewhere(&mut fixture, 2, Change::FirstNames(TYPED.into()));
     assert_eq!(height(&fixture, 2), tall);
     // The outside persons' cards grow too, and their row with them.
     let _ = fixture

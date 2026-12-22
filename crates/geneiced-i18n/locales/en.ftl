@@ -92,7 +92,7 @@ change-root-hide-list = Hide the list
 ## Persons
 
 person-first-names = First names
-person-first-names-placeholder = Separated by spaces
+person-first-names-placeholder = Separated by commas
 person-last-name = Last name (birth name)
 person-sex = Sex
 person-married-name = Married name
@@ -608,6 +608,9 @@ card-death = d. { $date }
 full-card-professions = Professions
 full-card-professions-placeholder = Separated by commas
 full-card-parents = Parents
+full-card-replace = Replace
+full-card-replace-parent = Replace this parent, for this person only
+full-card-remove-parent = Remove this parent, for this person only
 full-card-partners = { $count ->
     [one] Partner
    *[other] Partners
@@ -755,6 +758,7 @@ delete-kept = Persons still linked to the root person in another way are kept. Y
 delete-confirm = Delete
 edit-error-both-parents = This person already has two parents.
 edit-error-already-parent = This person is already a parent of the child.
+edit-error-not-parent = This person is no longer a parent of the child.
 edit-error-same-parent = The two parents must be different persons.
 edit-error-cycle = A person can never be their own ancestor.
 edit-error-unique-event = This person already has an event of type “{ $event }”.
@@ -907,6 +911,8 @@ tree-unavailable-unreadable = the file cannot be read
 
 command-rename-tree = tree rename
 command-add-parent = parent addition
+command-remove-parent = parent removal
+command-replace-parent = parent replacement
 command-add-child = child addition
 command-add-outside-person = outside person addition
 command-add-spouse = spouse addition

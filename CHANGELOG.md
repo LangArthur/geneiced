@@ -71,6 +71,13 @@ an icon.
   them; their Close and Cancel buttons are gone. The form of a new person
   closes with its × or Escape only, so that a stray click does not lose what
   was typed.
+- **Parents**: the full card lists each parent with Replace, which opens a
+  search of the person taking their place, and ×, which removes them. Only
+  that person changes: their brothers and sisters keep their parents.
+- **First names** can now be seperated by a comma.
+- **Professions** are always saved in lowercase.
+- **Dates**: the qualifier of a date (about, before, after, between) can be
+  chosen before the date is typed, instead of going back to "exact".
 
 ## 0.2.0
 

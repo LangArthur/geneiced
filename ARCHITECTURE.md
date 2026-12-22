@@ -47,7 +47,7 @@ Every v1 page exists, and the Heredis import is done. Not done yet:
 
 - Last name (birth name), first names (ordered), married name, nicknames: all may be empty.
 - Sex: male, female or unknown.
-- Professions: typed in one field separated by commas, stored in one column joined with ", ".
+- Professions.
 - Nobility: whether the person is noble, and then their title of nobility.
 - Profile picture, notes. Birth, baptism, death and other facts are [events](#events).
 
@@ -59,6 +59,7 @@ Every v1 page exists, and the Heredis import is done. Not done yet:
 - Membership: who is in the family tree is computed from the links to the root person (`membership.rs`), never stored. Giving an outside person a parent or a child in the family tree makes them join it. Marriages do not count.
 - Partners: the other parents of a person's children and the partners of their marriages. A spouse without a common child stays an outside person unless other links connect them.
 - Divorces are custom events.
+- Removing or replacing a parent changes only that person: they leave their family for the family of their remaining or new parents (the couple's family when it exists, else a new one); their full siblings keep their parents.
 - Cycles (a person their own ancestor) are refused, never only warned about.
 - Invariants checked by `FamilyTree`: references exist, no cycles, two distinct parents at most per family, events hold the persons their type allows, other persons listed once and not among the event's persons, the root person and anyone still referenced by an event or an import warning cannot be removed, a family can only be removed without children. Identifiers are allocated by the tree and never reused in a session, so undo restores records under the same identifiers.
 
@@ -194,6 +195,7 @@ Two views, the tree view and the fan chart, chosen with icon buttons.
 ## Full card
 
 - Shows and edits every piece of information of a person: names, sex, professions, nobility, picture, events with their other persons, notes, relatives. Each saved field is one undoable action.
+- Each parent can be replaced by an existing person chosen in a search, or removed (see [Relationships](#relationships)).
 - Events are listed as a life: birth, the other events by date (undated last), death, events after the death.
 - A marriage's partner can be any person, or a new one created with it (one action).
 

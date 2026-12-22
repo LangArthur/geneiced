@@ -43,7 +43,7 @@ fn name_fields_are_parsed_and_normalised() {
     let applied = edit(
         &mut document,
         1,
-        Change::FirstNames("  Aube   Line ".into()),
+        Change::FirstNames("  Aube ,  Marie Line , ".into()),
     )
     .unwrap();
     assert_eq!(applied.kind, CommandKind::EditPerson);
@@ -54,11 +54,18 @@ fn name_fields_are_parsed_and_normalised() {
     );
     edit(&mut document, 1, Change::MarriedName("  ".into()));
     let person = document.tree().person(id(1)).unwrap();
-    assert_eq!(person.first_names, ["Aube", "Line"]);
+    assert_eq!(person.first_names, ["Aube", "Marie Line"]);
     assert_eq!(person.nicknames, ["La Petite", "Lili"]);
     assert_eq!(person.married_name, None);
     // Typing the same value again changes nothing.
-    assert!(edit(&mut document, 1, Change::FirstNames("Aube Line".into())).is_none());
+    assert!(
+        edit(
+            &mut document,
+            1,
+            Change::FirstNames("Aube, Marie Line".into())
+        )
+        .is_none()
+    );
     assert_eq!(
         document.history().next_undo().map(|c| c.kind),
         Some(CommandKind::EditPerson)

@@ -112,7 +112,7 @@ fn a_created_tree_reopens_identically() {
     let root = opened.tree.person(opened.tree.root()).unwrap().clone();
     assert_eq!(root.first_names, ["Zéphyrine", "Aube"]);
     assert_eq!(root.title(), Some("Comtesse de Brumeval"));
-    assert_eq!(root.professions, ["Weaver", "Miller"]);
+    assert_eq!(root.professions, ["weaver", "miller"]);
     assert!(opened.pictures_dir.is_dir());
     let id = opened.id.clone();
     let tree = opened.tree.clone();

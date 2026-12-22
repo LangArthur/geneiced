@@ -38,6 +38,8 @@ pub enum EditError {
     BothParentsKnown,
     #[error("this person is already a parent of the child")]
     AlreadyParent,
+    #[error("this person is not a parent of the child")]
+    NotParent,
     #[error("the two parents are the same person")]
     SameParent,
     #[error("a person can never be their own ancestor")]
@@ -102,7 +104,7 @@ pub enum KindInput {
 /// One change made by the user. Text fields hold the text as typed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Change {
-    /// First names, separated by spaces.
+    /// First names, separated by commas: one of them may hold a space.
     FirstNames(String),
     LastName(String),
     MarriedName(String),
@@ -935,7 +937,7 @@ fn apply_change(
     let mut effect = ChangeEffect::default();
     match change {
         Change::FirstNames(text) => {
-            person.first_names = text.split_whitespace().map(str::to_owned).collect();
+            person.first_names = text.split(',').map(str::to_owned).collect();
         }
         Change::LastName(text) => person.last_name = text,
         Change::MarriedName(text) => person.married_name = Some(text),

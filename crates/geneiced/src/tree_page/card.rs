@@ -321,7 +321,6 @@ pub fn view<'a>(
     let full: Vec<PersonId> = full.into_iter().map(|sibling| sibling.person).collect();
     let half: Vec<PersonId> = half.into_iter().map(|sibling| sibling.person).collect();
     let groups = [
-        (l.text(msg::FULL_CARD_PARENTS), parents),
         (
             l.format(msg::FULL_CARD_SIBLINGS, &[("count", full.len().into())]),
             full,
@@ -345,7 +344,11 @@ pub fn view<'a>(
             children,
         ),
     ];
-    let mut relationships = Vec::new();
+    let mut relationships: Vec<Element<'a, Message>> = fields
+        .parents(&parents)
+        .map(|section| section.map(Message::Editor))
+        .into_iter()
+        .collect();
     for (title, persons) in groups {
         if let Some(section) = relatives(l, tree, title, &persons) {
             relationships.push(section);

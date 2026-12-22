@@ -93,7 +93,7 @@ fn merging_moves_children_parents_and_events() {
 
     assert!(tree.person(id(5)).is_none());
     let merged = tree.person(id(4)).unwrap();
-    assert_eq!(merged.professions, ["Baker"]);
+    assert_eq!(merged.professions, ["baker"]);
     assert_eq!(merged.married_name.as_deref(), Some("Unused"));
     assert_eq!(merged.notes, "From the census.");
     assert_eq!(merged.sex, Sex::Male);
@@ -271,7 +271,7 @@ fn the_root_person_keeps_their_record() {
     assert_eq!(tree.person_count(), 1);
     let root = tree.person(tree.root()).unwrap();
     assert_eq!(root.id, id(1));
-    assert_eq!(root.professions, ["Weaver"]);
+    assert_eq!(root.professions, ["weaver"]);
     assert_eq!(root.sex, Sex::Male);
 }
 

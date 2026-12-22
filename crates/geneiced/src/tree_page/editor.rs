@@ -11,7 +11,9 @@
 //! adding one. The partner of a marriage is shown the same way, a search
 //! choosing them when the marriage has none. The other persons of a baptism
 //! or a custom event can be linked to it, which shares it with them: they
-//! are then listed above the other persons, under "Shared with".
+//! are then listed above the other persons, under "Shared with". In the full
+//! card, each parent can be removed, or replaced by a person chosen in a
+//! search; the owner of the editor plans these changes.
 //!
 //! Until a field is saved, Ctrl+Z and Ctrl+Y undo and redo the steps typed
 //! in it (see [`crate::text_history`]); once it shows its saved text again,
@@ -26,8 +28,8 @@ use geneiced_core::search::fold;
 use geneiced_core::warnings::copies_of;
 use geneiced_core::{
     Ceremony, Change, CustomEventType, Date, Event, EventId, EventKind, EventPlace, EventRef,
-    FamilyTree, KindInput, LifeEntry, NameIndex, PersonDraft, PersonId, PersonRecord, Place,
-    PlaceId, PlaceInput, Sex,
+    FamilyTree, KindInput, LifeEntry, NameIndex, Parents, PersonDraft, PersonId, PersonRecord,
+    Place, PlaceId, PlaceInput, Sex,
 };
 use geneiced_i18n::{Localizer, MessageId, msg};
 use iced::widget::{
@@ -72,6 +74,8 @@ pub enum Field {
     Person(EventRef),
     /// The search choosing the partner of a marriage.
     Partner(EventId),
+    /// The search choosing the person replacing this parent.
+    Parent(PersonId),
 }
 
 impl Field {
@@ -99,13 +103,17 @@ impl Field {
             Field::NewType(Some(id)) => format!("type-{}", id.raw()),
             Field::Person(target) => format!("person-{}", event(target)),
             Field::Partner(id) => format!("partner-event-{}", id.raw()),
+            Field::Parent(id) => format!("parent-{}", id.raw()),
         }
     }
 
-    /// Whether the field is the search of a person (an other person or a
-    /// partner).
+    /// Whether the field is the search of a person (an other person, a
+    /// partner or a parent).
     fn is_person_search(self) -> bool {
-        matches!(self, Field::Person(_) | Field::Partner(_))
+        matches!(
+            self,
+            Field::Person(_) | Field::Partner(_) | Field::Parent(_)
+        )
     }
 
     /// Whether the field is typed from scratch and closes once it is left
@@ -185,6 +193,15 @@ pub enum EditorMessage {
     Unlink(EventId, PersonId),
     /// The "×" of a person the event is shared with.
     RemoveLinked(EventId, PersonId),
+    /// The button opening the search of the person replacing a parent.
+    OpenParentSearch(PersonId),
+    /// The person replacing the parent `old` was chosen in its search.
+    ReplaceParent {
+        old: PersonId,
+        new: PersonId,
+    },
+    /// The "×" of a parent.
+    RemoveParent(PersonId),
     /// The name of a person was clicked: the owner of the editor shows
     /// them.
     ShowPerson(PersonId),
@@ -291,6 +308,23 @@ impl<'a> Lookup<'a> {
         );
         found.truncate(MAX_PERSON_SUGGESTIONS);
         found
+    }
+
+    /// The persons matching `query` who can replace a parent of the record's
+    /// person: neither one of their parents, nor the person or one of their
+    /// descendants, who would become their own ancestor.
+    fn parents_for(&self, record: &PersonRecord, query: &str) -> Vec<PersonId> {
+        if query.trim().is_empty() {
+            return Vec::new();
+        }
+        let person = record.person.id;
+        let parents = self.tree.parents(person);
+        let descendants = self.tree.descendants_and_self(person);
+        self.names
+            .search_where(query, MAX_PERSON_SUGGESTIONS, |candidate| {
+                !parents.contains(candidate) && !descendants.contains(&candidate)
+            })
+            .persons
     }
 
     /// Whether the search of a partner ends with "New person…": not in a
@@ -506,20 +540,31 @@ impl Draft {
         }
     }
 
+    /// The input of a date still to be typed, `true` for the second one of
+    /// a range: the first one while it is empty, then the second one of a
+    /// range. `None` once every input of the date holds something.
+    fn missing_input(&self) -> Option<bool> {
+        if self.text.trim().is_empty() {
+            Some(false)
+        } else if self.mode.is_range() && self.end.trim().is_empty() {
+            Some(true)
+        } else {
+            None
+        }
+    }
+
     /// Changes the qualifier of a date, a step of its own.
     fn choose_mode(&mut self, mode: DateMode, now: Instant) {
         if mode == self.mode {
             return;
         }
         let start = self.line_caret();
-        // A range is completed in its second input.
+        // A range is completed in its second input, once its first one
+        // holds something.
+        let end = mode.is_range() && !self.text.trim().is_empty();
         let after = Caret::Line {
-            end: mode.is_range(),
-            index: text_history::grapheme_count(if mode.is_range() {
-                &self.end
-            } else {
-                &self.text
-            }),
+            end,
+            index: text_history::grapheme_count(if end { &self.end } else { &self.text }),
         };
         let before = (self.texts(), start);
         let edit = Edit {
@@ -567,6 +612,16 @@ pub struct EditorOutput {
     /// The event whose search of a person had its "New person…" entry
     /// chosen: its owner opens the form of the new person.
     pub new_associate: Option<EventRef>,
+    /// A parent to remove or replace, which the owner plans.
+    pub parent_change: Option<ParentChange>,
+}
+
+/// A change of the parents of the editor's person, for them only: their
+/// full siblings keep their parents.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ParentChange {
+    Remove(PersonId),
+    Replace { old: PersonId, new: PersonId },
 }
 
 impl EditorOutput {
@@ -648,6 +703,16 @@ impl Editor {
             Field::Date(target @ EventRef::Event(_)) => record.event(target).is_some(),
             _ => true,
         });
+    }
+
+    /// Closes the search replacing a parent who is no longer one of
+    /// `parents` (after an undo, for example).
+    pub fn refresh_parents(&mut self, parents: &Parents) {
+        if let Some(Field::Parent(parent)) = self.person_search
+            && !parents.contains(parent)
+        {
+            self.close_person_search();
+        }
     }
 
     /// Prepares the texts of the fields of several lines shown for `record`
@@ -831,6 +896,20 @@ impl Editor {
                     }
                 }
             }
+            EditorMessage::Submit(Field::Parent(old)) => {
+                // Enter chooses the highlighted person, and an empty search
+                // closes.
+                if let Some(draft) = self.draft_of(Field::Parent(old)) {
+                    let found = lookup.parents_for(record, &draft.text);
+                    let index = self.highlighted.min(found.len().saturating_sub(1));
+                    if let Some(new) = found.get(index) {
+                        output.parent_change = Some(ParentChange::Replace { old, new: *new });
+                        self.close_person_search();
+                    } else if draft.text.trim().is_empty() {
+                        self.close_person_search();
+                    }
+                }
+            }
             EditorMessage::Submit(field) => {
                 if self.editing() == Some(field) {
                     output.changes.extend(self.commit(record, lookup));
@@ -840,17 +919,17 @@ impl Editor {
                 let field = Field::Date(target);
                 self.switch_to(field, record, lookup, &mut output);
                 self.forget_rejected(field);
-                let waiting_for_end = if let Some(draft) = &mut self.draft {
+                let missing = self.draft.as_mut().and_then(|draft| {
                     draft.choose_mode(mode, now);
-                    mode.is_range() && draft.end.trim().is_empty() && !draft.text.trim().is_empty()
-                } else {
-                    false
-                };
-                if waiting_for_end {
-                    // The end of the range is typed next.
-                    output.focus = Some(field.end_id());
-                } else {
-                    output.changes.extend(self.commit(record, lookup));
+                    draft.missing_input()
+                });
+                match missing {
+                    // Saving now would give an unknown date and lose the
+                    // qualifier: it waits for the date to be typed.
+                    Some(end) => {
+                        output.focus = Some(if end { field.end_id() } else { field.id() });
+                    }
+                    None => output.changes.extend(self.commit(record, lookup)),
                 }
             }
             EditorMessage::Sex(sex) => {
@@ -946,6 +1025,22 @@ impl Editor {
             EditorMessage::RemoveLinked(id, person) => {
                 output.changes.extend(self.commit(record, lookup));
                 output.changes.push(Change::RemoveLinked(id, person));
+            }
+            EditorMessage::OpenParentSearch(old) => {
+                self.open_person_search(Field::Parent(old), record, lookup, &mut output);
+            }
+            EditorMessage::ReplaceParent { old, new } => {
+                let field = Field::Parent(old);
+                if self.editing() != Some(field) {
+                    output.changes.extend(self.commit(record, lookup));
+                }
+                self.close_search_of(field);
+                output.parent_change = Some(ParentChange::Replace { old, new });
+            }
+            EditorMessage::RemoveParent(old) => {
+                output.changes.extend(self.commit(record, lookup));
+                self.close_search_of(Field::Parent(old));
+                output.parent_change = Some(ParentChange::Remove(old));
             }
             // Handled by the owner of the editor.
             EditorMessage::ShowPerson(_) => {}
@@ -1227,7 +1322,7 @@ impl Editor {
                 Change::Place(target, input)
             }
             // A search left unfinished chooses nobody, and closes.
-            Field::Person(_) | Field::Partner(_) => {
+            Field::Person(_) | Field::Partner(_) | Field::Parent(_) => {
                 if self.person_search == Some(draft.field) {
                     self.person_search = None;
                 }
@@ -1272,6 +1367,7 @@ fn suggestion_count(draft: &Draft, record: &PersonRecord, lookup: Lookup<'_>) ->
         Field::Place(_) => suggestions(&lookup.places(), &draft.text).len(),
         Field::Person(target) => lookup.person_entries(record, target, &draft.text),
         Field::Partner(id) => lookup.partner_entries(record, id, &draft.text),
+        Field::Parent(_) => lookup.parents_for(record, &draft.text).len(),
         _ => 0,
     }
 }
@@ -1324,7 +1420,7 @@ fn saved_text(record: &PersonRecord, field: Field) -> String {
 fn shown_text(record: &PersonRecord, lookup: Lookup<'_>, field: Field) -> String {
     let person = &record.person;
     match field {
-        Field::FirstNames => person.first_names.join(" "),
+        Field::FirstNames => person.first_names.join(", "),
         Field::LastName => person.last_name.clone(),
         Field::MarriedName => person.married_name.clone().unwrap_or_default(),
         Field::Nicknames => person.nicknames.join(", "),
@@ -1338,7 +1434,9 @@ fn shown_text(record: &PersonRecord, lookup: Lookup<'_>, field: Field) -> String
             .unwrap_or_default(),
         Field::Notes | Field::Description(_) | Field::Source(_) => saved_text(record, field),
         // Typed from scratch.
-        Field::NewType(_) | Field::Person(_) | Field::Partner(_) => String::new(),
+        Field::NewType(_) | Field::Person(_) | Field::Partner(_) | Field::Parent(_) => {
+            String::new()
+        }
     }
 }
 
@@ -2000,6 +2098,66 @@ impl<'a> Fields<'a> {
         content.into()
     }
 
+    /// The parents of the person, each a link with a button opening the
+    /// search of the person replacing them and a "×" removing them, for the
+    /// person only. Nothing when no parent is known.
+    pub fn parents(&self, parents: &[PersonId]) -> Option<Element<'a, EditorMessage>> {
+        if parents.is_empty() {
+            return None;
+        }
+        let l = self.l;
+        let mut content = column![heading(l.text(msg::FULL_CARD_PARENTS))].spacing(4);
+        for &parent in parents {
+            let replace = self.row_button(
+                text(l.text(msg::FULL_CARD_REPLACE)).size(13),
+                [1, 4],
+                EditorMessage::OpenParentSearch(parent),
+                msg::FULL_CARD_REPLACE_PARENT,
+            );
+            let remove = self.remove_button(
+                EditorMessage::RemoveParent(parent),
+                msg::FULL_CARD_REMOVE_PARENT,
+            );
+            content = content.push(self.person_row(parent, vec![replace, remove]));
+            if self.editor.person_search == Some(Field::Parent(parent)) {
+                content = content.push(self.parent_search(parent));
+            }
+        }
+        Some(content.into())
+    }
+
+    /// The search of the person replacing `parent`, with its matches.
+    fn parent_search(&self, parent: PersonId) -> Element<'a, EditorMessage> {
+        let field = Field::Parent(parent);
+        let mut content =
+            column![self.input(field, self.l.text(msg::EVENT_PERSON_SEARCH_PLACEHOLDER))]
+                .spacing(2);
+        let query = self
+            .draft_for(field)
+            .map_or("", |draft| draft.text.as_str());
+        let found = self.lookup.parents_for(self.record, query);
+        if !found.is_empty() {
+            let highlighted = self.editor.highlighted;
+            let entries = found.iter().enumerate().fold(
+                Column::new().spacing(1),
+                |entries, (index, person)| {
+                    entries.push(
+                        button(text(self.name(*person)).size(13))
+                            .width(Length::Fill)
+                            .padding([3, 8])
+                            .style(theme::list_entry(index == highlighted))
+                            .on_press(EditorMessage::ReplaceParent {
+                                old: parent,
+                                new: *person,
+                            }),
+                    )
+                },
+            );
+            content = content.push(suggestion_list(field, entries));
+        }
+        content.into()
+    }
+
     /// Whether a marriage was civil or religious.
     fn ceremony(&self, event: &Event) -> Element<'a, EditorMessage> {
         let l = self.l;
@@ -2253,6 +2411,34 @@ mod tests {
     }
 
     #[test]
+    fn first_names_are_shown_separated_by_commas() {
+        let tree = FamilyTree::new("Test", Person::new(PersonId::from_raw(1)));
+        let names = NameIndex::new(&tree);
+        let lookup = Lookup {
+            tree: &tree,
+            draft: None,
+            names: &names,
+        };
+        let mut record = record();
+        record.person.first_names = vec!["Jean".into(), "Marie Anne".into()];
+        assert_eq!(
+            shown_text(&record, lookup, Field::FirstNames),
+            "Jean, Marie Anne"
+        );
+        let mut editor = Editor::new(&record);
+        editor.update(
+            EditorMessage::Input(Field::FirstNames, "Jean, Marie Anne, Odile".into()),
+            &record,
+            lookup,
+        );
+        let output = editor.update(EditorMessage::Submit(Field::FirstNames), &record, lookup);
+        assert_eq!(
+            output.changes,
+            [Change::FirstNames("Jean, Marie Anne, Odile".into())]
+        );
+    }
+
+    #[test]
     fn invalid_dates_stay_in_their_field() {
         let tree = FamilyTree::new("Test", Person::new(PersonId::from_raw(1)));
         let names = NameIndex::new(&tree);
@@ -2306,6 +2492,72 @@ mod tests {
         assert_eq!((change, errors), (None, vec![DateInputError::Format]));
         assert_eq!(editor.editing(), None);
         assert!(!editor.has_rejected_dates());
+    }
+
+    #[test]
+    fn a_qualifier_chosen_before_the_date_waits_for_it() {
+        let tree = FamilyTree::new("Test", Person::new(PersonId::from_raw(1)));
+        let names = NameIndex::new(&tree);
+        let lookup = Lookup {
+            tree: &tree,
+            draft: None,
+            names: &names,
+        };
+        let record = record();
+        let mut editor = Editor::new(&record);
+        let birth = Field::Date(EventRef::Birth);
+        let output = editor.update(
+            EditorMessage::Mode(EventRef::Birth, DateMode::About),
+            &record,
+            lookup,
+        );
+        assert!(output.changes.is_empty());
+        assert_eq!(output.focus, Some(birth.id()));
+        assert_eq!(
+            editor.draft_of(birth).map(|draft| draft.mode),
+            Some(DateMode::About)
+        );
+        editor.update(EditorMessage::Input(birth, "1850".into()), &record, lookup);
+        let output = editor.update(EditorMessage::Submit(birth), &record, lookup);
+        assert_eq!(
+            output.changes,
+            [Change::Date(EventRef::Birth, "ABT 1850".parse().unwrap())]
+        );
+
+        // A range starts with its first date, then waits for its second.
+        let death = Field::Date(EventRef::Death);
+        let output = editor.update(
+            EditorMessage::Mode(EventRef::Death, DateMode::Between),
+            &record,
+            lookup,
+        );
+        assert!(output.changes.is_empty());
+        assert_eq!(output.focus, Some(death.id()));
+        editor.update(EditorMessage::Input(death, "1900".into()), &record, lookup);
+        let output = editor.update(
+            EditorMessage::RangeEnd(EventRef::Death, "1910".into()),
+            &record,
+            lookup,
+        );
+        assert!(output.changes.is_empty());
+        let output = editor.update(EditorMessage::Submit(death), &record, lookup);
+        assert_eq!(
+            output.changes,
+            [Change::Date(
+                EventRef::Death,
+                "BET 1900 AND 1910".parse().unwrap()
+            )]
+        );
+
+        // Left without a date, nothing is recorded.
+        editor.update(
+            EditorMessage::Mode(EventRef::Birth, DateMode::Before),
+            &record,
+            lookup,
+        );
+        let (change, errors) = editor.finish(&record, lookup);
+        assert_eq!(change, Some(Change::Date(EventRef::Birth, Date::Unknown)));
+        assert!(errors.is_empty());
     }
 
     #[test]

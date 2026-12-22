@@ -92,7 +92,7 @@ open-tree-unavailable = Impossible à ouvrir : { $reason }
 ## Persons
 
 person-first-names = Prénoms
-person-first-names-placeholder = Séparés par des espaces
+person-first-names-placeholder = Séparés par des virgules
 person-last-name = Nom (nom de naissance)
 person-sex = Sexe
 person-married-name = Nom d’usage
@@ -634,6 +634,9 @@ card-death = † { $date }
 full-card-professions = Professions
 full-card-professions-placeholder = Séparées par des virgules
 full-card-parents = Parents
+full-card-replace = Remplacer
+full-card-replace-parent = Remplacer ce parent, pour cette personne seulement
+full-card-remove-parent = Retirer ce parent, pour cette personne seulement
 full-card-partners = { $count ->
     [one] Conjoint
    *[other] Conjoints
@@ -781,6 +784,7 @@ delete-kept = Les personnes encore reliées autrement à la personne racine sont
 delete-confirm = Supprimer
 edit-error-both-parents = Cette personne a déjà deux parents.
 edit-error-already-parent = Cette personne est déjà un parent de l’enfant.
+edit-error-not-parent = Cette personne n’est plus un parent de l’enfant.
 edit-error-same-parent = Les deux parents doivent être des personnes différentes.
 edit-error-cycle = Une personne ne peut jamais être son propre ancêtre.
 edit-error-unique-event = Cette personne a déjà un événement « { $event } ».
@@ -933,6 +937,8 @@ tree-unavailable-unreadable = le fichier ne peut pas être lu
 
 command-rename-tree = renommage de l’arbre
 command-add-parent = ajout d’un parent
+command-remove-parent = retrait d’un parent
+command-replace-parent = remplacement d’un parent
 command-add-child = ajout d’un enfant
 command-add-outside-person = ajout d’une personne extérieure
 command-add-spouse = ajout d’un conjoint
