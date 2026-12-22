@@ -176,7 +176,8 @@ pub enum Message {
         anchor: Vector,
     },
     Hover(Option<NodeId>),
-    /// Click on a card: its full card opens without the hover delay.
+    /// Click on a card: its full card opens without the hover delay and
+    /// stays open until a click outside it.
     OpenCard(NodeId),
     /// Double-click on a card: the person becomes the selected person, along
     /// the line of that card.
@@ -222,7 +223,7 @@ pub enum Message {
     /// The card of the outside persons gallery under the pointer.
     HoverOutside(Option<PersonId>),
     /// Click on the card of an outside person: their full card opens
-    /// without the hover delay.
+    /// without the hover delay and stays open until a click outside it.
     OpenOutside(PersonId),
     /// A link to an outside person: their full card opens and stays, their
     /// card scrolled into view.
@@ -365,8 +366,8 @@ struct FullCard {
     pointer_inside: bool,
     /// When the pointer left both the full card and its summary card.
     left_at: Option<Instant>,
-    /// The user started editing: the card stays open until Escape or a
-    /// click outside it.
+    /// The card was opened by a click, or the user started editing: it
+    /// stays open until Escape or a click outside it.
     pinned: bool,
 }
 
@@ -1837,6 +1838,7 @@ impl TreeView {
     }
 
     /// Opens the full card of `anchor` at once (a click), unless it is open.
+    /// Either way it stays open until a click outside it.
     fn open_card(
         &mut self,
         anchor: Anchor,
@@ -1845,11 +1847,19 @@ impl TreeView {
         outcome: &mut Outcome,
         now: Instant,
     ) {
-        let open = self.card.as_ref().map(|card| card.anchor);
-        if !self.has_dialog() && open != Some(anchor) {
+        if self.has_dialog() {
+            return;
+        }
+        if self.card.as_ref().map(|card| card.anchor) != Some(anchor) {
             self.close_card(document, localizer, outcome);
             self.dismissed = None;
             self.show_card(anchor, document.tree(), now);
+        }
+        if let Some(card) = &mut self.card
+            && card.anchor == anchor
+        {
+            card.pinned = true;
+            card.left_at = None;
         }
     }
 

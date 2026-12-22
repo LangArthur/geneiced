@@ -1653,8 +1653,7 @@ fn clicking_a_card_opens_its_full_card_at_once() {
     fixture.send(Message::Hover(Some(node)));
     fixture.send(Message::OpenCard(node));
     assert_eq!(fixture.view.card.as_ref().unwrap().person, id(2));
-    // Like a hovered card, it closes once the pointer leaves it.
-    assert!(!fixture.view.card.as_ref().unwrap().pinned);
+    assert!(fixture.view.card.as_ref().unwrap().pinned);
 
     // A card closed with Escape opens again on a click.
     assert!(fixture.escape());
@@ -1667,6 +1666,46 @@ fn clicking_a_card_opens_its_full_card_at_once() {
     fixture.send(Message::AddParent(id(3)));
     fixture.send(Message::OpenCard(node));
     assert!(fixture.view.card.is_none());
+}
+
+#[test]
+fn a_card_opened_by_a_click_stays_until_a_click_outside_it() {
+    let mut fixture = Fixture::new();
+    let node = fixture.node_of(2);
+    fixture.send(Message::Hover(Some(node)));
+    fixture.send(Message::OpenCard(node));
+
+    // The pointer leaves it, rests on another card, the view zooms: it stays.
+    fixture.send(Message::Hover(None));
+    fixture.send(Message::HoverTick(Instant::now() + CLOSE_DELAY * 2));
+    let other = fixture.node_of(3);
+    fixture.send(Message::Hover(Some(other)));
+    let since = fixture.view.hovered_since.unwrap();
+    fixture.send(Message::HoverTick(since + HOVER_DELAY * 2));
+    fixture.send(Message::Zoom {
+        factor: 1.2,
+        anchor: Vector::new(0.0, 0.0),
+    });
+    assert_eq!(fixture.view.card.as_ref().unwrap().person, id(2));
+
+    // A click on another card opens that one instead, staying as well.
+    fixture.send(Message::Pressed);
+    fixture.send(Message::OpenCard(other));
+    let card = fixture.view.card.as_ref().unwrap();
+    assert_eq!((card.person, card.pinned), (id(3), true));
+
+    // A click on the background closes it.
+    fixture.send(Message::Pressed);
+    assert!(fixture.view.card.is_none());
+
+    // A card opened by hovering stays once clicked.
+    fixture.open_card(2);
+    assert!(!fixture.view.card.as_ref().unwrap().pinned);
+    fixture.send(Message::OpenCard(node));
+    fixture.send(Message::Hover(None));
+    fixture.send(Message::HoverTick(Instant::now() + CLOSE_DELAY * 2));
+    let card = fixture.view.card.as_ref().unwrap();
+    assert_eq!((card.person, card.pinned), (id(2), true));
 }
 
 #[test]
@@ -1694,7 +1733,8 @@ fn a_click_on_a_fan_cell_opens_its_card_but_a_drag_does_not() {
     };
     assert_eq!(clicked, node);
     fixture.send(Message::OpenCard(clicked));
-    assert_eq!(fixture.view.card.as_ref().unwrap().person, id(2));
+    let card = fixture.view.card.as_ref().unwrap();
+    assert_eq!((card.person, card.pinned), (id(2), true));
 
     let mut state = fan::FanCanvasState::default();
     fixture.fan_event(&mut state, LEFT_PRESS, position);
@@ -2813,7 +2853,8 @@ fn outside_persons_open_their_full_card_like_the_tree() {
     fixture.send(Message::Pressed);
     fixture.send(Message::HoverOutside(Some(mael)));
     fixture.send(Message::OpenOutside(mael));
-    assert_eq!(fixture.view.card.as_ref().unwrap().person, mael);
+    let card = fixture.view.card.as_ref().unwrap();
+    assert_eq!((card.person, card.pinned), (mael, true));
     // Closed with Escape, it does not open again while hovered.
     assert!(fixture.escape());
     let since = fixture.view.hovered_since.unwrap();
