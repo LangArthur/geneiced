@@ -230,7 +230,7 @@ Two views, the tree view and the fan chart, chosen with icon buttons.
 
 - Computed on the persons of the family tree; outside persons are only counted.
 - Figures:
-  - overview and data quality: persons by sex, events by type, places, custom types, generations, earliest and latest dates; shares with a birth date, death date, place, source; data warnings and suspected duplicates;
+  - overview and data quality: persons by sex, events by type, places, custom types, generations, earliest and latest dates; shares with a birth date, with a death date, ticked as alive, with a place, with a source; data warnings and suspected duplicates;
   - ancestors by generation: known out of 2^n, completeness, distinct persons, pedigree collapse;
   - life: average lifespan, age at first child and at first marriage, by sex and by century of birth; the longest lives;
   - top 10 last names, first names, birth places, death places and professions;

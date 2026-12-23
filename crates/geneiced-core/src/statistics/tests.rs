@@ -173,12 +173,41 @@ fn data_quality_counts_persons() {
         Quality {
             with_birth_date: 6,
             with_death_date: 3,
+            alive: 3,
             with_place: 3,
             with_source: 1,
             with_warnings: 1,
             suspected_duplicates: 2,
         }
     );
+}
+
+#[test]
+fn deaths_dated_and_persons_alive_make_up_a_finished_tree() {
+    let shares = |tree: &FamilyTree| {
+        let Statistics {
+            overview, quality, ..
+        } = statistics(tree);
+        (quality.with_death_date + quality.alive, overview.persons)
+    };
+    let mut tree = family();
+    assert_eq!(shares(&tree), (6, 6));
+
+    // Neither alive nor dead, then dead without a date: still to complete.
+    let old = tree.person(id(1)).unwrap().clone();
+    let new = Person {
+        alive: false,
+        ..old.clone()
+    };
+    tree.apply(&Operation::UpdatePerson { old, new }).unwrap();
+    assert_eq!(shares(&tree), (5, 6));
+    let death = Event::new(
+        tree.new_event_id(),
+        EventKind::Death,
+        Participants::single(id(1)),
+    );
+    tree.apply(&Operation::InsertEvent(death)).unwrap();
+    assert_eq!(shares(&tree), (5, 6));
 }
 
 #[test]

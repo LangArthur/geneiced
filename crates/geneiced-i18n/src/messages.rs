@@ -202,6 +202,7 @@ pub mod msg {
         STATS_QUALITY => "stats-quality",
         STATS_WITH_BIRTH_DATE => "stats-with-birth-date",
         STATS_WITH_DEATH_DATE => "stats-with-death-date",
+        STATS_ALIVE => "stats-alive",
         STATS_WITH_PLACE => "stats-with-place",
         STATS_WITH_SOURCE => "stats-with-source",
         STATS_WITH_WARNINGS => "stats-with-warnings",

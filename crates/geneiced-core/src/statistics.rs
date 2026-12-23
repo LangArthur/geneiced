@@ -215,6 +215,10 @@ impl Overview {
 pub struct Quality {
     pub with_birth_date: usize,
     pub with_death_date: usize,
+    /// Persons marked as alive, never counted in
+    /// [`with_death_date`](Self::with_death_date): both make up the whole
+    /// tree once nobody's death is left to date.
+    pub alive: usize,
     /// Persons with a place on at least one of their events.
     pub with_place: usize,
     /// Persons with a source on at least one of their events.
@@ -232,6 +236,7 @@ impl Quality {
         let mut quality = Self {
             with_birth_date: 0,
             with_death_date: 0,
+            alive: 0,
             with_place: 0,
             with_source: 0,
             with_warnings: WarningIndex::new(tree, checks).len(),
@@ -243,6 +248,7 @@ impl Quality {
             let events = tree.events_of(id);
             quality.with_birth_date += usize::from(dated(id, EventKind::Birth));
             quality.with_death_date += usize::from(dated(id, EventKind::Death));
+            quality.alive += usize::from(person.alive);
             quality.with_place += usize::from(events.iter().any(|event| event.place.is_some()));
             quality.with_source +=
                 usize::from(events.iter().any(|event| !event.source.trim().is_empty()));

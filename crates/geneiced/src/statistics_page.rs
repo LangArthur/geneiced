@@ -276,6 +276,7 @@ fn quality<'a>(statistics: &Statistics, l: &Localizer) -> Element<'a, Message> {
     let rows = [
         (msg::STATS_WITH_BIRTH_DATE, quality.with_birth_date),
         (msg::STATS_WITH_DEATH_DATE, quality.with_death_date),
+        (msg::STATS_ALIVE, quality.alive),
         (msg::STATS_WITH_PLACE, quality.with_place),
         (msg::STATS_WITH_SOURCE, quality.with_source),
         (msg::STATS_WITH_WARNINGS, quality.with_warnings),
@@ -1018,8 +1019,9 @@ mod tests {
                 .find(label)
                 .is_ok()
         };
+        assert!(shows(&page, "With a death date") && shows(&page, "Alive"));
         assert!(shows(&page, "Incomplete cards"));
-        assert!(shows(&page, "Without a death date"));
+        assert!(shows(&page, "Without a death date or “Is alive”"));
         let complete = page.statistics().unwrap().overview.persons - total;
         assert!(shows(&page, &complete.to_string()));
         assert!(shows(&page, "complete cards"));
@@ -1067,6 +1069,7 @@ mod tests {
         page.refresh(&document, WarningChecks::on(0), strict);
         assert_eq!(page.statistics().unwrap().incomplete.checks, strict);
         assert!(shows(&page, "Without an exact birth date"));
+        assert!(shows(&page, "Without an exact death date or “Is alive”"));
         assert!(shows(&page, "With a marriage not exactly dated"));
         assert!(!shows(&page, "Without a birth date"));
     }
