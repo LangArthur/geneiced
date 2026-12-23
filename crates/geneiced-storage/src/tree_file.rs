@@ -427,8 +427,8 @@ fn expect_one(rows: usize, what: &str) -> Result<()> {
 fn insert_person(tx: &Transaction<'_>, person: &Person) -> Result<()> {
     tx.execute(
         "INSERT INTO person
-             (id, last_name, married_name, sex, profession, picture, notes, noble_title)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+             (id, last_name, married_name, sex, profession, picture, notes, noble_title, alive)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
         params![
             person.id.raw(),
             person.last_name,
@@ -438,6 +438,7 @@ fn insert_person(tx: &Transaction<'_>, person: &Person) -> Result<()> {
             person.picture.as_ref().map(PictureFile::as_str),
             person.notes,
             person.noble_title,
+            person.alive,
         ],
     )?;
     insert_names(tx, person)
@@ -447,7 +448,7 @@ fn update_person(tx: &Transaction<'_>, person: &Person) -> Result<()> {
     expect_one(
         tx.execute(
             "UPDATE person SET last_name = ?2, married_name = ?3, sex = ?4, profession = ?5,
-                    picture = ?6, notes = ?7, noble_title = ?8
+                    picture = ?6, notes = ?7, noble_title = ?8, alive = ?9
              WHERE id = ?1",
             params![
                 person.id.raw(),
@@ -458,6 +459,7 @@ fn update_person(tx: &Transaction<'_>, person: &Person) -> Result<()> {
                 person.picture.as_ref().map(PictureFile::as_str),
                 person.notes,
                 person.noble_title,
+                person.alive,
             ],
         )?,
         "update person",
@@ -737,7 +739,7 @@ fn load_import_warnings(connection: &Connection) -> Result<Vec<ImportWarning>> {
 fn load_persons(connection: &Connection) -> Result<Vec<Person>> {
     let mut persons = HashMap::new();
     let mut statement = connection.prepare(
-        "SELECT id, last_name, married_name, sex, profession, picture, notes, noble_title
+        "SELECT id, last_name, married_name, sex, profession, picture, notes, noble_title, alive
          FROM person",
     )?;
     let mut rows = statement.query([])?;
@@ -759,6 +761,7 @@ fn load_persons(connection: &Connection) -> Result<Vec<Person>> {
                 picture,
                 notes: row.get(6)?,
                 noble_title: row.get(7)?,
+                alive: row.get(8)?,
                 ..Person::new(id)
             },
         );

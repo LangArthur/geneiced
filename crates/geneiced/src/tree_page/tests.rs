@@ -53,6 +53,8 @@ fn tree() -> FamilyTree {
     tree
 }
 
+const TODAY: i64 = 20_810;
+
 fn id(raw: i64) -> PersonId {
     PersonId::from_raw(raw)
 }
@@ -79,7 +81,7 @@ impl Fixture {
             document.tree(),
             TreeViewSettings::default(),
             dir.path().to_owned(),
-            WarningChecks::default(),
+            WarningChecks::on(TODAY),
             CompletenessChecks::default(),
             CardDisplay::default(),
         );
@@ -903,7 +905,7 @@ fn a_field_is_saved_when_it_loses_the_focus() {
     assert_eq!(outcome.applied.len(), 1);
     assert_eq!(
         fixture.tree().person(id(2)).unwrap().professions,
-        ["Miller"]
+        ["miller"]
     );
 }
 
@@ -970,7 +972,7 @@ fn an_impossible_date_is_told_while_typed_and_kept_until_corrected() {
     let outcome = fixture.send(Message::Pressed);
     assert!(fixture.view.card.is_none());
     assert_eq!(outcome.applied.len(), 1);
-    assert_eq!(fixture.tree().person(id(2)).unwrap().professions, ["Baker"]);
+    assert_eq!(fixture.tree().person(id(2)).unwrap().professions, ["baker"]);
     assert_eq!(
         outcome.notices,
         [Notice::Error(
@@ -1105,7 +1107,7 @@ fn parents_too_old_or_dead_before_the_birth_are_flagged() {
     fixture.open_card(1);
     assert!(shows(
         &fixture,
-        "Their parent Odon Valbrume was older than 80 at their birth."
+        "Their parent Odon Valbrume was older than 75 at their birth."
     ));
     assert!(shows(
         &fixture,
@@ -1115,13 +1117,13 @@ fn parents_too_old_or_dead_before_the_birth_are_flagged() {
     fixture.open_card(2);
     assert!(shows(
         &fixture,
-        "Older than 80 at the birth of their child Aube Valbrume."
+        "Older than 75 at the birth of their child Aube Valbrume."
     ));
 
     // Older parents allowed by the settings: Odon is no longer flagged.
     let mut checks = WarningChecks {
-        ages: ParentAges::new(10, 95).unwrap(),
-        ..WarningChecks::default()
+        ages: ParentAges::new(14, 95).unwrap(),
+        ..WarningChecks::on(TODAY)
     };
     fixture
         .view
@@ -1129,7 +1131,7 @@ fn parents_too_old_or_dead_before_the_birth_are_flagged() {
     assert!(!fixture.view.warnings.has_warnings(id(2)));
     assert!(!shows(
         &fixture,
-        "Older than 80 at the birth of their child Aube Valbrume."
+        "Older than 75 at the birth of their child Aube Valbrume."
     ));
     // Ilda's death still is, until that kind is turned off.
     assert!(fixture.view.warnings.has_warnings(id(1)));
@@ -1145,10 +1147,12 @@ fn complete_cards_are_marked() {
     let mut fixture = Fixture::new();
     // Names and sexes, but no dates: nobody is complete.
     assert!(!fixture.view.completeness.is_complete(id(1)));
-    // Aube, born recently, may still be alive: her card is complete.
+    // Aube misses a death date until she is ticked as alive.
     edit_elsewhere(&mut fixture, 1, born(1990));
+    assert!(!fixture.view.completeness.is_complete(id(1)));
+    edit_elsewhere(&mut fixture, 1, Change::Alive(true));
     assert!(fixture.view.completeness.is_complete(id(1)));
-    // Odon, born long ago, misses his death date until it is known.
+    // Odon misses his death date until it is known.
     edit_elsewhere(&mut fixture, 2, born(1850));
     assert!(!fixture.view.completeness.is_complete(id(2)));
     edit_elsewhere(
@@ -1171,6 +1175,7 @@ fn complete_cards_are_marked() {
 fn strict_completion_needs_exact_dates() {
     let mut fixture = Fixture::new();
     edit_elsewhere(&mut fixture, 1, born(1990));
+    edit_elsewhere(&mut fixture, 1, Change::Alive(true));
     assert!(fixture.view.completeness.is_complete(id(1)));
     let strict = CompletenessChecks { exact_dates: true };
     fixture
@@ -1258,6 +1263,116 @@ fn the_full_card_shows_editable_fields_warnings_and_suggestions() {
         &fixture,
         "Type the date as DD/MM/YYYY, MM/YYYY or YYYY."
     ));
+}
+
+#[test]
+fn a_person_is_ticked_as_alive_until_a_death_is_recorded() {
+    let mut fixture = Fixture::new();
+    let alive = |fixture: &Fixture| fixture.tree().person(id(1)).unwrap().alive;
+    fixture.open_card(1);
+    assert!(shows(&fixture, "Is alive"));
+    assert!(!alive(&fixture));
+    assert_eq!(death_line(&mut fixture, 1), "d. Unknown");
+
+    // Ticking keeps the fields of the death.
+    fixture.send(Message::Editor(EditorMessage::Alive(true)));
+    assert!(alive(&fixture));
+    assert!(shows(&fixture, "Is alive") && shows(&fixture, "Death"));
+    assert_eq!(death_line(&mut fixture, 1), "alive");
+
+    // A death date unticks and hides it.
+    edit_elsewhere(
+        &mut fixture,
+        1,
+        Change::Date(EventRef::Death, "2001".parse().unwrap()),
+    );
+    assert!(!alive(&fixture));
+    assert!(!shows(&fixture, "Is alive") && shows(&fixture, "Death"));
+    assert_eq!(death_line(&mut fixture, 1), "d. 2001");
+
+    // Undone, she is alive again.
+    let undone = fixture.document.undo().unwrap().unwrap();
+    fixture.view.tree_changed(
+        fixture.document.tree(),
+        &undone.operations,
+        &fixture.localizer,
+    );
+    assert!(alive(&fixture));
+    assert!(shows(&fixture, "Is alive"));
+    assert_eq!(death_line(&mut fixture, 1), "alive");
+}
+
+#[test]
+fn a_person_too_old_is_not_offered_to_be_ticked_as_alive() {
+    const WARNING: &str = "Ticked as alive, but older than 120.";
+    let mut fixture = Fixture::new();
+    fixture.open_card(1);
+    assert!(shows(&fixture, "Is alive"), "no birth date");
+    edit_elsewhere(&mut fixture, 1, born(1905));
+    assert!(shows(&fixture, "Is alive"), "not certainly older than 120");
+    edit_elsewhere(&mut fixture, 1, born(1904));
+    assert!(!shows(&fixture, "Is alive"));
+    assert!(!fixture.view.warnings.has_warnings(id(1)));
+
+    // Always shown when the setting is off.
+    let always = CardDisplay {
+        hide_alive_when_too_old: false,
+        ..CardDisplay::default()
+    };
+    fixture
+        .view
+        .set_card_display(fixture.document.tree(), &fixture.localizer, always);
+    assert!(shows(&fixture, "Is alive"));
+    fixture.send(Message::Editor(EditorMessage::Alive(true)));
+    assert!(fixture.view.warnings.has_warnings(id(1)));
+    assert!(shows(&fixture, WARNING));
+
+    // Once ticked, it stays until it is unticked.
+    fixture.view.set_card_display(
+        fixture.document.tree(),
+        &fixture.localizer,
+        CardDisplay::default(),
+    );
+    assert!(shows(&fixture, "Is alive") && shows(&fixture, WARNING));
+    fixture.send(Message::Editor(EditorMessage::Alive(false)));
+    assert!(!shows(&fixture, "Is alive") && !shows(&fixture, WARNING));
+    assert!(!fixture.view.warnings.has_warnings(id(1)));
+}
+
+#[test]
+fn the_person_form_does_not_offer_alive_to_a_person_too_old() {
+    let mut fixture = Fixture::new();
+    fixture.send(Message::AddParent(id(2)));
+    assert!(shows(&fixture, "Is alive"));
+    let birth = |year: &str| {
+        [
+            Message::Editor(EditorMessage::Input(
+                Field::Date(EventRef::Birth),
+                year.into(),
+            )),
+            Message::Editor(EditorMessage::Submit(Field::Date(EventRef::Birth))),
+        ]
+    };
+    for message in birth("1850") {
+        fixture.send(message);
+    }
+    assert!(!shows(&fixture, "Is alive"));
+    for message in birth("1950") {
+        fixture.send(message);
+    }
+    assert!(shows(&fixture, "Is alive"));
+}
+
+/// What the summary card of `person` says of their death.
+fn death_line(fixture: &mut Fixture, person: i64) -> String {
+    let labels = &mut fixture.view.labels;
+    labels.prepare(
+        [id(person)],
+        fixture.document.tree(),
+        &fixture.localizer,
+        std::path::Path::new(""),
+    );
+    labels.get(id(person)).unwrap().death.clone()
 }
 
 #[test]
@@ -2475,6 +2590,53 @@ fn the_partner_of_a_marriage_is_chosen_in_a_search() {
 }
 
 #[test]
+fn parents_are_replaced_and_removed_from_the_full_card() {
+    let mut fixture = Fixture::new();
+    let yann = fixture.document.new_person_id();
+    fixture.apply(&[Operation::InsertPerson(Person {
+        first_names: vec!["Yann".into()],
+        last_name: "Le Bihan".into(),
+        sex: Sex::Male,
+        ..Person::new(yann)
+    })]);
+    fixture.open_card(1);
+    assert!(shows(&fixture, "Replace"));
+
+    // The search leaves out the parents and the person herself.
+    let field = Field::Parent(id(2));
+    fixture.send(Message::Editor(EditorMessage::OpenParentSearch(id(2))));
+    assert_eq!(card_editor(&fixture).editing(), Some(field));
+    fixture.send(input(field, "valbrume"));
+    assert!(!fixture.move_highlight(Direction::Down), "no match");
+    fixture.send(input(field, "yann"));
+    assert!(shows(&fixture, "Yann Le Bihan"));
+    let outcome = fixture.send(Message::Editor(EditorMessage::Submit(field)));
+    assert_eq!(outcome.applied[0].kind, CommandKind::ReplaceParent);
+    let parents = fixture.tree().parents(id(1));
+    assert_eq!((parents.first, parents.second), (Some(yann), Some(id(3))));
+    assert_eq!(card_editor(&fixture).editing(), None);
+    assert_eq!(fixture.view.card.as_ref().unwrap().person, id(1));
+
+    // Undone, the search of a parent who is no longer one closes.
+    fixture.send(Message::Editor(EditorMessage::OpenParentSearch(yann)));
+    assert_eq!(card_editor(&fixture).editing(), Some(Field::Parent(yann)));
+    let undone = fixture.document.undo().unwrap().unwrap();
+    fixture.view.tree_changed(
+        fixture.document.tree(),
+        &undone.operations,
+        &fixture.localizer,
+    );
+    assert_eq!(card_editor(&fixture).editing(), None);
+    assert_eq!(fixture.tree().parents(id(1)).first, Some(id(2)));
+
+    let outcome = fixture.send(Message::Editor(EditorMessage::RemoveParent(id(2))));
+    assert_eq!(outcome.applied[0].kind, CommandKind::RemoveParent);
+    let parents = fixture.tree().parents(id(1));
+    assert_eq!((parents.first, parents.second), (None, Some(id(3))));
+    assert_eq!(fixture.view.card.as_ref().unwrap().person, id(1));
+}
+
+#[test]
 fn a_new_spouse_is_added_from_the_search_of_the_partner() {
     let mut fixture = Fixture::new();
     fixture.open_card(1);
@@ -2704,7 +2866,7 @@ fn a_copy_of_an_event_is_deleted_from_its_own_warning() {
 fn duplicate_events_are_not_flagged_when_turned_off() {
     let mut fixture = Fixture::new();
     baptised_twice(&mut fixture);
-    let mut checks = WarningChecks::default();
+    let mut checks = WarningChecks::on(TODAY);
     checks.kinds.set(WarningKind::DuplicateEvent, false);
     fixture
         .view
@@ -2987,7 +3149,7 @@ fn the_name_order_moves_no_card() {
     edit_elsewhere(
         &mut fixture,
         2,
-        Change::FirstNames("Odon Jakez Loeiz Gwenaël Tugdual Maëlig".into()),
+        Change::FirstNames("Odon, Jakez, Loeiz, Gwenaël, Tugdual, Maëlig".into()),
     );
     let grow = CardDisplay {
         all_first_names: true,
@@ -3019,8 +3181,9 @@ fn the_name_order_moves_no_card() {
 #[test]
 fn every_first_name_is_shown_without_being_cut() {
     const NAMES: &str = "Odon Jakez Loeiz Gwenaël Tugdual Maëlig";
+    const TYPED: &str = "Odon, Jakez, Loeiz, Gwenaël, Tugdual, Maëlig";
     let mut fixture = Fixture::new();
-    edit_elsewhere(&mut fixture, 2, Change::FirstNames(NAMES.into()));
+    edit_elsewhere(&mut fixture, 2, Change::FirstNames(TYPED.into()));
     let outside = fixture.document.new_person_id();
     fixture.apply(&[Operation::InsertPerson(Person {
         first_names: NAMES.split(' ').map(str::to_owned).collect(),
@@ -3072,7 +3235,7 @@ fn every_first_name_is_shown_without_being_cut() {
     // A shorter name gives the usual card back.
     edit_elsewhere(&mut fixture, 2, Change::FirstNames("Odon".into()));
     assert_eq!(height(&fixture, 2), metrics::CARD_HEIGHT);
-    edit_elsewhere(&mut fixture, 2, Change::FirstNames(NAMES.into()));
+    edit_elsewhere(&mut fixture, 2, Change::FirstNames(TYPED.into()));
     assert_eq!(height(&fixture, 2), tall);
     // The outside persons' cards grow too, and their row with them.
     let _ = fixture

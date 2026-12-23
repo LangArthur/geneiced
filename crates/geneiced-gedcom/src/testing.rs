@@ -37,6 +37,7 @@ pub(crate) fn sample_tree() -> FamilyTree {
         nicknames: vec!["Pierrot".into()],
         professions: vec!["Baker".into()],
         notes: "Line one\nLine two".into(),
+        alive: true,
         picture: Some(PictureFile::new("a.png").expect("a valid file name")),
         ..person(1, "Jean Pierre", "Martin", Sex::Male)
     };

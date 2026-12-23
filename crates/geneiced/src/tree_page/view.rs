@@ -561,6 +561,7 @@ pub(super) fn full_card_beside<'a>(
         warnings: geneiced_core::warnings::warnings_of(tree, open.person, page.warnings.checks()),
         suspects: page.duplicates.suspects(tree, open.person),
         married_name: page.display.married_name,
+        alive: page.offers_alive(&open.record),
     };
     let content = card::view(
         l,
@@ -843,6 +844,7 @@ fn person_form<'a>(
         },
         l,
         married_name: page.display.married_name,
+        alive: page.offers_alive(record),
         duplicated: Vec::new(),
     };
 

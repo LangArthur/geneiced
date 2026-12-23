@@ -9,6 +9,10 @@ use crate::operation::{Operation, invert_all};
 pub enum CommandKind {
     RenameTree,
     AddParent,
+    /// A parent of one person removed: their full siblings keep them.
+    RemoveParent,
+    /// A parent of one person replaced by another existing person.
+    ReplaceParent,
     AddChild,
     AddOutsidePerson,
     /// A new person as the partner of a marriage.

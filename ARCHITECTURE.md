@@ -47,8 +47,9 @@ Every v1 page exists, and the Heredis import is done. Not done yet:
 
 - Last name (birth name), first names (ordered), married name, nicknames: all may be empty.
 - Sex: male, female or unknown.
-- Professions: typed in one field separated by commas, stored in one column joined with ", ".
+- Professions.
 - Nobility: whether the person is noble, and then their title of nobility.
+- Alive: ticked by the user. 
 - Profile picture, notes. Birth, baptism, death and other facts are [events](#events).
 
 ## Relationships
@@ -59,6 +60,7 @@ Every v1 page exists, and the Heredis import is done. Not done yet:
 - Membership: who is in the family tree is computed from the links to the root person (`membership.rs`), never stored. Giving an outside person a parent or a child in the family tree makes them join it. Marriages do not count.
 - Partners: the other parents of a person's children and the partners of their marriages. A spouse without a common child stays an outside person unless other links connect them.
 - Divorces are custom events.
+- Removing or replacing a parent changes only that person: they leave their family for the family of their remaining or new parents (the couple's family when it exists, else a new one); their full siblings keep their parents.
 - Cycles (a person their own ancestor) are refused, never only warned about.
 - Invariants checked by `FamilyTree`: references exist, no cycles, two distinct parents at most per family, events hold the persons their type allows, other persons listed once and not among the event's persons, the root person and anyone still referenced by an event or an import warning cannot be removed, a family can only be removed without children. Identifiers are allocated by the tree and never reused in a session, so undo restores records under the same identifiers.
 
@@ -89,16 +91,17 @@ Every v1 page exists, and the Heredis import is done. Not done yet:
 
 - Data warnings, never blocking (except cycles):
   - death before birth;
+  - a person ticked as alive but certainly older than 120;
   - an event before birth, or certainly more than one calendar month after the death;
   - a parent born after their child;
-  - a parent younger or older than the settings' ages at a birth (default 10 and 80);
+  - a parent younger or older than the settings' ages at a birth (default 14 and 75);
   - a parent who died more than a year before a birth;
   - an event entered more than once: same type, same known date, same persons. Each copy is flagged.
 - The parent-and-child checks flag both. Each kind can be turned off in the settings (stored as the codes turned off, so new kinds are on).
 - Import warnings: every value the [import](#import) could not read or had to change, stored in the tree with the original text, about an event's date or a person's picture. They cannot be turned off; each goes away when its value changes, its record is deleted, or it is dismissed (undoable).
 - Warnings show as an orange badge on the card and a box in the full card.
 - Suspected duplicates: same first names, last name, birth date and death date, names compared ignoring case and accents, an unknown date matching an unknown date; persons without a known name are never suspected. The user merges them or marks them "not the same person" (an operation, removed only by undo).
-- Incomplete cards: a person of the family tree missing first names or last name, sex, birth date, death date (unless possibly alive: born less than 100 years ago, no death recorded) or a marriage's date. Vague dates count as known, unless strict completion is on: then only exact dates (day, month and year, no qualifier) count, though a vague birth date still tells whether the person may be alive. A complete card gets a small green check; the statistics follow the same rule, and say "exact" in their labels when strict.
+- Incomplete cards: a person of the family tree missing first names or last name, sex, birth date, death date (unless ticked as alive) or a marriage's date. Vague dates count as known, unless strict completion is on: then only exact dates (day, month and year, no qualifier) count. A complete card gets a small green check; the statistics follow the same rule, and say "exact" in their labels when strict.
 
 ## Notes
 
@@ -152,9 +155,9 @@ Entries are grouped, separated by lines, greyed out when unusable; pointing at a
 A dialog of the File menu, available without a tree; changes are applied and saved at once.
 
 - Language and theme: follow the operating system until chosen.
-- Cards: show the married name field (on by default; a recorded married name is kept when hidden), show every first name on the summary cards (off by default) and how long ones fit (a taller card, the default, or a smaller text), last name or first names first.
+- Cards: show the married name field (on by default; a recorded married name is kept when hidden), hide the tick "Is alive" of a person certainly older than 120 (on by default), show every first name on the summary cards (off by default) and how long ones fit (a taller card, the default, or a smaller text), last name or first names first.
 - Undo history size: 20 by default, 1 to 500.
-- Warnings: a tick per data warning kind, with Tick all and Untick all, then the parents' ages (youngest 1–40, oldest 20–120).
+- Warnings: a tick per data warning kind, with Tick all and Untick all, then the parents' ages: below the youngest or above the oldest.
 - Complete cards: strict completion (off by default).
 - Updates: the check at start-up (on by default) and the running version.
 
@@ -189,11 +192,12 @@ Two views, the tree view and the fan chart, chosen with icon buttons.
 - Outside persons are never drawn.
 - Layout: ancestors form a binary tree of occurrences (a repeated ancestor once per line), placed with a tidy layout on generation contours, so that a subtree keeps its shape whoever is selected. A node budget (200,000) stops it at the last whole generation that fits. Rows are as tall as their tallest card.
 - Sosa numbers (a big integer) are shown on every card; a repeated ancestor has one per occurrence and can jump to the next. A repeated selected person keeps the number of the line used to reach them, or the smallest when selected from elsewhere.
-- A summary card shows the picture, names, title of nobility, birth and death, sex, Sosa number, warnings, suspected duplicates and whether the card is complete.
+- A summary card shows the picture, names, title of nobility, birth and death if applicable, sex, Sosa number, warnings, suspected duplicates and whether the card is complete.
 
 ## Full card
 
 - Shows and edits every piece of information of a person: names, sex, professions, nobility, picture, events with their other persons, notes, relatives. Each saved field is one undoable action.
+- Each parent can be replaced by an existing person chosen in a search, or removed (see [Relationships](#relationships)).
 - Events are listed as a life: birth, the other events by date (undated last), death, events after the death.
 - A marriage's partner can be any person, or a new one created with it (one action).
 
@@ -226,7 +230,7 @@ Two views, the tree view and the fan chart, chosen with icon buttons.
 
 - Computed on the persons of the family tree; outside persons are only counted.
 - Figures:
-  - overview and data quality: persons by sex, events by type, places, custom types, generations, earliest and latest dates; shares with a birth date, death date, place, source; data warnings and suspected duplicates;
+  - overview and data quality: persons by sex, events by type, places, custom types, generations, earliest and latest dates; shares with a birth date, with a death date, ticked as alive, with a place, with a source; data warnings and suspected duplicates;
   - ancestors by generation: known out of 2^n, completeness, distinct persons, pedigree collapse;
   - life: average lifespan, age at first child and at first marriage, by sex and by century of birth; the longest lives;
   - top 10 last names, first names, birth places, death places and professions;
@@ -251,7 +255,7 @@ Two views, the tree view and the fan chart, chosen with icon buttons.
 # Export
 
 - GEDCOM 7 (`.ged`) or GEDZIP (`.gdz`, with the original pictures; a plain `.ged` has none). The whole tree, outside persons included, without filtering.
-- One `SOUR` record per distinct source text. Each family is a `FAM` (first slot `HUSB`, second `WIFE`, whatever their sex); married partners without a child get a family of their own. A shared event is written in each of its persons' records, the others as `ASSO`; other persons are `ASSO` with `ROLE OTHER`. Ceremony as `TYPE Civil` / `TYPE Religious`, noble title as `TITL`, married name as a second `NAME` of `TYPE MARRIED`. The root person is the first record.
+- One `SOUR` record per distinct source text. Each family is a `FAM` (first slot `HUSB`, second `WIFE`, whatever their sex); married partners without a child get a family of their own. A shared event is written in each of its persons' records, the others as `ASSO`; other persons are `ASSO` with `ROLE OTHER`. Ceremony as `TYPE Civil` / `TYPE Religious`, noble title as `TITL`, a person ticked as alive as `NO DEAT` up to the day of the export, married name as a second `NAME` of `TYPE MARRIED`. The root person is the first record.
 - UTF-8 with a byte-order mark, CRLF. Written as `.partial` and renamed, in the background.
 
 # Import

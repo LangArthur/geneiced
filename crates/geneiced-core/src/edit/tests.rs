@@ -43,7 +43,7 @@ fn name_fields_are_parsed_and_normalised() {
     let applied = edit(
         &mut document,
         1,
-        Change::FirstNames("  Aube   Line ".into()),
+        Change::FirstNames("  Aube ,  Marie Line , ".into()),
     )
     .unwrap();
     assert_eq!(applied.kind, CommandKind::EditPerson);
@@ -54,11 +54,18 @@ fn name_fields_are_parsed_and_normalised() {
     );
     edit(&mut document, 1, Change::MarriedName("  ".into()));
     let person = document.tree().person(id(1)).unwrap();
-    assert_eq!(person.first_names, ["Aube", "Line"]);
+    assert_eq!(person.first_names, ["Aube", "Marie Line"]);
     assert_eq!(person.nicknames, ["La Petite", "Lili"]);
     assert_eq!(person.married_name, None);
     // Typing the same value again changes nothing.
-    assert!(edit(&mut document, 1, Change::FirstNames("Aube Line".into())).is_none());
+    assert!(
+        edit(
+            &mut document,
+            1,
+            Change::FirstNames("Aube, Marie Line".into())
+        )
+        .is_none()
+    );
     assert_eq!(
         document.history().next_undo().map(|c| c.kind),
         Some(CommandKind::EditPerson)
@@ -767,6 +774,42 @@ fn an_existing_person_can_become_a_parent_again() {
             .err(),
         Some(EditError::Cycle)
     );
+}
+
+#[test]
+fn a_recorded_death_unticks_alive() {
+    let death = |text: &str| Change::Date(EventRef::Death, text.parse().unwrap());
+    let alive = |document: &Document| document.tree().person(id(1)).unwrap().alive;
+    let mut document = document();
+    assert!(!alive(&document));
+    let applied = edit(&mut document, 1, Change::Alive(true)).unwrap();
+    assert_eq!(applied.kind, CommandKind::EditPerson);
+    assert!(alive(&document));
+    // No death is recorded by an unknown date.
+    assert!(edit(&mut document, 1, death("")).is_none());
+    assert!(alive(&document));
+
+    // One action, undone as one.
+    edit(&mut document, 1, death("2001")).unwrap();
+    assert!(!alive(&document));
+    assert!(edit(&mut document, 1, Change::Alive(true)).is_none());
+    document.undo().unwrap();
+    assert!(alive(&document));
+    assert!(
+        document
+            .tree()
+            .unique_event(id(1), EventKind::Death)
+            .is_none()
+    );
+
+    // Any information about the death records it.
+    let source = Change::Source(EventRef::Death, "Civil register".into());
+    edit(&mut document, 1, source).unwrap();
+    assert!(!alive(&document));
+
+    // Without its death, the person is not marked as alive again.
+    edit(&mut document, 1, Change::RemoveEvent(EventRef::Death)).unwrap();
+    assert!(!alive(&document));
 }
 
 #[test]

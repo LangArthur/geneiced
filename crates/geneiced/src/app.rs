@@ -199,6 +199,15 @@ pub enum Opening {
     Copy,
 }
 
+/// Why the parent ages typed in the settings are not used.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ParentAgesProblem {
+    /// One of the fields is empty.
+    Missing,
+    /// The youngest is not below the oldest.
+    NotInOrder,
+}
+
 /// The Edit menu's requests to the [clipboard scope](clipboard::scope).
 #[derive(Debug, Default)]
 struct ClipboardState {
@@ -283,6 +292,8 @@ pub enum Message {
     ThemeSelected(ThemePreference),
     /// The married name field was shown (`true`) or hidden.
     MarriedNameToggled(bool),
+    /// Whether "Is alive" is hidden for the persons too old for it.
+    HideAliveToggled(bool),
     /// The summary cards were set to show every first name (`true`) or the
     /// first one only.
     AllFirstNamesToggled(bool),
@@ -573,6 +584,15 @@ impl App {
         (&self.parent_age_drafts.0, &self.parent_age_drafts.1)
     }
 
+    /// The parent ages as typed, or why the settings cannot take them.
+    pub fn typed_parent_ages(&self) -> Result<ParentAges, ParentAgesProblem> {
+        let (youngest, oldest) = self.parent_age_drafts();
+        let (Ok(youngest), Ok(oldest)) = (youngest.parse(), oldest.parse()) else {
+            return Err(ParentAgesProblem::Missing);
+        };
+        ParentAges::new(youngest, oldest).ok_or(ParentAgesProblem::NotInOrder)
+    }
+
     /// The theme actually applied: the chosen one, else the operating
     /// system's, else light.
     pub fn effective_theme(&self) -> ThemePreference {
@@ -629,7 +649,7 @@ impl App {
                 Page::Timeline => workspace.timeline.refresh(document, &self.localizer),
                 Page::Statistics => workspace.statistics.refresh(
                     document,
-                    self.settings.warning_checks(),
+                    self.settings.warning_checks(clock::current_day()),
                     self.settings.completeness_checks(),
                 ),
                 Page::Relationship => workspace.kinship.refresh(document, &self.localizer),
@@ -985,6 +1005,13 @@ impl App {
                 };
                 self.set_card_display(display)
             }
+            Message::HideAliveToggled(hidden) => {
+                let display = CardDisplay {
+                    hide_alive_when_too_old: hidden,
+                    ..self.settings.card_display
+                };
+                self.set_card_display(display)
+            }
             Message::AllFirstNamesToggled(shown) => {
                 let display = CardDisplay {
                     all_first_names: shown,
@@ -1031,16 +1058,8 @@ impl App {
                 } else {
                     self.parent_age_drafts.0 = draft;
                 }
-                // Both ages are kept as long as the pair is not valid.
-                let ages = self
-                    .parent_age_drafts
-                    .0
-                    .parse()
-                    .ok()
-                    .zip(self.parent_age_drafts.1.parse().ok())
-                    .and_then(|(youngest, oldest)| ParentAges::new(youngest, oldest));
-                match ages {
-                    Some(ages) if ages != self.settings.parent_ages => {
+                match self.typed_parent_ages() {
+                    Ok(ages) if ages != self.settings.parent_ages => {
                         self.settings.parent_ages = ages;
                         self.warning_checks_changed();
                         self.save_settings()
@@ -1382,7 +1401,7 @@ impl App {
                     &opened.tree,
                     opened.settings.tree_view,
                     opened.pictures_dir,
-                    self.settings.warning_checks(),
+                    self.settings.warning_checks(clock::current_day()),
                     self.settings.completeness_checks(),
                     self.settings.card_display,
                 );
@@ -1988,9 +2007,10 @@ impl App {
     /// they are shown.
     fn warning_checks_changed(&mut self) {
         if let TreeState::Open(workspace) = &mut self.tree {
-            workspace
-                .view
-                .set_warning_checks(workspace.document.tree(), self.settings.warning_checks());
+            workspace.view.set_warning_checks(
+                workspace.document.tree(),
+                self.settings.warning_checks(clock::current_day()),
+            );
         }
     }
 
@@ -2167,8 +2187,11 @@ mod tests {
     }
 
     /// Clicks the widget showing `label` and returns the produced messages.
+    /// The window is tall enough for a whole dialog, as only what is in view
+    /// can be clicked.
     fn click(app: &App, label: &str) -> Vec<Message> {
-        let mut ui = simulator(view(app));
+        let mut ui =
+            iced_test::Simulator::with_size(iced::Settings::default(), (1024.0, 2000.0), view(app));
         if let Err(error) = ui.click(label) {
             panic!("cannot click {label:?}: {error}");
         }
@@ -2362,7 +2385,7 @@ mod tests {
         let (mut app, _) = start(dir.path());
         let _ = app.update(Message::MenuAction(menu::Action::Settings));
         assert!(shows(&app, "Ages of parents"));
-        assert_eq!(app.parent_age_drafts(), ("10", "80"));
+        assert_eq!(app.parent_age_drafts(), ("14", "75"));
         let age = |app: &mut App, oldest: bool, draft: &str| {
             let _ = app.update(Message::ParentAgeChanged {
                 oldest,
@@ -2370,18 +2393,45 @@ mod tests {
             });
         };
         age(&mut app, true, "9x5");
-        assert_eq!(app.parent_age_drafts(), ("10", "95"));
-        assert_eq!(app.settings().parent_ages, ParentAges::new(10, 95).unwrap());
-        // Out of range, or not below the oldest: the settings keep the last
-        // valid pair while the typed text stays.
+        assert_eq!(app.parent_age_drafts(), ("14", "95"));
+        assert_eq!(app.settings().parent_ages, ParentAges::new(14, 95).unwrap());
         age(&mut app, false, "0");
-        assert_eq!(app.parent_age_drafts(), ("0", "95"));
-        assert_eq!(app.settings().parent_ages.youngest(), 10);
-        age(&mut app, true, "15");
+        age(&mut app, true, "150");
+        assert_eq!(app.settings().parent_ages, ParentAges::new(0, 150).unwrap());
+        // The settings keep the last valid pair while the typed text stays.
+        age(&mut app, false, "150");
+        assert_eq!(app.parent_age_drafts(), ("150", "150"));
+        assert_eq!(app.settings().parent_ages, ParentAges::new(0, 150).unwrap());
         age(&mut app, false, "16");
-        assert_eq!(app.settings().parent_ages, ParentAges::new(10, 95).unwrap());
         age(&mut app, true, "60");
         assert_eq!(app.settings().parent_ages, ParentAges::new(16, 60).unwrap());
+    }
+
+    #[test]
+    fn invalid_parent_ages_are_explained() {
+        const MISSING: &str = "Enter both ages. Until then, 14 and 75 stay in use.";
+        const ORDER: &str = "The youngest age must be lower than the oldest. \
+                             Until then, 14 and 75 stay in use.";
+        let dir = tempfile::tempdir().unwrap();
+        let (mut app, _) = start(dir.path());
+        let _ = app.update(Message::MenuAction(menu::Action::Settings));
+        assert!(!shows(&app, MISSING) && !shows(&app, ORDER));
+        for (oldest, draft, missing, order) in [
+            (false, "", true, false),
+            (false, "75", false, true),
+            (false, "76", false, true),
+            (true, "", true, false),
+            (true, "75", false, true),
+            (false, "14", false, false),
+        ] {
+            let _ = app.update(Message::ParentAgeChanged {
+                oldest,
+                draft: draft.into(),
+            });
+            assert_eq!(shows(&app, MISSING), missing, "{oldest} {draft:?}");
+            assert_eq!(shows(&app, ORDER), order, "{oldest} {draft:?}");
+            assert_eq!(app.settings().parent_ages, ParentAges::default());
+        }
     }
 
     #[test]
@@ -2642,8 +2692,16 @@ mod tests {
         let TreeState::Open(workspace) = &mut app.tree else {
             panic!("the tree should be open");
         };
-        // The root person was born about 1990: they may still be alive.
+        // The root person was born about 1990, and is alive.
         let root = workspace.document.tree().root();
+        let (alive, _) = workspace
+            .document
+            .edit(root, Change::Alive(true))
+            .unwrap()
+            .unwrap();
+        workspace
+            .view
+            .tree_changed(workspace.document.tree(), &alive.operations, &app.localizer);
         let (applied, _) = workspace
             .document
             .edit(
@@ -2710,6 +2768,12 @@ mod tests {
             [Message::MarriedNameToggled(false)]
         ));
         let _ = app.update(Message::MarriedNameToggled(false));
+        let messages = click(&app, "Hide “Is alive” for persons older than 120");
+        assert!(matches!(
+            messages.as_slice(),
+            [Message::HideAliveToggled(false)]
+        ));
+        let _ = app.update(Message::HideAliveToggled(false));
         let messages = click(&app, "Show every first name on the cards");
         assert!(matches!(
             messages.as_slice(),
@@ -2719,6 +2783,7 @@ mod tests {
         let chosen = CardDisplay {
             married_name: false,
             all_first_names: true,
+            hide_alive_when_too_old: false,
             ..CardDisplay::default()
         };
         assert_eq!(app.settings().card_display, chosen);

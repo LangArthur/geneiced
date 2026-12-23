@@ -7,16 +7,26 @@
 
 use std::path::Path;
 
-use rusqlite::Connection;
+use geneiced_core::person::normalize_profession;
+use rusqlite::{Connection, params};
 
 use crate::error::{Result, StorageError};
+
+/// A step upgrading a database file by one version.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Migration {
+    Sql(&'static str),
+    /// For what SQL cannot do, such as changing the case of letters beyond
+    /// ASCII.
+    Code(fn(&Connection) -> rusqlite::Result<()>),
+}
 
 /// A kind of Geneiced database file and the migrations that build its schema.
 #[derive(Debug)]
 pub(crate) struct Schema {
     pub(crate) application_id: i32,
     /// `migrations[n]` upgrades a file from version `n` to version `n + 1`.
-    pub(crate) migrations: &'static [&'static str],
+    pub(crate) migrations: &'static [Migration],
 }
 
 impl Schema {
@@ -29,7 +39,8 @@ impl Schema {
 pub(crate) const TREE: Schema = Schema {
     application_id: 0x4745_4E54,
     migrations: &[
-        TREE_V1, TREE_V2, TREE_V3, TREE_V4, TREE_V5, TREE_V6, TREE_V7, TREE_V8, TREE_V9,
+        TREE_V1, TREE_V2, TREE_V3, TREE_V4, TREE_V5, TREE_V6, TREE_V7, TREE_V8, TREE_V9, TREE_V10,
+        TREE_V11,
     ],
 };
 
@@ -39,7 +50,8 @@ pub(crate) const LIBRARY: Schema = Schema {
     migrations: &[LIBRARY_V1],
 };
 
-const TREE_V1: &str = r#"
+const TREE_V1: Migration = Migration::Sql(
+    r#"
 CREATE TABLE person (
     id INTEGER PRIMARY KEY,
     last_name TEXT NOT NULL,
@@ -106,21 +118,25 @@ CREATE TABLE event (
 CREATE INDEX event_by_person ON event (person_id);
 CREATE INDEX event_by_partner ON event (partner_id) WHERE partner_id IS NOT NULL;
 CREATE INDEX event_by_date ON event (date_sort);
-"#;
+"#,
+);
 
 /// View options of the tree (for example the generation limit of the tree
 /// view), as key-value pairs.
-const TREE_V2: &str = r#"
+const TREE_V2: Migration = Migration::Sql(
+    r#"
 CREATE TABLE tree_setting (
     key TEXT PRIMARY KEY NOT NULL,
     value TEXT NOT NULL
 ) STRICT, WITHOUT ROWID;
-"#;
+"#,
+);
 
 /// Pairs of persons the user marked as not being the same person, so that
 /// they are no longer suspected duplicates. `person_a` is the smaller
 /// identifier.
-const TREE_V3: &str = r#"
+const TREE_V3: Migration = Migration::Sql(
+    r#"
 CREATE TABLE distinct_pair (
     person_a INTEGER NOT NULL REFERENCES person (id),
     person_b INTEGER NOT NULL REFERENCES person (id),
@@ -129,14 +145,16 @@ CREATE TABLE distinct_pair (
 ) STRICT, WITHOUT ROWID;
 
 CREATE INDEX distinct_pair_by_b ON distinct_pair (person_b);
-"#;
+"#,
+);
 
 /// The title of nobility of a person: `NULL` when they are not noble, else
 /// the title (empty when unknown).
 ///
 /// Couples of parents made of a man and a woman have the man in the first
 /// slot from now on: the couples saved the other way round are swapped.
-const TREE_V4: &str = r#"
+const TREE_V4: Migration = Migration::Sql(
+    r#"
 ALTER TABLE person ADD COLUMN noble_title TEXT;
 
 CREATE TEMP TABLE reversed_couple AS
@@ -154,7 +172,8 @@ INSERT INTO parent_link (child_id, slot, parent_id)
     SELECT child_id, 2, woman_id FROM reversed_couple;
 
 DROP TABLE reversed_couple;
-"#;
+"#,
+);
 
 /// Families: a child belongs to at most one family, a couple of zero, one or
 /// two known parents. The parent links become families: the children of the
@@ -164,7 +183,8 @@ DROP TABLE reversed_couple;
 /// The persons of an event move to their own table, so that an event can
 /// involve any number of persons; the event table is rebuilt without its
 /// person columns.
-const TREE_V5: &str = r#"
+const TREE_V5: Migration = Migration::Sql(
+    r#"
 CREATE TABLE family (
     id INTEGER PRIMARY KEY,
     first_parent_id INTEGER REFERENCES person (id),
@@ -267,13 +287,15 @@ INSERT INTO event_person (event_id, position, person_id)
 SELECT event_id, position, person_id FROM old_event_person;
 
 DROP TABLE old_event_person;
-"#;
+"#,
+);
 
 /// The other persons of an event (those present, such as witnesses or
 /// godparents), who are not the persons it is about. A custom event is now
 /// about one person: the persons after the first one become its other
 /// persons, in order.
-const TREE_V6: &str = r#"
+const TREE_V6: Migration = Migration::Sql(
+    r#"
 CREATE TABLE event_associate (
     event_id INTEGER NOT NULL REFERENCES event (id) ON DELETE CASCADE,
     position INTEGER NOT NULL CHECK (position >= 0),
@@ -296,21 +318,25 @@ WHERE event.kind = 'custom' AND event_person.position > 0;
 DELETE FROM event_person
 WHERE position > 0
   AND event_id IN (SELECT id FROM event WHERE kind = 'custom');
-"#;
+"#,
+);
 
 /// Whether a marriage was civil or religious; `NULL` when unknown, and for
 /// the other kinds of events. Existing marriages are not specified.
-const TREE_V7: &str = r#"
+const TREE_V7: Migration = Migration::Sql(
+    r#"
 ALTER TABLE event ADD COLUMN ceremony TEXT
     CHECK (ceremony IS NULL OR (kind = 'marriage' AND ceremony IN ('civil', 'religious')));
-"#;
+"#,
+);
 
 /// Warnings an import left on the values it could not read or had to
 /// change: about the date of an event or the picture of a person, with the
 /// value as it was in the imported file. The references are checked at the
 /// end of a transaction, because an updated event is deleted and inserted
 /// again.
-const TREE_V8: &str = r#"
+const TREE_V8: Migration = Migration::Sql(
+    r#"
 CREATE TABLE import_warning (
     id INTEGER PRIMARY KEY,
     issue TEXT NOT NULL CHECK (issue IN (
@@ -326,11 +352,13 @@ CREATE TABLE import_warning (
 
 CREATE INDEX import_warning_by_event ON import_warning (event_id);
 CREATE INDEX import_warning_by_person ON import_warning (person_id);
-"#;
+"#,
+);
 
 /// Notes: Markdown texts with the time they were created (seconds since
 /// 1970-01-01 UTC), and their tags, which stay when no note has them.
-const TREE_V9: &str = r#"
+const TREE_V9: Migration = Migration::Sql(
+    r#"
 CREATE TABLE tag (
     id INTEGER PRIMARY KEY,
     name TEXT NOT NULL
@@ -351,14 +379,40 @@ CREATE TABLE note_tag (
 ) STRICT, WITHOUT ROWID;
 
 CREATE INDEX note_tag_by_tag ON note_tag (tag_id);
-"#;
+"#,
+);
 
-const LIBRARY_V1: &str = r#"
+const LIBRARY_V1: Migration = Migration::Sql(
+    r#"
 CREATE TABLE setting (
     key TEXT PRIMARY KEY NOT NULL,
     value TEXT NOT NULL
 ) STRICT, WITHOUT ROWID;
-"#;
+"#,
+);
+
+/// Professions are stored in lowercase from now on.
+const TREE_V10: Migration = Migration::Code(lowercase_professions);
+
+/// Whether a person was marked as alive: nobody is in the trees saved before.
+const TREE_V11: Migration = Migration::Sql(
+    "ALTER TABLE person ADD COLUMN alive INTEGER NOT NULL DEFAULT 0 CHECK (alive IN (0, 1));",
+);
+
+fn lowercase_professions(connection: &Connection) -> rusqlite::Result<()> {
+    let persons: Vec<(i64, String)> = connection
+        .prepare("SELECT id, profession FROM person")?
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut update = connection.prepare("UPDATE person SET profession = ?2 WHERE id = ?1")?;
+    for (id, profession) in persons {
+        let lowercase = normalize_profession(&profession);
+        if lowercase != profession {
+            update.execute(params![id, lowercase])?;
+        }
+    }
+    Ok(())
+}
 
 /// Brings the database at `path`, opened as `connection`, to the latest
 /// version of `schema`.
@@ -393,7 +447,10 @@ pub(crate) fn migrate(connection: &mut Connection, schema: &Schema, path: &Path)
     for (target, migration) in (version + 1..).zip(&schema.migrations[applied..]) {
         tracing::info!(path = %path.display(), target, "migrating database");
         let transaction = connection.transaction()?;
-        transaction.execute_batch(migration)?;
+        match migration {
+            Migration::Sql(sql) => transaction.execute_batch(sql)?,
+            Migration::Code(step) => step(&transaction)?,
+        }
         transaction.pragma_update(None, "application_id", schema.application_id)?;
         transaction.pragma_update(None, "user_version", target)?;
         transaction.commit()?;
@@ -428,8 +485,10 @@ fn backup_before_migration(connection: &Connection, path: &Path, version: i64) -
 mod tests {
     use super::*;
 
-    const TEST_V1: &str = "CREATE TABLE item (id INTEGER PRIMARY KEY, label TEXT NOT NULL) STRICT;";
-    const TEST_V2: &str = "ALTER TABLE item ADD COLUMN note TEXT NOT NULL DEFAULT '';";
+    const TEST_V1: Migration =
+        Migration::Sql("CREATE TABLE item (id INTEGER PRIMARY KEY, label TEXT NOT NULL) STRICT;");
+    const TEST_V2: Migration =
+        Migration::Sql("ALTER TABLE item ADD COLUMN note TEXT NOT NULL DEFAULT '';");
     const TEST_SCHEMA_V1: Schema = Schema {
         application_id: 0x7465_7374,
         migrations: &[TEST_V1],
@@ -507,7 +566,10 @@ mod tests {
     fn a_failing_migration_changes_nothing() {
         const BROKEN: Schema = Schema {
             application_id: 0x7465_7374,
-            migrations: &[TEST_V1, "CREATE TABLE ok (x INTEGER); THIS IS NOT SQL;"],
+            migrations: &[
+                TEST_V1,
+                Migration::Sql("CREATE TABLE ok (x INTEGER); THIS IS NOT SQL;"),
+            ],
         };
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("test.sqlite");
@@ -859,6 +921,87 @@ mod tests {
         assert_eq!(links, 0);
         let backup = Connection::open(dir.path().join("tree.sqlite.v8.bak")).unwrap();
         assert_eq!(version(&backup), 8);
+    }
+
+    #[test]
+    fn version_9_professions_become_lowercase() {
+        const TREE_AS_V9: Schema = Schema {
+            application_id: TREE.application_id,
+            migrations: &[
+                TREE_V1, TREE_V2, TREE_V3, TREE_V4, TREE_V5, TREE_V6, TREE_V7, TREE_V8, TREE_V9,
+            ],
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("tree.sqlite");
+        let mut connection = Connection::open(&path).unwrap();
+        migrate(&mut connection, &TREE_AS_V9, &path).unwrap();
+        connection
+            .execute_batch(
+                "INSERT INTO person (id, last_name, sex, profession, notes) VALUES
+                     (1, 'Corbel', 'U', 'Écuyer du Roi, LABOUREUR', 'Kept'),
+                     (2, 'Corbel', 'U', 'tisserand', ''),
+                     (3, 'Corbel', 'U', '', '');
+                 INSERT INTO tree (id, name, root_person_id) VALUES (1, 'Kept', 1);",
+            )
+            .unwrap();
+
+        migrate(&mut connection, &TREE, &path).unwrap();
+        assert_eq!(version(&connection), TREE.version());
+        let persons: Vec<(String, String)> = connection
+            .prepare("SELECT profession, notes FROM person ORDER BY id")
+            .unwrap()
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(
+            persons,
+            [
+                ("écuyer du roi, laboureur".to_owned(), "Kept".to_owned()),
+                ("tisserand".to_owned(), String::new()),
+                (String::new(), String::new()),
+            ]
+        );
+        let backup = Connection::open(dir.path().join("tree.sqlite.v9.bak")).unwrap();
+        let kept: String = backup
+            .query_row("SELECT profession FROM person WHERE id = 1", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(kept, "Écuyer du Roi, LABOUREUR");
+    }
+
+    #[test]
+    fn version_10_persons_are_not_marked_as_alive() {
+        const TREE_AS_V10: Schema = Schema {
+            application_id: TREE.application_id,
+            migrations: &[
+                TREE_V1, TREE_V2, TREE_V3, TREE_V4, TREE_V5, TREE_V6, TREE_V7, TREE_V8, TREE_V9,
+                TREE_V10,
+            ],
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("tree.sqlite");
+        let mut connection = Connection::open(&path).unwrap();
+        migrate(&mut connection, &TREE_AS_V10, &path).unwrap();
+        connection
+            .execute_batch(
+                "INSERT INTO person (id, last_name, sex, profession, notes) VALUES
+                     (1, 'Corbel', 'U', '', 'Kept');
+                 INSERT INTO tree (id, name, root_person_id) VALUES (1, 'Kept', 1);",
+            )
+            .unwrap();
+
+        migrate(&mut connection, &TREE, &path).unwrap();
+        assert_eq!(version(&connection), TREE.version());
+        let person: (String, bool) = connection
+            .query_row("SELECT notes, alive FROM person", [], |row| {
+                Ok((row.get(0)?, row.get(1)?))
+            })
+            .unwrap();
+        assert_eq!(person, ("Kept".to_owned(), false));
+        let backup = Connection::open(dir.path().join("tree.sqlite.v10.bak")).unwrap();
+        assert_eq!(version(&backup), 10);
     }
 
     #[test]

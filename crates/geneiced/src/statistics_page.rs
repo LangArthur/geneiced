@@ -18,7 +18,6 @@ use iced::alignment::Horizontal;
 use iced::widget::{Column, button, column, container, row, scrollable, space, text, tooltip};
 use iced::{Alignment, Element, Length};
 
-use crate::clock::current_day;
 use crate::selectable::selectable;
 use crate::theme;
 use crate::tree_page::labels::BOLD;
@@ -62,7 +61,7 @@ pub struct StatisticsView {
     statistics: Option<Statistics>,
     /// Revision of the document, warning and completeness checks and day the
     /// figures were computed from.
-    built_from: Option<(u64, WarningChecks, CompletenessChecks, i64)>,
+    built_from: Option<(u64, WarningChecks, CompletenessChecks)>,
     /// Whether the list of incomplete cards is unfolded.
     incomplete_open: bool,
     /// Number of incomplete cards listed once it is.
@@ -88,23 +87,17 @@ impl Default for StatisticsView {
 }
 
 impl StatisticsView {
-    /// Computes the figures again if the tree, the warning or completeness
-    /// checks or the day (which tells who may still be alive) changed since.
+    /// Computes the figures again if the tree or the warning or completeness
+    /// checks changed since.
     pub fn refresh(
         &mut self,
         document: &Document,
         warnings: WarningChecks,
         completeness: CompletenessChecks,
     ) {
-        let today = current_day();
-        let source = (document.revision(), warnings, completeness, today);
+        let source = (document.revision(), warnings, completeness);
         if self.built_from != Some(source) {
-            self.statistics = Some(Statistics::of(
-                document.tree(),
-                warnings,
-                completeness,
-                today,
-            ));
+            self.statistics = Some(Statistics::of(document.tree(), warnings, completeness));
             self.import_warnings = listed(document.tree());
             self.built_from = Some(source);
         }
@@ -283,6 +276,7 @@ fn quality<'a>(statistics: &Statistics, l: &Localizer) -> Element<'a, Message> {
     let rows = [
         (msg::STATS_WITH_BIRTH_DATE, quality.with_birth_date),
         (msg::STATS_WITH_DEATH_DATE, quality.with_death_date),
+        (msg::STATS_ALIVE, quality.alive),
         (msg::STATS_WITH_PLACE, quality.with_place),
         (msg::STATS_WITH_SOURCE, quality.with_source),
         (msg::STATS_WITH_WARNINGS, quality.with_warnings),
@@ -1014,7 +1008,7 @@ mod tests {
         let mut page = StatisticsView::default();
         page.refresh(
             &document,
-            WarningChecks::default(),
+            WarningChecks::on(0),
             CompletenessChecks::default(),
         );
         let total = page.statistics().unwrap().incomplete.cards.len();
@@ -1025,8 +1019,9 @@ mod tests {
                 .find(label)
                 .is_ok()
         };
+        assert!(shows(&page, "With a death date") && shows(&page, "Alive"));
         assert!(shows(&page, "Incomplete cards"));
-        assert!(shows(&page, "Without a death date"));
+        assert!(shows(&page, "Without a death date or “Is alive”"));
         let complete = page.statistics().unwrap().overview.persons - total;
         assert!(shows(&page, &complete.to_string()));
         assert!(shows(&page, "complete cards"));
@@ -1043,7 +1038,7 @@ mod tests {
         // The list stays as long while the tree does not change.
         page.refresh(
             &document,
-            WarningChecks::default(),
+            WarningChecks::on(0),
             CompletenessChecks::default(),
         );
         assert_eq!(page.incomplete_shown, 2 * INCOMPLETE_PAGE);
@@ -1064,16 +1059,17 @@ mod tests {
         let mut page = StatisticsView::default();
         page.refresh(
             &document,
-            WarningChecks::default(),
+            WarningChecks::on(0),
             CompletenessChecks::default(),
         );
         assert!(shows(&page, "Without a birth date"));
         assert!(!shows(&page, "Without an exact birth date"));
 
         let strict = CompletenessChecks { exact_dates: true };
-        page.refresh(&document, WarningChecks::default(), strict);
+        page.refresh(&document, WarningChecks::on(0), strict);
         assert_eq!(page.statistics().unwrap().incomplete.checks, strict);
         assert!(shows(&page, "Without an exact birth date"));
+        assert!(shows(&page, "Without an exact death date or “Is alive”"));
         assert!(shows(&page, "With a marriage not exactly dated"));
         assert!(!shows(&page, "Without a birth date"));
     }
@@ -1097,7 +1093,7 @@ mod tests {
         let mut page = StatisticsView::default();
         page.refresh(
             &document,
-            WarningChecks::default(),
+            WarningChecks::on(0),
             CompletenessChecks::default(),
         );
         let shows = |page: &StatisticsView, document: &Document, label: &str| {
@@ -1121,7 +1117,7 @@ mod tests {
             .unwrap();
         page.refresh(
             &document,
-            WarningChecks::default(),
+            WarningChecks::on(0),
             CompletenessChecks::default(),
         );
         assert!(shows(&page, &document, "Import warnings"));

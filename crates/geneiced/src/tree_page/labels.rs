@@ -44,6 +44,7 @@ pub struct CardText {
     /// The title of nobility, on a line of its own under the first names.
     pub title: Option<String>,
     pub birth: String,
+    /// The death, or that the person is alive.
     pub death: String,
     /// The thumbnail of the person's own picture.
     pub picture: Option<image::Handle>,
@@ -201,6 +202,11 @@ impl Labels {
                 tree.unique_event(id, kind)
                     .map_or_else(unknown, |event| localizer.date(&event.date))
             };
+            let death = if person.alive {
+                localizer.text(msg::CARD_ALIVE)
+            } else {
+                localizer.format(msg::CARD_DEATH, &[("date", date(EventKind::Death).into())])
+            };
             let width = metrics::TEXT_WIDTH;
             let last_name = person.surname().map_or_else(unknown, str::to_owned);
             let all = self.display.all_first_names && !person.first_names.is_empty();
@@ -237,12 +243,7 @@ impl Labels {
                     metrics::DATE_SIZE,
                     Font::DEFAULT,
                 ),
-                death: fit(
-                    localizer.format(msg::CARD_DEATH, &[("date", date(EventKind::Death).into())]),
-                    width,
-                    metrics::DATE_SIZE,
-                    Font::DEFAULT,
-                ),
+                death: fit(death, width, metrics::DATE_SIZE, Font::DEFAULT),
                 picture: person.picture.as_ref().map(|picture| {
                     image::Handle::from_path(pictures::thumbnail_path(pictures_dir, picture))
                 }),

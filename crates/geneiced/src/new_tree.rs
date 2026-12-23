@@ -74,15 +74,11 @@ impl Form {
         !self.name.trim().is_empty()
     }
 
-    /// First names are typed in one field, separated by spaces. The identifier
-    /// is assigned when the tree is created.
+    /// First names are typed in one field, separated by commas. The
+    /// identifier is assigned when the tree is created.
     fn root_person(&self) -> Person {
         Person {
-            first_names: self
-                .first_names
-                .split_whitespace()
-                .map(str::to_owned)
-                .collect(),
+            first_names: self.first_names.split(',').map(str::to_owned).collect(),
             last_name: self.last_name.clone(),
             sex: self.sex,
             ..Person::new(PersonId::from_raw(1))
@@ -166,7 +162,7 @@ mod tests {
     fn filled() -> Form {
         let mut form = Form::default();
         form.update(Message::Name("  Valbrume  ".into()));
-        form.update(Message::FirstNames(" Aube   Line ".into()));
+        form.update(Message::FirstNames(" Aube ,  Marie Line , ".into()));
         form.update(Message::LastName(" Valbrume ".into()));
         form.update(Message::Sex(Sex::Female));
         form
@@ -179,7 +175,7 @@ mod tests {
             panic!("the form should submit");
         };
         assert_eq!(name, "Valbrume");
-        assert_eq!(root.first_names, ["Aube", "Line"]);
+        assert_eq!(root.first_names, ["Aube", "Marie Line"]);
         assert_eq!(root.last_name, "Valbrume");
         assert_eq!(root.sex, Sex::Female);
     }

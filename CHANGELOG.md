@@ -40,9 +40,15 @@ the settings allow to change the way it is rendered for persons with a lot / lon
 first names.
 - The cards can show the first names before the last name, as chosen in the
   settings.
+- **Is alive**: a new tick beside the death in the full card, off by default.
+  A person without a death date is complete only when ticked as alive. The tick
+  is hidden for persons older than 120 (a setting, on by default), and a new 
+  warning flags those ticked as alive. The statistics count them too.
 - **Strict completion** (settings, off by default): a card gets its complete
   check only when its birth, death and marriage dates are exact (a day, a
   month and a year). The incomplete cards of the statistics follow it too.
+- **Ages of parents** (settings): any age is accepted, as long as the youngest
+  is below the oldest, and a message says why the ages typed are not used.
 - **Duplicate events warning** (can be turned off in the settings): two
   events of the same type, with the same date and the same persons, are each
   flagged in the life of the full card, with buttons to delete that copy or
@@ -71,6 +77,13 @@ an icon.
   them; their Close and Cancel buttons are gone. The form of a new person
   closes with its × or Escape only, so that a stray click does not lose what
   was typed.
+- **Parents**: the full card lists each parent with Replace, which opens a
+  search of the person taking their place, and ×, which removes them. Only
+  that person changes: their brothers and sisters keep their parents.
+- **First names** can now be seperated by a comma.
+- **Professions** are always saved in lowercase.
+- **Dates**: the qualifier of a date (about, before, after, between) can be
+  chosen before the date is typed, instead of going back to "exact".
 
 ## 0.2.0
 

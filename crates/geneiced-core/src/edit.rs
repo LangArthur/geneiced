@@ -38,6 +38,8 @@ pub enum EditError {
     BothParentsKnown,
     #[error("this person is already a parent of the child")]
     AlreadyParent,
+    #[error("this person is not a parent of the child")]
+    NotParent,
     #[error("the two parents are the same person")]
     SameParent,
     #[error("a person can never be their own ancestor")]
@@ -102,7 +104,7 @@ pub enum KindInput {
 /// One change made by the user. Text fields hold the text as typed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Change {
-    /// First names, separated by spaces.
+    /// First names, separated by commas: one of them may hold a space.
     FirstNames(String),
     LastName(String),
     MarriedName(String),
@@ -115,6 +117,8 @@ pub enum Change {
     Noble(bool),
     /// The title of nobility; it makes the person noble.
     Title(String),
+    /// Whether the person is alive; ignored when their death is recorded.
+    Alive(bool),
     Notes(String),
     Picture(Option<PictureFile>),
     Date(EventRef, Date),
@@ -335,6 +339,7 @@ fn command_kind(change: &Change) -> CommandKind {
         | Change::Professions(_)
         | Change::Noble(_)
         | Change::Title(_)
+        | Change::Alive(_)
         | Change::Notes(_)
         | Change::Picture(_) => CommandKind::EditPerson,
         Change::AddEvent(_) => CommandKind::AddEvent,
@@ -935,7 +940,7 @@ fn apply_change(
     let mut effect = ChangeEffect::default();
     match change {
         Change::FirstNames(text) => {
-            person.first_names = text.split_whitespace().map(str::to_owned).collect();
+            person.first_names = text.split(',').map(str::to_owned).collect();
         }
         Change::LastName(text) => person.last_name = text,
         Change::MarriedName(text) => person.married_name = Some(text),
@@ -953,6 +958,7 @@ fn apply_change(
             };
         }
         Change::Title(text) => person.noble_title = Some(text),
+        Change::Alive(alive) => person.alive = alive,
         Change::Notes(text) => person.notes = text,
         Change::Picture(picture) => person.picture = picture,
         Change::Date(target, date) => {
@@ -1142,6 +1148,9 @@ fn apply_change(
         Change::RenamePlace(..) => {}
     }
     record.person = record.person.clone().normalized();
+    if record.unique_event(EventKind::Death).is_some() {
+        record.person.alive = false;
+    }
     Ok(effect)
 }
 
