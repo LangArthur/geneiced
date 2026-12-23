@@ -362,7 +362,10 @@ fn open_tree_dialog<'a>(
             } else {
                 Length::Shrink
             };
-            scrollable(entries).height(height).into()
+            scrollable(entries)
+                .style(theme::scrolling)
+                .height(height)
+                .into()
         }
     };
     modal::frame(

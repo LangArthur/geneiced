@@ -30,6 +30,7 @@ of its version: its text becomes the notes of the GitHub release.
 - **UI update**: menu bar has been compacted, text in export and import modals
 has be rephrased and simplified. menu bar tone has been sets apart from the
 navigation bar.
+- **Light theme** full rework of the color palette
 - **Outside persons**: their cards are drawn like those of the family tree,
   with the check of a complete card and the warning badges. Pointing at a card
   or clicking it opens the full card beside it, as in the family tree, and a

@@ -118,7 +118,7 @@ impl TimelineCanvas<'_> {
         {
             Some([first, second, ..]) => (colors.sex(sex(*first)), Some(colors.sex(sex(*second)))),
             Some([only]) => (colors.sex(sex(*only)), None),
-            _ => (colors.unknown, None),
+            _ => (colors.sex(Sex::Unknown), None),
         }
     }
 }

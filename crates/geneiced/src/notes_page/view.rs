@@ -69,6 +69,7 @@ pub fn view<'a>(
         .spacing(24)
         .max_width(PAGE_MAX_WIDTH);
     let content = scrollable(container(body).padding(32).center_x(Length::Fill))
+        .style(theme::scrolling)
         .width(Length::Fill)
         .height(Length::Fill);
     // A press outside the filter closes its list.
@@ -201,7 +202,7 @@ fn tag_list<'a>(
     } else {
         Length::Shrink
     };
-    container(scrollable(rows).height(height))
+    container(scrollable(rows).style(theme::scrolling).height(height))
         .padding(8)
         .width(Length::Fill)
         .style(theme::suggestions)

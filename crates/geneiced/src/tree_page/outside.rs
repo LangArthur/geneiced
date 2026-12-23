@@ -124,6 +124,7 @@ fn gallery<'a>(
     .width(Length::Fill)
     .height(Length::Fixed(height));
     let scrolled = scrollable(cards)
+        .style(theme::scrolling)
         .id(GALLERY)
         .on_scroll(|viewport| Message::OutsideScrolled(viewport.absolute_offset().y))
         .width(Length::Fill)

@@ -1929,7 +1929,7 @@ impl<'a> Fields<'a> {
             tooltip(
                 button(text(l.text(label)).size(12))
                     .padding([2, 8])
-                    .style(button::secondary)
+                    .style(theme::secondary)
                     .on_press(message),
                 container(text(l.text(help)).size(13))
                     .padding(6)
@@ -2290,7 +2290,7 @@ impl<'a> Fields<'a> {
         let mut items: Vec<Element<'a, EditorMessage>> = Vec::new();
         for entry in record.life() {
             if !items.is_empty() {
-                items.push(rule::horizontal(1).into());
+                items.push(rule::horizontal(1).style(theme::separator).into());
             }
             items.push(match entry {
                 LifeEntry::Birth => self.unique_event(EventRef::Birth),

@@ -386,7 +386,7 @@ pub fn panel(app: &App, menu: Menu) -> Element<'_, Message> {
     for (index, section) in sections.into_iter().enumerate() {
         if index > 0 {
             entries = entries.push(
-                container(rule::horizontal(1))
+                container(rule::horizontal(1).style(theme::separator))
                     .height(Length::Fixed(SEPARATOR_HEIGHT))
                     .padding([4, 8]),
             );

@@ -704,7 +704,7 @@ pub fn view<'a, M: Clone + 'a>(
     }
     file_row = file_row.push(
         button(text(l.text(choose_label)))
-            .style(button::secondary)
+            .style(theme::secondary)
             .on_press_maybe(idle.then_some(Message::Choose)),
     );
     content = content.push(file_row);

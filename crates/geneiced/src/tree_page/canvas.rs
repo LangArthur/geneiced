@@ -746,8 +746,8 @@ fn draw_sosa(frame: &mut Frame, card: Rectangle, label: &str, style: &CardStyle<
         frame,
         pill,
         label,
-        style.colors.sex(style.sex),
-        style.colors.on_sex,
+        style.colors.badge(style.sex),
+        style.colors.on_badge,
         size,
     );
 }

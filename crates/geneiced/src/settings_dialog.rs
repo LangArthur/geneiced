@@ -191,7 +191,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
     let all_button = |label: MessageId, kinds: WarningKinds, on: bool| {
         button(text(l.text(label)).size(13))
             .padding([4, 10])
-            .style(button::secondary)
+            .style(theme::secondary)
             .on_press_maybe(
                 (settings.warning_kinds != kinds).then_some(Message::AllWarningsToggled(on)),
             )

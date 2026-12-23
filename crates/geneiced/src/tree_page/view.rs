@@ -186,7 +186,7 @@ fn view_buttons<'a>(page: &'a TreeView, l: &'a Localizer) -> Element<'a, Message
         let style = if active {
             button::primary
         } else {
-            button::secondary
+            theme::floating_button
         };
         let color = if active {
             floating::on_primary
@@ -208,7 +208,7 @@ fn view_buttons<'a>(page: &'a TreeView, l: &'a Localizer) -> Element<'a, Message
     let fit = container(floating::icon_button(
         icons::fit_to_screen(floating::on_secondary),
         l.text(msg::TREE_FIT),
-        button::secondary,
+        theme::floating_button,
         Message::Fit,
     ))
     .id(FIT_BUTTON);
@@ -344,7 +344,7 @@ fn tree_settings<'a>(page: &'a TreeView, l: &'a Localizer) -> Element<'a, Messag
             .interaction(mouse::Interaction::Pointer),
         );
     }
-    content = content.push(container(rule::horizontal(1)).padding([2, 0]));
+    content = content.push(container(rule::horizontal(1).style(theme::separator)).padding([2, 0]));
     content = content.push(
         row![
             settings_button(icons::home, root, widths.button, Some(Message::ShowRoot)),
@@ -914,15 +914,15 @@ fn person_form<'a>(
     ) {
         sections.extend([
             copy.into(),
-            rule::horizontal(1).into(),
+            rule::horizontal(1).style(theme::separator).into(),
             heading(l.text(msg::PARENT_FORM_NEW)),
         ]);
     }
     sections.extend([
         fields.names().map(Message::Editor),
-        rule::horizontal(1).into(),
+        rule::horizontal(1).style(theme::separator).into(),
         fields.life().map(Message::Editor),
-        rule::horizontal(1).into(),
+        rule::horizontal(1).style(theme::separator).into(),
         fields.notes().map(Message::Editor),
     ]);
     if let Some(error) = &form.error {
@@ -939,7 +939,9 @@ fn person_form<'a>(
     // which stay visible.
     let content = column![
         title,
-        scrollable(Column::with_children(sections).spacing(14).padding(4)).height(Length::Fill),
+        scrollable(Column::with_children(sections).spacing(14).padding(4))
+            .style(theme::scrolling)
+            .height(Length::Fill),
         actions,
     ]
     .spacing(14);

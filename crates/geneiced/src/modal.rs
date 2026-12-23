@@ -88,6 +88,7 @@ pub fn frame<'a, M: Clone + 'a>(
         Height::Scrolling => column![
             container(title).padding(Padding::ZERO.left(RING_OUTSET)),
             scrollable(container(body).padding(Padding::new(RING_OUTSET).right(16)))
+                .style(theme::scrolling)
                 .height(Length::Fill),
         ]
         .spacing(SPACING - RING_OUTSET),

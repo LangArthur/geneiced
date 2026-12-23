@@ -367,7 +367,7 @@ impl Summary {
             } else {
                 Length::Shrink
             };
-            content = content.push(scrollable(list).height(height));
+            content = content.push(scrollable(list).style(theme::scrolling).height(height));
         }
         content
     }

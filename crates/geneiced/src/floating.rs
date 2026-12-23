@@ -61,9 +61,9 @@ pub fn on_primary(theme: &Theme) -> Color {
     theme.extended_palette().primary.base.text
 }
 
-/// The colour of texts and icons on a secondary button.
+/// The colour of texts and icons on a secondary button of a chart.
 pub fn on_secondary(theme: &Theme) -> Color {
-    theme.extended_palette().secondary.base.text
+    theme::floating_button(theme, button::Status::Active).text_color
 }
 
 /// A text of a floating box, drawn on one line, shaped as

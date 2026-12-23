@@ -151,6 +151,7 @@ pub fn view<'a>(
         .push(life(statistics, tree, l))
         .push(rankings(statistics, l));
     scrollable(container(content).padding(32).width(Length::Fill))
+        .style(theme::scrolling)
         .width(Length::Fill)
         .height(Length::Fill)
         .into()
@@ -352,7 +353,7 @@ fn incomplete_list<'a>(
     let toggle = |label: MessageId| {
         button(text(l.text(label)).size(13))
             .padding([4, 10])
-            .style(button::secondary)
+            .style(theme::secondary)
             .on_press(Message::ToggleIncomplete)
     };
     let count = text(l.format(
@@ -450,7 +451,7 @@ fn incomplete_list<'a>(
                 .size(13),
             )
             .padding([4, 10])
-            .style(button::secondary)
+            .style(theme::secondary)
             .on_press(Message::ShowMoreIncomplete),
         );
     }
@@ -483,7 +484,7 @@ fn import_warnings_list<'a>(
     let toggle = |label: MessageId| {
         button(text(l.text(label)).size(13))
             .padding([4, 10])
-            .style(button::secondary)
+            .style(theme::secondary)
             .on_press(Message::ToggleImportWarnings)
     };
     let count = text(l.format(
@@ -567,7 +568,7 @@ fn import_warnings_list<'a>(
                 .size(13),
             )
             .padding([4, 10])
-            .style(button::secondary)
+            .style(theme::secondary)
             .on_press(Message::ShowMoreImportWarnings),
         );
     }
