@@ -547,44 +547,56 @@ fn rankings_keep_the_most_frequent_entries() {
 /// on the same machine keeps the test independent of its speed, unlike a
 /// time limit (CI runners are several times slower than a development
 /// computer, and debug builds than release builds).
+///
+/// The sizes are timed in turn, and more often when the ratio is too high:
+/// other programs starting or stopping would otherwise slow only one of them.
 #[test]
 fn statistics_grow_linearly_with_the_tree() {
-    /// The best of a few computations on a complete tree of `generations`,
-    /// so that a pause of a busy machine does not count.
-    fn best_time(generations: u32) -> std::time::Duration {
-        let tree = generate(GeneratorConfig {
+    const MIN_ROUNDS: usize = 3;
+    const MAX_ROUNDS: usize = 12;
+    const MAX_RATIO: f64 = 3.0;
+
+    fn complete_tree(generations: u32) -> FamilyTree {
+        generate(GeneratorConfig {
             generations,
             parent_probability: 100,
             ..GeneratorConfig::default()
         })
-        .unwrap();
-        let persons = (1 << generations) - 1;
-        (0..3)
-            .map(|_| {
-                let start = std::time::Instant::now();
-                let statistics = statistics(&tree);
-                let elapsed = start.elapsed();
-                assert_eq!(statistics.overview.persons, persons);
-                assert_eq!(statistics.quality.with_birth_date, persons);
-                assert_eq!(statistics.generations.rows.len(), generations as usize - 1);
-                assert!(
-                    statistics
-                        .generations
-                        .rows
-                        .iter()
-                        .all(|row| row.completeness() == 1.0 && row.collapse() == 0.0)
-                );
-                elapsed
-            })
-            .min()
-            .unwrap()
+        .unwrap()
     }
 
-    let small = best_time(13);
-    let large = best_time(14);
-    let ratio = large.as_secs_f64() / small.as_secs_f64();
+    fn time(tree: &FamilyTree, generations: u32) -> std::time::Duration {
+        let persons = (1 << generations) - 1;
+        let start = std::time::Instant::now();
+        let statistics = statistics(tree);
+        let elapsed = start.elapsed();
+        assert_eq!(statistics.overview.persons, persons);
+        assert_eq!(statistics.quality.with_birth_date, persons);
+        assert_eq!(statistics.generations.rows.len(), generations as usize - 1);
+        assert!(
+            statistics
+                .generations
+                .rows
+                .iter()
+                .all(|row| row.completeness() == 1.0 && row.collapse() == 0.0)
+        );
+        elapsed
+    }
+
+    let (small_tree, large_tree) = (complete_tree(13), complete_tree(14));
+    let mut small = std::time::Duration::MAX;
+    let mut large = std::time::Duration::MAX;
+    let mut ratio = f64::INFINITY;
+    for round in 1..=MAX_ROUNDS {
+        small = small.min(time(&small_tree, 13));
+        large = large.min(time(&large_tree, 14));
+        ratio = large.as_secs_f64() / small.as_secs_f64();
+        if round >= MIN_ROUNDS && ratio < MAX_RATIO {
+            break;
+        }
+    }
     assert!(
-        ratio < 3.0,
+        ratio < MAX_RATIO,
         "{small:?} for 8,191 persons, {large:?} for 16,383 persons ({ratio:.2} times)"
     );
 }
