@@ -17,13 +17,12 @@ The only exception is the scop and engineering section.
 
 # Scope
 
-Every v1 page exists, and the Heredis import is done. Not done yet:
+Every v1 page exists, and the GEDCOM and Heredis imports are done. Not done yet:
 
 - Graph view (V2): a free-floating network of the relations of all persons.
 - Minimap of the tree, PDF or image export and reports (V2).
 - A browsable list of the undo history, an online map (maybe V2).
 - When deleting a person, re-attaching the persons linked to them to someone else (V2).
-- GEDCOM import.
 - Heredis `.hmwsav` archives (waiting for a sample) and Heredis versions other than 20.2.
 - Keyboard shortcuts for the menu entries.
 - Notes: an editor where the Markdown is rendered while it is typed, the syntax hidden outside the line being edited (like Obsidian), replacing the styled source.
@@ -260,18 +259,41 @@ Two views, the tree view and the fan chart, chosen with icon buttons.
 
 # Import
 
-- Creates a new tree (never merges) from a Heredis `.heredis` file of schema 713 (Heredis PC 20.2); others are refused with the reason. The format is described in `docs/heredis-format.md`.
+- Creates a new tree (never merges) from a GEDCOM file (`.ged`), a GEDZIP archive (`.gdz`) or a Heredis file (`.heredis`); others are refused with the reason.
 - The file is opened read-only. A copy of it and a plain-text report (everything not imported or changed, by person, in the application's language, a snapshot) are kept in the tree's `import/` folder.
+- Every conversion or unreadable value is an import warning (see [Data quality](#data-quality)).
+- What both formats share: dates are GEDCOM dates. `CAL` and `EST` → About, `FROM … TO` → Between, `FROM` → After, `TO` → Before; Julian and republican dates with a day converted to Gregorian, year-only Julian dates kept; an unreadable date becomes unknown.
+
+## GEDCOM
+
+- Versions 7, 5.5.1 and 5.5. Text in UTF-8 or UTF-16, or in ANSI (Windows-1252) or ANSEL when it is not valid UTF-8; an encoding that cannot be followed is reported.
+- The file names no root person: the dialog proposes its first person, and another one can be searched before importing. Persons not linked to the root person are outside persons.
+- The name proposed is the tree's name in the exports of Geneiced, else the file's.
+- Mapping:
+  - names: `GIVN` and `SURN`, else the `NAME` itself; a `NAME` of `TYPE MARRIED` or `_MARNM` is the married name, `NICK` and every other `NAME` nicknames; prefixes and suffixes in the notes; the first `TITL` the noble title; `OCCU` the professions;
+  - `BIRT`, `DEAT`, `MARR` and `BAPM`, `CHR`, `CHRA` (baptism) are the built-in events, `EVEN` a custom event of its `TYPE`; a second birth or death is a custom event of that name;
+  - any other fact of a person (burial, census, religion, education, residence...) is a custom event only when it has a date; otherwise it is added to the notes;
+  - events of a couple other than marriages (divorce, engagement, banns...) are custom events shared by both partners, dated or not; a couple with no child and no marriage gets an undated marriage, unless the file says `NO MARR`;
+  - the same event in the records of several persons who name each other (how Geneiced exports a shared event) is imported once;
+  - `ASSO` of an event is another person of the event, their role in its description; `ASSO` of a person is a line of their notes;
+  - sources of an event make its source text; those of a person or a name are "Source: ..." lines of the notes;
+  - a person has one family: their birth family (`PEDI`), else the first; the others are in the report, as are parents who would make someone their own ancestor;
+  - partners: `HUSB` in the first slot and `WIFE` in the second, a man always before a woman; two `FAM` of the same couple are one family;
+  - `NO DEAT` ticks the person as alive, unless its period ends before the date of the file;
+  - picture: the media marked `_PRIM`, else the first PNG or JPEG, read from the archive, or from its path, then beside the file or in its `media` folder. Pictures on the web or on another computer of the network are never fetched;
+  - the rest is in the report, except the record-keeping of the software that wrote the file (`CHAN`, `UID`, `RIN`, `SUBM`...).
+
+## Heredis
+
+- Schema 713 (Heredis PC 20.2) only. The format is described in `docs/heredis-format.md`.
 - Mapping:
   - root person: Heredis' de cujus; every person is imported, those not linked to it being outside persons;
   - names: first names split on spaces, nicknames on commas, alternate name type 4 the married name, the others nicknames; `Titre` the noble title; prefixes and suffixes in the notes;
-  - dates: `CAL` and `EST` → About, `FROM … TO` → Between, `FROM` → After, `TO` → Before; Julian and republican dates with a day converted to Gregorian, year-only Julian dates kept; an unreadable date becomes unknown;
   - types other than birth, baptism, death and marriages become custom types with their French names; union events other than marriages are custom events shared by both partners; a union with no child and no marriage gets an undated marriage;
   - persons sharing a census or a residence are linked to the event; the other roles are other persons, their role named in the description;
   - fields without an equivalent become labelled lines of the event's description; the cited sources make the source text;
   - places: "Ville, Département, Pays", their other details in the report;
   - picture: the main media, else the first, read from its path, the `Media` folder beside the file, else the thumbnail.
-- Every conversion or unreadable value is an import warning (see [Data quality](#data-quality)).
 
 # Undo and redo
 
@@ -368,7 +390,8 @@ The user's Flaticon icons are in `crates/geneiced/assets`, traced into vector pa
 - `geneiced-storage`: library, trees, migrations, autosave, pictures, import of a whole tree.
 - `geneiced-layout`: tree view, fan chart, timeline and chain layouts, camera.
 - `geneiced-i18n`: localisation.
-- `geneiced-gedcom`: GEDCOM 7 and GEDZIP export.
+- `geneiced-import`: what the imports share, GEDCOM dates and the layout of the report.
+- `geneiced-gedcom`: GEDCOM and GEDZIP export and import.
 - `geneiced-heredis`: Heredis reader, mapping and report.
 - `geneiced-update`: update check.
 - `geneiced`: the iced application, a thin layer over the libraries.

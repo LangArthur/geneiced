@@ -179,7 +179,7 @@ pub enum Dialog {
     SaveAs(save_as::Form),
     /// The export of the open tree, whose state is kept in its workspace.
     Export,
-    /// The import of a Heredis file, whose state is kept in the application.
+    /// The import of a file, whose state is kept in the application.
     Import,
     Settings,
     ChangeRoot(change_root::Dialog),
@@ -1537,10 +1537,12 @@ impl App {
                 if self.menu.is_some() {
                     return self.open_menu(None);
                 }
-                if let Some(Dialog::ChangeRoot(dialog)) = &mut self.dialog
-                    && dialog.escape()
-                {
-                    // Its search results closed first.
+                let results_closed = match &mut self.dialog {
+                    Some(Dialog::ChangeRoot(dialog)) => dialog.escape(),
+                    Some(Dialog::Import) => self.import.escape(),
+                    _ => false,
+                };
+                if results_closed {
                     return Task::none();
                 }
                 if self.dialog.is_some() {
@@ -1582,9 +1584,16 @@ impl App {
                 direction,
                 captured,
             } => {
-                if let Some(Dialog::ChangeRoot(dialog)) = &mut self.dialog {
-                    dialog.move_highlight(direction);
-                    return Task::none();
+                match &mut self.dialog {
+                    Some(Dialog::ChangeRoot(dialog)) => {
+                        dialog.move_highlight(direction);
+                        return Task::none();
+                    }
+                    Some(Dialog::Import) => {
+                        self.import.move_highlight(direction);
+                        return Task::none();
+                    }
+                    _ => {}
                 }
                 let localizer = &self.localizer;
                 let workspace = match &mut self.tree {
@@ -3536,6 +3545,7 @@ mod tests {
         let request = import_dialog::ImportRequest {
             file,
             name: "Morel".into(),
+            source: import_dialog::Source::Heredis,
         };
         let result = iced::futures::executor::block_on(import_dialog::run(
             library,
@@ -3551,6 +3561,46 @@ mod tests {
         assert!(matches!(app.dialog(), Some(Dialog::ImportSummary(_))));
         assert!(shows(&app, "Import finished"));
         let _ = app.update(Message::Import(import_dialog::Message::CloseSummary));
+        assert!(app.dialog().is_none());
+    }
+
+    #[test]
+    fn the_keyboard_drives_the_search_of_the_imported_root_person() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut app, _) = start(dir.path());
+        let _ = app.update(Message::MenuAction(menu::Action::Import));
+        let path = dir.path().join("Morel.ged");
+        let _ = app.update(Message::Import(import_dialog::Message::Choose));
+        let _ = app.update(Message::Import(import_dialog::Message::Chosen(Some(
+            path.clone(),
+        ))));
+        std::fs::write(
+            &path,
+            "0 HEAD\n0 @A@ INDI\n1 NAME Jeanne /Morel/\n0 @B@ INDI\n1 NAME Ode /Morel/\n0 TRLR",
+        )
+        .unwrap();
+        let result = import_dialog::check(&path, Language::English).map_err(Arc::new);
+        let _ = app.update(Message::Import(import_dialog::Message::Checked {
+            path,
+            result,
+        }));
+        assert!(shows(&app, "Root person"));
+
+        let search = import_dialog::Message::SearchRoot("morel".into());
+        let _ = app.update(Message::Import(search));
+        assert!(shows(&app, "Ode Morel"));
+        let _ = app.update(Message::Shortcut(Shortcut::Arrow {
+            direction: crate::shortcuts::Direction::Down,
+            captured: true,
+        }));
+        let _ = app.update(Message::Import(import_dialog::Message::SubmitRoot));
+        assert!(!shows(&app, "Jeanne Morel"));
+
+        let search = import_dialog::Message::SearchRoot("morel".into());
+        let _ = app.update(Message::Import(search));
+        let _ = app.update(Message::Shortcut(Shortcut::Escape));
+        assert!(matches!(app.dialog(), Some(Dialog::Import)));
+        let _ = app.update(Message::Shortcut(Shortcut::Escape));
         assert!(app.dialog().is_none());
     }
 

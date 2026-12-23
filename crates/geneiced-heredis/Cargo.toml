@@ -15,6 +15,7 @@ test-support = []
 [dependencies]
 geneiced-core.workspace = true
 geneiced-i18n.workspace = true
+geneiced-import.workspace = true
 rusqlite.workspace = true
 thiserror.workspace = true
 tracing.workspace = true

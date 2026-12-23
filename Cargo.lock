@@ -1233,9 +1233,12 @@ name = "geneiced-gedcom"
 version = "0.3.0"
 dependencies = [
  "geneiced-core",
+ "geneiced-i18n",
+ "geneiced-import",
  "tempfile",
  "thiserror 2.0.21",
  "tracing",
+ "unicode-normalization",
  "zip",
 ]
 
@@ -1245,6 +1248,7 @@ version = "0.3.0"
 dependencies = [
  "geneiced-core",
  "geneiced-i18n",
+ "geneiced-import",
  "rusqlite",
  "tempfile",
  "thiserror 2.0.21",
@@ -1260,6 +1264,14 @@ dependencies = [
  "thiserror 2.0.21",
  "tracing",
  "unic-langid",
+]
+
+[[package]]
+name = "geneiced-import"
+version = "0.3.0"
+dependencies = [
+ "geneiced-core",
+ "geneiced-i18n",
 ]
 
 [[package]]

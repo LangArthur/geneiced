@@ -1083,26 +1083,124 @@ import-report-source-media = Média de la source « { $title } » non importé :
 import-report-place-media = Média du lieu « { $name } » non importé : { $path }
 import-report-event-without-person = « { $event } » sans personne dans le fichier, non importé ({ $date })
 
+## GEDCOM import: description and note lines, roles, facts and the leftover report.
+
+import-line-type = Type : { $value }
+import-line-address = Adresse : { $value }
+import-line-contact = Contact : { $value }
+import-line-agency = Organisme : { $value }
+import-line-date-phrase = Date telle qu’écrite : { $value }
+import-line-source = Source : { $value }
+import-line-fact = { $name } : { $value }
+import-role-associated = Personne associée
+import-role-child-of = Enfant
+import-role-clergy = Membre du clergé
+import-role-friend = { $sex ->
+    [female] Amie
+   *[other] Ami
+}
+import-role-multiple = { $sex ->
+    [female] Née ensemble (jumelle...)
+   *[other] Né ensemble (jumeau...)
+}
+import-role-neighbour = { $sex ->
+    [female] Voisine
+   *[other] Voisin
+}
+import-role-parent = Parent
+import-role-spouse = { $sex ->
+    [female] Épouse
+   *[other] Époux
+}
+import-pedigree-adopted = adoption
+import-pedigree-foster = placement
+import-source-author = Auteur : { $value }
+import-source-publication = Publication : { $value }
+import-source-page = Page : { $value }
+import-source-quality = Fiabilité (0 à 3) : { $value }
+import-fact-adoption = Adoption
+import-fact-annulment = Annulation du mariage
+import-fact-banns = Bans
+import-fact-bar-mitzvah = Bar-mitsva
+import-fact-bat-mitzvah = Bat-mitsva
+import-fact-blessing = Bénédiction
+import-fact-burial = Inhumation
+import-fact-caste = Caste
+import-fact-census = Recensement
+import-fact-children = Nombre d’enfants
+import-fact-confirmation = Confirmation
+import-fact-cremation = Crémation
+import-fact-description = Description physique
+import-fact-divorce = Divorce
+import-fact-divorce-filed = Demande de divorce
+import-fact-education = Instruction
+import-fact-emigration = Émigration
+import-fact-engagement = Fiançailles
+import-fact-event = Événement
+import-fact-first-communion = Première communion
+import-fact-graduation = Diplôme
+import-fact-identification = Numéro d’identification
+import-fact-immigration = Immigration
+import-fact-marriages = Nombre de mariages
+import-fact-marriage-contract = Contrat de mariage
+import-fact-marriage-licence = Autorisation de mariage
+import-fact-marriage-settlement = Convention matrimoniale
+import-fact-nationality = Nationalité
+import-fact-naturalisation = Naturalisation
+import-fact-occupation = Profession
+import-fact-ordination = Ordination
+import-fact-other = Fait
+import-fact-probate = Homologation du testament
+import-fact-property = Biens
+import-fact-religion = Religion
+import-fact-residence = Domicile
+import-fact-retirement = Retraite
+import-fact-social-security = Numéro de sécurité sociale
+import-fact-title = Titre
+import-fact-will = Testament
+import-report-title-gedcom = Rapport d’import GEDCOM
+import-report-structure = Non importé : { $text }
+import-report-event-structure = Détail de « { $event } » non importé : { $text }
+import-report-union-structure = Détail de l’union avec { $name } non importé : { $text }
+import-report-source-structure = Détail de la source « { $title } » non importé : { $text }
+import-report-other-parents = Autres parents non importés : { $names }
+import-report-other-parents-kind = Autres parents non importés : { $names } ({ $kind })
+import-report-parents-kind = Les parents ont été importés sans leur type de lien : { $kind }
+import-report-parents-loop = Parents non importés, car cette personne serait son propre ancêtre : { $names }
+import-report-encoding = Le fichier indique que son texte est encodé en « { $name } », ce qui n’a pas pu être suivi : vérifiez les lettres accentuées
+import-report-encoding-unknown = Le fichier n’indique pas comment son texte est encodé : vérifiez les lettres accentuées
+import-report-file-note = Note du fichier : { $note }
+import-report-line = Ligne non comprise : { $text }
+import-report-unused-note = Note utilisée par aucun élément importé : { $note }
+
 ## Import dialog, its summary and the import warnings.
 
-import-title = Importer un fichier Heredis
-import-intro = Créez un nouvel arbre à partir d’un fichier Heredis. Seuls les fichiers de Heredis 20.2 peuvent être importés pour le moment.
-import-original = Le fichier Heredis n’est pas modifié. Une copie est gardée avec le nouvel arbre, à côté d’un rapport d'import.
+import-title = Importer un arbre
+import-intro = Créez un nouvel arbre à partir d’un fichier GEDCOM (.ged, versions 7 et 5.5), d’une archive GEDZIP (.gdz) ou d’un fichier Heredis (.heredis, Heredis 20.2 uniquement).
+import-original = Le fichier n’est pas modifié. Une copie est gardée avec le nouvel arbre, à côté d’un rapport d’import.
 import-warnings-help = Chaque valeur que l’import a modifiée ou n’a pas pu lire (calendriers, dates approximatives, photos) reçoit un avertissement d’import sur la fiche de sa personne.
 import-choose = Choisir un fichier…
 import-checking = Vérification du fichier…
 import-file = Fichier
 import-name = Nom du nouvel arbre
+import-root = Personne racine
+import-root-help = La personne à partir de laquelle l’arbre est construit. La première personne du fichier est proposée, et la personne racine peut être changée plus tard.
 import-button = Importer
 import-busy = Import en cours…
-import-dialog-title = Choisir un fichier Heredis
-import-dialog-filter = Fichiers Heredis
+import-dialog-title = Choisir un fichier à importer
+import-dialog-filter = Fichiers GEDCOM, GEDZIP et Heredis
 notify-import-failed = L’import a échoué : { $error }
 error-heredis-not-heredis = { $path } n’est pas un fichier Heredis
 error-heredis-version = ce fichier Heredis est de la version { $version }, et seuls les fichiers de Heredis 20.2 (version 713) peuvent être importés
 error-heredis-read = le fichier Heredis ne peut pas être lu
 error-heredis-inconsistent = le fichier Heredis contient des données qui ne peuvent pas être importées
 error-heredis-empty = le fichier Heredis ne contient aucune personne
+error-gedcom-not-gedcom = { $path } n’est pas un fichier GEDCOM
+error-gedcom-version = ce fichier GEDCOM est de la version { $version }, et seules les versions 7 et 5.5 peuvent être importées
+error-gedcom-read = { $path } ne peut pas être lu
+error-gedcom-too-large = { $path } est trop volumineux pour être importé
+error-gedcom-inconsistent = le fichier GEDCOM contient des données qui ne peuvent pas être importées
+error-gedcom-empty = le fichier GEDCOM ne contient aucune personne
 import-summary-title = Import terminé
 import-summary-tree = L’arbre « { $name } » est ouvert.
 import-summary-persons = Personnes de l’arbre

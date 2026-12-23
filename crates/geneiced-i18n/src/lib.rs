@@ -722,6 +722,8 @@ mod tests {
             "title",
             "code",
             "dates",
+            "text",
+            "kind",
         ]
         .into_iter()
         .map(|name| (name, FluentValue::from("x")))
