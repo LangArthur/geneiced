@@ -49,9 +49,9 @@ pub enum Page {
     /// The outside persons section of the family tree page.
     OutsidePersons,
     Timeline,
+    Notes,
     Statistics,
     Relationship,
-    Notes,
 }
 
 impl Page {
@@ -59,9 +59,9 @@ impl Page {
         Page::FamilyTree,
         Page::OutsidePersons,
         Page::Timeline,
+        Page::Notes,
         Page::Statistics,
         Page::Relationship,
-        Page::Notes,
     ];
 
     pub fn title(self) -> MessageId {
@@ -69,9 +69,9 @@ impl Page {
             Page::FamilyTree => msg::NAV_FAMILY_TREE,
             Page::OutsidePersons => msg::NAV_OUTSIDE_PERSONS,
             Page::Timeline => msg::NAV_TIMELINE,
+            Page::Notes => msg::NAV_NOTES,
             Page::Statistics => msg::NAV_STATISTICS,
             Page::Relationship => msg::NAV_RELATIONSHIP,
-            Page::Notes => msg::NAV_NOTES,
         }
     }
 
@@ -3950,6 +3950,27 @@ mod tests {
         )));
         let _ = app.update(Message::Converter(converter::Message::Close));
         assert!(app.converter().is_none());
+    }
+
+    #[test]
+    fn the_notes_are_right_beneath_the_timeline_in_the_navigation_bar() {
+        let dir = tempfile::tempdir().unwrap();
+        let (app, _) = start(dir.path());
+        let mut ui = simulator(view(&app));
+        let mut top = |page: Page| {
+            let id = crate::view::navigation_id(page);
+            match ui.find(iced_test::selector::id(id)) {
+                Ok(entry) => entry.bounds().y,
+                Err(error) => panic!("cannot find {id}: {error}"),
+            }
+        };
+        let timeline = top(Page::Timeline);
+        let next = Page::ALL
+            .into_iter()
+            .map(|page| (page, top(page)))
+            .filter(|(_, top)| *top > timeline)
+            .min_by(|(_, a), (_, b)| a.total_cmp(b));
+        assert_eq!(next.map(|(page, _)| page), Some(Page::Notes));
     }
 
     #[test]
