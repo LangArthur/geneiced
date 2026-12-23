@@ -132,6 +132,7 @@ Entries are grouped, separated by lines, greyed out when unusable; pointing at a
 - **Edit**: Undo, Redo | Cut, Copy, Paste (on the field being typed, Copy also on selected data text) | Find (the search of the family tree, or of the outside persons in their section) | Change the root person….
 - **Tools**: republican and Julian calendar converters.
 - **Help**: Check for updates, About Geneiced.
+- After the menus, Undo and Redo buttons: greyed out when not possible.
 
 ## Calendar converters
 
@@ -357,10 +358,10 @@ In both themes, what is raised (cards, panels, dialogs) is lighter than the page
 
 | Colour | Use |
 | --- | --- |
-| `#FFFFFF` | Raised surfaces, text on dark fills |
+| `#FFFFFF` | Raised surfaces, menu bar, text on dark fills |
 | `#F6F6F6` | Page, fields |
 | `#EDEDED` | Navigation bar |
-| `#E3E3E3` | Menu bar, elements under the pointer |
+| `#E3E3E3` | Elements under the pointer, tags, empty part of bars |
 | `#D4D4D4` | Borders of surfaces, separators |
 | `#00702F` | Primary: nearer to its base than shade 4 |
 | `#DDF3E4` | Current page and chosen entry of a list, their text in `#00702F` |

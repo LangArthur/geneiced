@@ -32,6 +32,8 @@ pub mod msg {
         MENU_EDIT => "menu-edit",
         MENU_EDIT_UNDO => "menu-edit-undo",
         MENU_EDIT_REDO => "menu-edit-redo",
+        MENU_UNDO_HINT => "menu-undo-hint",
+        MENU_REDO_HINT => "menu-redo-hint",
         MENU_EDIT_CUT => "menu-edit-cut",
         MENU_EDIT_COPY => "menu-edit-copy",
         MENU_EDIT_PASTE => "menu-edit-paste",

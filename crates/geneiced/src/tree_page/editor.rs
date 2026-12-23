@@ -1174,6 +1174,18 @@ impl Editor {
         self.pointer_on_suggestions = None;
     }
 
+    /// Whether [`step_typing`](Self::step_typing) would find a step; `None`
+    /// when the undo or redo is for the tree.
+    pub fn can_step_typing(&self, redo: bool) -> Option<bool> {
+        let history = &self.draft.as_ref()?.history;
+        let step = if redo {
+            history.can_redo()
+        } else {
+            history.can_undo()
+        };
+        (step || !self.is_unchanged()).then_some(step)
+    }
+
     /// Undoes a step of the typing in the field being typed, or redoes a
     /// step undone with `redo`. Once the field shows its saved text again
     /// and has no step left, it holds no draft any more (except a field

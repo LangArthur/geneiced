@@ -56,12 +56,12 @@ pub mod light {
 
     /// Borders of the surfaces and separators.
     pub const LINE: Color = color!(0xD4D4D4);
-    /// The menu bar, and what is under the pointer.
+    /// What is under the pointer, tags and the empty part of bars.
     pub const FILL: Color = color!(0xE3E3E3);
     /// The navigation bar.
     pub const BAR: Color = color!(0xEDEDED);
     pub const PAGE: Color = color!(0xF6F6F6);
-    /// Cards, panels and dialogs.
+    /// Cards, panels, dialogs and the menu bar.
     pub const RAISED: Color = color!(0xFFFFFF);
     pub const GREEN: Color = color!(0x00702F);
     /// Behind [`GREEN`] text: the current page, the chosen entry of a list.
@@ -258,6 +258,15 @@ pub fn separator(theme: &Theme) -> rule::Style {
     }
 }
 
+/// Lines at the edge of the menu bar and between its parts, like the borders
+/// of the surfaces.
+pub fn edge(theme: &Theme) -> rule::Style {
+    rule::Style {
+        color: line(theme),
+        ..rule::default(theme)
+    }
+}
+
 /// Scrolling areas: in the light theme, their bar at rest is a mid-grey, the
 /// default one being nearly black.
 pub fn scrolling(theme: &Theme, status: scrollable::Status) -> scrollable::Style {
@@ -312,12 +321,19 @@ pub fn floating(theme: &Theme) -> container::Style {
     }
 }
 
-/// The menu bar: one shade further from the page than the navigation bar.
+/// The menu bar, apart from the navigation bar beside it: raised in the
+/// light theme, and in the tone of the page in the dark one, whose raised
+/// surfaces have the tone of the navigation bar.
 pub fn menu_bar(theme: &Theme) -> container::Style {
-    let palette = theme.extended_palette();
+    let background = theme.extended_palette().background;
+    let surface = if theme.extended_palette().is_dark {
+        background.base
+    } else {
+        background.weak
+    };
     container::Style {
-        background: Some(palette.background.neutral.color.into()),
-        text_color: Some(palette.background.neutral.text),
+        background: Some(surface.color.into()),
+        text_color: Some(surface.text),
         ..container::Style::default()
     }
 }
@@ -958,12 +974,12 @@ pub fn menu_title(open: bool) -> impl Fn(&Theme, button::Status) -> button::Styl
         let highlighted =
             open || matches!(status, button::Status::Hovered | button::Status::Pressed);
         let (background, text_color) = match status {
-            button::Status::Disabled => (None, palette.background.stronger.color),
+            button::Status::Disabled => (None, disabled_text(theme)),
             _ if highlighted => (
                 Some(palette.background.weaker.color.into()),
                 palette.background.weaker.text,
             ),
-            _ => (None, palette.background.neutral.text),
+            _ => (None, palette.background.base.text),
         };
         button::Style {
             background,
@@ -1094,10 +1110,10 @@ mod tests {
             let theme = theme(preference);
             let menu_bar = color(menu_bar(&theme).background);
             let navigation = color(bar(&theme).background);
-            let page = theme.extended_palette().background.base.color;
-            // Further from the page than the navigation bar, in both themes.
-            let distance = |surface: Color| (luminance(surface) - luminance(page)).abs();
-            assert!(distance(menu_bar) > distance(navigation), "{preference:?}");
+            assert_ne!(menu_bar, navigation, "{preference:?}");
+            let edge = edge(&theme).color;
+            assert_ne!(edge, menu_bar, "{preference:?}");
+            assert_ne!(edge, navigation, "{preference:?}");
 
             let title = menu_title(false)(&theme, button::Status::Active);
             let ratio = contrast(menu_bar, title.text_color);
