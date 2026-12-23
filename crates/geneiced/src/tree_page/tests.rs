@@ -53,6 +53,8 @@ fn tree() -> FamilyTree {
     tree
 }
 
+const TODAY: i64 = 20_810;
+
 fn id(raw: i64) -> PersonId {
     PersonId::from_raw(raw)
 }
@@ -79,7 +81,7 @@ impl Fixture {
             document.tree(),
             TreeViewSettings::default(),
             dir.path().to_owned(),
-            WarningChecks::default(),
+            WarningChecks::on(TODAY),
             CompletenessChecks::default(),
             CardDisplay::default(),
         );
@@ -1121,7 +1123,7 @@ fn parents_too_old_or_dead_before_the_birth_are_flagged() {
     // Older parents allowed by the settings: Odon is no longer flagged.
     let mut checks = WarningChecks {
         ages: ParentAges::new(14, 95).unwrap(),
-        ..WarningChecks::default()
+        ..WarningChecks::on(TODAY)
     };
     fixture
         .view
@@ -1145,10 +1147,12 @@ fn complete_cards_are_marked() {
     let mut fixture = Fixture::new();
     // Names and sexes, but no dates: nobody is complete.
     assert!(!fixture.view.completeness.is_complete(id(1)));
-    // Aube, born recently, may still be alive: her card is complete.
+    // Aube misses a death date until she is ticked as alive.
     edit_elsewhere(&mut fixture, 1, born(1990));
+    assert!(!fixture.view.completeness.is_complete(id(1)));
+    edit_elsewhere(&mut fixture, 1, Change::Alive(true));
     assert!(fixture.view.completeness.is_complete(id(1)));
-    // Odon, born long ago, misses his death date until it is known.
+    // Odon misses his death date until it is known.
     edit_elsewhere(&mut fixture, 2, born(1850));
     assert!(!fixture.view.completeness.is_complete(id(2)));
     edit_elsewhere(
@@ -1171,6 +1175,7 @@ fn complete_cards_are_marked() {
 fn strict_completion_needs_exact_dates() {
     let mut fixture = Fixture::new();
     edit_elsewhere(&mut fixture, 1, born(1990));
+    edit_elsewhere(&mut fixture, 1, Change::Alive(true));
     assert!(fixture.view.completeness.is_complete(id(1)));
     let strict = CompletenessChecks { exact_dates: true };
     fixture
@@ -1258,6 +1263,116 @@ fn the_full_card_shows_editable_fields_warnings_and_suggestions() {
         &fixture,
         "Type the date as DD/MM/YYYY, MM/YYYY or YYYY."
     ));
+}
+
+#[test]
+fn a_person_is_ticked_as_alive_until_a_death_is_recorded() {
+    let mut fixture = Fixture::new();
+    let alive = |fixture: &Fixture| fixture.tree().person(id(1)).unwrap().alive;
+    fixture.open_card(1);
+    assert!(shows(&fixture, "Is alive"));
+    assert!(!alive(&fixture));
+    assert_eq!(death_line(&mut fixture, 1), "d. Unknown");
+
+    // Ticking keeps the fields of the death.
+    fixture.send(Message::Editor(EditorMessage::Alive(true)));
+    assert!(alive(&fixture));
+    assert!(shows(&fixture, "Is alive") && shows(&fixture, "Death"));
+    assert_eq!(death_line(&mut fixture, 1), "alive");
+
+    // A death date unticks and hides it.
+    edit_elsewhere(
+        &mut fixture,
+        1,
+        Change::Date(EventRef::Death, "2001".parse().unwrap()),
+    );
+    assert!(!alive(&fixture));
+    assert!(!shows(&fixture, "Is alive") && shows(&fixture, "Death"));
+    assert_eq!(death_line(&mut fixture, 1), "d. 2001");
+
+    // Undone, she is alive again.
+    let undone = fixture.document.undo().unwrap().unwrap();
+    fixture.view.tree_changed(
+        fixture.document.tree(),
+        &undone.operations,
+        &fixture.localizer,
+    );
+    assert!(alive(&fixture));
+    assert!(shows(&fixture, "Is alive"));
+    assert_eq!(death_line(&mut fixture, 1), "alive");
+}
+
+#[test]
+fn a_person_too_old_is_not_offered_to_be_ticked_as_alive() {
+    const WARNING: &str = "Ticked as alive, but older than 120.";
+    let mut fixture = Fixture::new();
+    fixture.open_card(1);
+    assert!(shows(&fixture, "Is alive"), "no birth date");
+    edit_elsewhere(&mut fixture, 1, born(1905));
+    assert!(shows(&fixture, "Is alive"), "not certainly older than 120");
+    edit_elsewhere(&mut fixture, 1, born(1904));
+    assert!(!shows(&fixture, "Is alive"));
+    assert!(!fixture.view.warnings.has_warnings(id(1)));
+
+    // Always shown when the setting is off.
+    let always = CardDisplay {
+        hide_alive_when_too_old: false,
+        ..CardDisplay::default()
+    };
+    fixture
+        .view
+        .set_card_display(fixture.document.tree(), &fixture.localizer, always);
+    assert!(shows(&fixture, "Is alive"));
+    fixture.send(Message::Editor(EditorMessage::Alive(true)));
+    assert!(fixture.view.warnings.has_warnings(id(1)));
+    assert!(shows(&fixture, WARNING));
+
+    // Once ticked, it stays until it is unticked.
+    fixture.view.set_card_display(
+        fixture.document.tree(),
+        &fixture.localizer,
+        CardDisplay::default(),
+    );
+    assert!(shows(&fixture, "Is alive") && shows(&fixture, WARNING));
+    fixture.send(Message::Editor(EditorMessage::Alive(false)));
+    assert!(!shows(&fixture, "Is alive") && !shows(&fixture, WARNING));
+    assert!(!fixture.view.warnings.has_warnings(id(1)));
+}
+
+#[test]
+fn the_person_form_does_not_offer_alive_to_a_person_too_old() {
+    let mut fixture = Fixture::new();
+    fixture.send(Message::AddParent(id(2)));
+    assert!(shows(&fixture, "Is alive"));
+    let birth = |year: &str| {
+        [
+            Message::Editor(EditorMessage::Input(
+                Field::Date(EventRef::Birth),
+                year.into(),
+            )),
+            Message::Editor(EditorMessage::Submit(Field::Date(EventRef::Birth))),
+        ]
+    };
+    for message in birth("1850") {
+        fixture.send(message);
+    }
+    assert!(!shows(&fixture, "Is alive"));
+    for message in birth("1950") {
+        fixture.send(message);
+    }
+    assert!(shows(&fixture, "Is alive"));
+}
+
+/// What the summary card of `person` says of their death.
+fn death_line(fixture: &mut Fixture, person: i64) -> String {
+    let labels = &mut fixture.view.labels;
+    labels.prepare(
+        [id(person)],
+        fixture.document.tree(),
+        &fixture.localizer,
+        std::path::Path::new(""),
+    );
+    labels.get(id(person)).unwrap().death.clone()
 }
 
 #[test]
@@ -2751,7 +2866,7 @@ fn a_copy_of_an_event_is_deleted_from_its_own_warning() {
 fn duplicate_events_are_not_flagged_when_turned_off() {
     let mut fixture = Fixture::new();
     baptised_twice(&mut fixture);
-    let mut checks = WarningChecks::default();
+    let mut checks = WarningChecks::on(TODAY);
     checks.kinds.set(WarningKind::DuplicateEvent, false);
     fixture
         .view

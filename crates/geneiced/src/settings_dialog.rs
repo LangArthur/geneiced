@@ -81,6 +81,12 @@ pub fn view(app: &App) -> Element<'_, Message> {
             display.married_name,
             Message::MarriedNameToggled,
         ),
+        option(
+            msg::SETTINGS_HIDE_ALIVE,
+            Some(msg::SETTINGS_HIDE_ALIVE_HELP),
+            display.hide_alive_when_too_old,
+            Message::HideAliveToggled,
+        ),
         column![text(l.text(msg::SETTINGS_NAME_ORDER)), orders].spacing(8),
         option(
             msg::SETTINGS_SHOW_ALL_FIRST_NAMES,
@@ -261,5 +267,6 @@ fn warning_kind_label(kind: WarningKind) -> MessageId {
         WarningKind::ParentTooOld => msg::SETTINGS_WARNING_PARENT_TOO_OLD,
         WarningKind::ParentDiedBeforeBirth => msg::SETTINGS_WARNING_PARENT_DIED_BEFORE_BIRTH,
         WarningKind::DuplicateEvent => msg::SETTINGS_WARNING_DUPLICATE_EVENT,
+        WarningKind::AliveTooOld => msg::SETTINGS_WARNING_ALIVE_TOO_OLD,
     }
 }

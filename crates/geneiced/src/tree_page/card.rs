@@ -126,6 +126,7 @@ pub fn warning_text(l: &Localizer, tree: &FamilyTree, warning: Warning) -> Strin
     };
     match warning {
         Warning::DeathBeforeBirth => l.text(msg::WARNING_DEATH_BEFORE_BIRTH),
+        Warning::AliveTooOld => l.text(msg::WARNING_ALIVE_TOO_OLD),
         Warning::EventBeforeBirth(id) => l.format(
             msg::WARNING_EVENT_BEFORE_BIRTH,
             &[("event", event_name(id).into())],
@@ -201,6 +202,8 @@ pub struct CardInfo<'a> {
     pub suspects: Vec<PersonId>,
     /// Whether the married name field is shown.
     pub married_name: bool,
+    /// Whether the tick "Is alive" is shown.
+    pub alive: bool,
 }
 
 /// The content of the full card of a person of the tree.
@@ -228,6 +231,7 @@ pub fn view<'a>(
         },
         l,
         married_name: info.married_name,
+        alive: info.alive,
         duplicated: info
             .warnings
             .iter()

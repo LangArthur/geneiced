@@ -34,11 +34,12 @@ use geneiced_core::import_warning::plan_dismiss;
 use geneiced_core::merge::{plan_mark_distinct, plan_merge};
 use geneiced_core::parent_change::{plan_remove_parent, plan_replace_parent};
 use geneiced_core::sosa::smallest_number;
+use geneiced_core::warnings::too_old_to_be_alive;
 use geneiced_core::{
     Applied, CardDisplay, Change, Command, CompletenessChecks, CompletenessIndex, Document,
-    DuplicateIndex, EditError, EventId, EventRef, FamilyTree, ImportWarningId, Membership,
-    NameIndex, Operation, ParentSlot, PersonDraft, PersonId, PersonRecord, PictureFile, Sex, Sosa,
-    TreeViewSettings, WarningChecks, WarningIndex,
+    DuplicateIndex, EditError, EventId, EventKind, EventRef, FamilyTree, ImportWarningId,
+    Membership, NameIndex, Operation, ParentSlot, PersonDraft, PersonId, PersonRecord, PictureFile,
+    Sex, Sosa, TreeViewSettings, WarningChecks, WarningIndex,
 };
 use geneiced_i18n::{Localizer, msg};
 use geneiced_layout::{
@@ -695,7 +696,7 @@ impl TreeView {
             membership: Membership::new(tree),
             warnings: WarningIndex::new(tree, checks),
             duplicates: DuplicateIndex::new(tree),
-            completeness: CompletenessIndex::new(tree, crate::clock::current_day(), completeness),
+            completeness: CompletenessIndex::new(tree, completeness),
             labels: Labels::new(display),
             display,
             pictures: Pictures::new(),
@@ -1539,8 +1540,21 @@ impl TreeView {
         self.prepare_labels(tree, localizer);
     }
 
-    /// Checks the data warnings again, with other kinds turned on or other
-    /// parent ages.
+    /// Whether the tick "Is alive" is shown for `record`: until a death is
+    /// recorded and, unless the settings always show it, while the person is
+    /// not too old for it. One already ticked can still be unticked.
+    fn offers_alive(&self, record: &PersonRecord) -> bool {
+        let too_old = || {
+            record
+                .unique_event(EventKind::Birth)
+                .is_some_and(|birth| too_old_to_be_alive(&birth.date, self.warnings.checks().today))
+        };
+        record.unique_event(EventKind::Death).is_none()
+            && (record.person.alive || !self.display.hide_alive_when_too_old || !too_old())
+    }
+
+    /// Checks the data warnings again, with other kinds turned on, other
+    /// parent ages or on another day.
     pub fn set_warning_checks(&mut self, tree: &FamilyTree, checks: WarningChecks) {
         if checks != self.warnings.checks() {
             self.warnings.set_checks(tree, checks);

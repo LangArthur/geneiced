@@ -1,22 +1,18 @@
 //! Whether a person's card is complete: it has first names, a last name, a
 //! sex, a birth date, a death date and the date of each of their marriages.
-//! A person who may still be alive (born less than [`POSSIBLY_ALIVE_YEARS`]
-//! years ago, with no death recorded) is not missing a death date. Vague
-//! dates count as known, unless [`CompletenessChecks::exact_dates`] asks for
-//! exact ones.
+//! A person marked as alive ([`Person::alive`](crate::person::Person::alive))
+//! is not missing a death date. Vague dates count as known, unless
+//! [`CompletenessChecks::exact_dates`] asks for exact ones.
 
 use std::collections::HashSet;
 
-use crate::date::{Date, Qualifier, add_years};
+use crate::date::Date;
 use crate::event::{Event, EventKind};
 use crate::id::PersonId;
 use crate::operation::Operation;
 use crate::person::Sex;
 use crate::tree::FamilyTree;
 
-/// A person born less than this many years ago, with no death recorded, may
-/// still be alive.
-pub const POSSIBLY_ALIVE_YEARS: u32 = 100;
 /// An item an incomplete card misses.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Missing {
@@ -60,24 +56,13 @@ impl CompletenessChecks {
 }
 
 /// What the card of `person` misses.
-pub fn missing_of(
-    tree: &FamilyTree,
-    person: PersonId,
-    today: i64,
-    checks: CompletenessChecks,
-) -> Vec<Missing> {
+pub fn missing_of(tree: &FamilyTree, person: PersonId, checks: CompletenessChecks) -> Vec<Missing> {
     let Some(record) = tree.person(person) else {
         return Vec::new();
     };
     let dated = |event: Option<&Event>| event.is_some_and(|event| checks.is_known(&event.date));
     let birth = tree.unique_event(person, EventKind::Birth);
     let death = tree.unique_event(person, EventKind::Death);
-    // Without a death recorded, a person born less than a century ago may
-    // still be alive.
-    let possibly_alive = death.is_none()
-        && birth
-            .and_then(|birth| latest_birth_day(&birth.date))
-            .is_some_and(|born| add_years(born, POSSIBLY_ALIVE_YEARS) > today);
     let mut missing = Vec::new();
     if record.first_names.is_empty() {
         missing.push(Missing::FirstNames);
@@ -91,7 +76,7 @@ pub fn missing_of(
     if !dated(birth) {
         missing.push(Missing::BirthDate);
     }
-    if !dated(death) && !possibly_alive {
+    if !dated(death) && !record.alive {
         missing.push(Missing::DeathDate);
     }
     if tree
@@ -104,40 +89,23 @@ pub fn missing_of(
     missing
 }
 
-/// The latest day a birth date points at, to tell whether the person may
-/// still be alive: an "about" date as the period it is about, an "after"
-/// date by its start (it says nothing about how much later).
-fn latest_birth_day(date: &Date) -> Option<i64> {
-    match date {
-        Date::Qualified(Qualifier::About, date) => Date::On(*date).bounds().1,
-        Date::Qualified(Qualifier::After, _) => date.bounds().0,
-        date => date.bounds().1,
-    }
-}
-
 /// The persons whose card misses nothing, kept up to date as the tree
-/// changes. Who may still be alive is decided on the day given when the
-/// index was built.
+/// changes.
 #[derive(Debug, Clone, Default)]
 pub struct CompletenessIndex {
     complete: HashSet<PersonId>,
-    today: i64,
     checks: CompletenessChecks,
 }
 
 impl CompletenessIndex {
-    /// The index of `tree` on `today`, a day number, as `checks` asks.
-    pub fn new(tree: &FamilyTree, today: i64, checks: CompletenessChecks) -> Self {
+    /// The index of `tree`, as `checks` asks.
+    pub fn new(tree: &FamilyTree, checks: CompletenessChecks) -> Self {
         let complete = tree
             .persons()
             .map(|person| person.id)
-            .filter(|id| missing_of(tree, *id, today, checks).is_empty())
+            .filter(|id| missing_of(tree, *id, checks).is_empty())
             .collect();
-        Self {
-            complete,
-            today,
-            checks,
-        }
+        Self { complete, checks }
     }
 
     pub fn checks(&self) -> CompletenessChecks {
@@ -147,7 +115,7 @@ impl CompletenessIndex {
     /// Checks every card again with other `checks`.
     pub fn set_checks(&mut self, tree: &FamilyTree, checks: CompletenessChecks) {
         if checks != self.checks {
-            *self = Self::new(tree, self.today, checks);
+            *self = Self::new(tree, checks);
         }
     }
 
@@ -177,9 +145,7 @@ impl CompletenessIndex {
             }
         }
         for person in touched {
-            if tree.person(person).is_some()
-                && missing_of(tree, person, self.today, self.checks).is_empty()
-            {
+            if tree.person(person).is_some() && missing_of(tree, person, self.checks).is_empty() {
                 self.complete.insert(person);
             } else {
                 self.complete.remove(&person);
@@ -195,9 +161,6 @@ mod tests {
     use crate::id::EventId;
     use crate::person::Person;
 
-    /// 28 November 2026.
-    const TODAY: i64 = 20_785;
-
     #[test]
     fn the_index_follows_the_changes_of_cards() {
         let root = Person {
@@ -207,10 +170,9 @@ mod tests {
             ..Person::new(PersonId::from_raw(1))
         };
         let mut tree = FamilyTree::new("Cards", root.clone());
-        let mut index = CompletenessIndex::new(&tree, TODAY, CompletenessChecks::default());
+        let mut index = CompletenessIndex::new(&tree, CompletenessChecks::default());
         assert!(!index.is_complete(root.id), "no birth date");
 
-        // Born in 1990: may still be alive, so complete.
         let birth = Event {
             date: "1990-05-02".parse().unwrap(),
             ..Event::new(
@@ -220,6 +182,22 @@ mod tests {
             )
         };
         let operations = vec![Operation::InsertEvent(birth)];
+        tree.apply_all(&operations).unwrap();
+        index.apply(&tree, &operations);
+        assert!(!index.is_complete(root.id), "no death date");
+        assert_eq!(
+            missing_of(&tree, root.id, CompletenessChecks::default()),
+            [Missing::DeathDate]
+        );
+
+        let alive = Person {
+            alive: true,
+            ..root.clone()
+        };
+        let operations = vec![Operation::UpdatePerson {
+            old: root.clone(),
+            new: alive.clone(),
+        }];
         tree.apply_all(&operations).unwrap();
         index.apply(&tree, &operations);
         assert!(index.is_complete(root.id));
@@ -235,7 +213,7 @@ mod tests {
         index.apply(&tree, &operations);
         assert!(!index.is_complete(root.id));
         assert_eq!(
-            missing_of(&tree, root.id, TODAY, CompletenessChecks::default()),
+            missing_of(&tree, root.id, CompletenessChecks::default()),
             [Missing::MarriageDate]
         );
 
@@ -243,10 +221,10 @@ mod tests {
         let operations = vec![
             Operation::RemoveEvent(tree.event(EventId::from_raw(2)).unwrap().clone()),
             Operation::UpdatePerson {
-                old: root.clone(),
+                old: alive.clone(),
                 new: Person {
                     sex: Sex::Unknown,
-                    ..root.clone()
+                    ..alive
                 },
             },
         ];
@@ -254,7 +232,7 @@ mod tests {
         index.apply(&tree, &operations);
         assert!(!index.is_complete(root.id));
         assert_eq!(
-            CompletenessIndex::new(&tree, TODAY, CompletenessChecks::default()).complete,
+            CompletenessIndex::new(&tree, CompletenessChecks::default()).complete,
             index.complete
         );
     }
@@ -279,9 +257,9 @@ mod tests {
         ];
         tree.apply_all(&operations).unwrap();
         let strict = CompletenessChecks { exact_dates: true };
-        assert!(missing_of(&tree, root.id, TODAY, CompletenessChecks::default()).is_empty());
+        assert!(missing_of(&tree, root.id, CompletenessChecks::default()).is_empty());
         assert_eq!(
-            missing_of(&tree, root.id, TODAY, strict),
+            missing_of(&tree, root.id, strict),
             [
                 Missing::BirthDate,
                 Missing::DeathDate,
@@ -289,7 +267,7 @@ mod tests {
             ]
         );
 
-        let mut index = CompletenessIndex::new(&tree, TODAY, CompletenessChecks::default());
+        let mut index = CompletenessIndex::new(&tree, CompletenessChecks::default());
         assert!(index.is_complete(root.id));
         index.set_checks(&tree, strict);
         assert_eq!(index.checks(), strict);
@@ -315,11 +293,12 @@ mod tests {
     }
 
     #[test]
-    fn a_vague_birth_still_tells_who_may_be_alive_when_strict() {
+    fn a_person_alive_still_needs_an_exact_birth_when_strict() {
         let root = Person {
             first_names: vec!["Aube".into()],
             last_name: "Valbrume".into(),
             sex: Sex::Female,
+            alive: true,
             ..Person::new(PersonId::from_raw(1))
         };
         let mut tree = FamilyTree::new("Cards", root.clone());
@@ -333,9 +312,6 @@ mod tests {
         };
         tree.apply_all(&[Operation::InsertEvent(birth)]).unwrap();
         let strict = CompletenessChecks { exact_dates: true };
-        assert_eq!(
-            missing_of(&tree, root.id, TODAY, strict),
-            [Missing::BirthDate]
-        );
+        assert_eq!(missing_of(&tree, root.id, strict), [Missing::BirthDate]);
     }
 }

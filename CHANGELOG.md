@@ -40,6 +40,10 @@ the settings allow to change the way it is rendered for persons with a lot / lon
 first names.
 - The cards can show the first names before the last name, as chosen in the
   settings.
+- **Is alive**: a new tick beside the death in the full card, off by default.
+  A person without a death date is complete only when ticked as alive. The tick
+  is hidden for persons older than 120 (a setting, on by default), and a new 
+  warning flags those ticked as alive.
 - **Strict completion** (settings, off by default): a card gets its complete
   check only when its birth, death and marriage dates are exact (a day, a
   month and a year). The incomplete cards of the statistics follow it too.

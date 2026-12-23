@@ -777,6 +777,42 @@ fn an_existing_person_can_become_a_parent_again() {
 }
 
 #[test]
+fn a_recorded_death_unticks_alive() {
+    let death = |text: &str| Change::Date(EventRef::Death, text.parse().unwrap());
+    let alive = |document: &Document| document.tree().person(id(1)).unwrap().alive;
+    let mut document = document();
+    assert!(!alive(&document));
+    let applied = edit(&mut document, 1, Change::Alive(true)).unwrap();
+    assert_eq!(applied.kind, CommandKind::EditPerson);
+    assert!(alive(&document));
+    // No death is recorded by an unknown date.
+    assert!(edit(&mut document, 1, death("")).is_none());
+    assert!(alive(&document));
+
+    // One action, undone as one.
+    edit(&mut document, 1, death("2001")).unwrap();
+    assert!(!alive(&document));
+    assert!(edit(&mut document, 1, Change::Alive(true)).is_none());
+    document.undo().unwrap();
+    assert!(alive(&document));
+    assert!(
+        document
+            .tree()
+            .unique_event(id(1), EventKind::Death)
+            .is_none()
+    );
+
+    // Any information about the death records it.
+    let source = Change::Source(EventRef::Death, "Civil register".into());
+    edit(&mut document, 1, source).unwrap();
+    assert!(!alive(&document));
+
+    // Without its death, the person is not marked as alive again.
+    edit(&mut document, 1, Change::RemoveEvent(EventRef::Death)).unwrap();
+    assert!(!alive(&document));
+}
+
+#[test]
 fn the_noble_status_carries_a_title() {
     let mut document = document();
     edit(&mut document, 1, Change::Noble(true)).unwrap();

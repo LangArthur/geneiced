@@ -83,6 +83,9 @@ pub struct Person {
     /// `Some` for a noble person, with their title of nobility as free text
     /// (empty when unknown).
     pub noble_title: Option<String>,
+    /// Whether the user marked the person as alive. Never set while a death
+    /// is recorded.
+    pub alive: bool,
     pub picture: Option<PictureFile>,
     pub notes: String,
 }
@@ -99,6 +102,7 @@ impl Person {
             sex: Sex::Unknown,
             professions: Vec::new(),
             noble_title: None,
+            alive: false,
             picture: None,
             notes: String::new(),
         }

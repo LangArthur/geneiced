@@ -289,7 +289,7 @@ fn a_command_removing_a_warning_itself_gets_no_second_removal() {
 #[test]
 fn warnings_flag_the_cards() {
     let mut tree = tree();
-    let checks = WarningChecks::default();
+    let checks = WarningChecks::on(0);
     assert_eq!(
         crate::warnings::warnings_of(&tree, person(1), checks),
         [Warning::Import(ImportWarningId::from_raw(1))]

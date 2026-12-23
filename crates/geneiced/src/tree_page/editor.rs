@@ -164,6 +164,7 @@ pub enum EditorMessage {
     Mode(EventRef, DateMode),
     Sex(Sex),
     Noble(bool),
+    Alive(bool),
     /// A place suggestion was chosen.
     Suggestion(EventRef, PlaceInput),
     /// A type was chosen for an event, or for the event to add (`None`).
@@ -948,6 +949,10 @@ impl Editor {
                     output.focus = Some(Field::Title.id());
                 }
             }
+            EditorMessage::Alive(alive) => {
+                output.changes.extend(self.commit(record, lookup));
+                output.changes.push(Change::Alive(alive));
+            }
             EditorMessage::Suggestion(target, input) => {
                 if self.editing() == Some(Field::Place(target)) {
                     self.draft = None;
@@ -1503,6 +1508,8 @@ pub struct Fields<'a> {
     pub l: &'a Localizer,
     /// Whether the married name field is shown.
     pub married_name: bool,
+    /// Whether the tick "Is alive" is shown.
+    pub alive: bool,
     /// The events flagged as one of several copies, each offered to be
     /// deleted or to take the others in.
     pub duplicated: Vec<EventId>,
@@ -1786,13 +1793,28 @@ impl<'a> Fields<'a> {
     }
 
     /// The birth or death of the person: date, place, description, source.
+    /// The tick "Is alive" is beside the title of the death.
     pub fn unique_event(&self, target: EventRef) -> Element<'a, EditorMessage> {
         let kind = match target {
             EventRef::Death => EventKind::Death,
             _ => EventKind::Birth,
         };
+        let mut title = row![heading(self.l.event_kind(kind, None)), space::horizontal()]
+            .align_y(Alignment::Center);
+        if kind == EventKind::Death && self.alive {
+            title = title.push(
+                check(
+                    self.l.text(msg::PERSON_ALIVE),
+                    self.record.person.alive,
+                    EditorMessage::Alive,
+                )
+                .size(16)
+                .text_size(14)
+                .spacing(8),
+            );
+        }
         column![
-            heading(self.l.event_kind(kind, None)),
+            title,
             self.date(target),
             self.place(target),
             self.persons(target),

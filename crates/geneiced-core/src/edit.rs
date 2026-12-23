@@ -117,6 +117,8 @@ pub enum Change {
     Noble(bool),
     /// The title of nobility; it makes the person noble.
     Title(String),
+    /// Whether the person is alive; ignored when their death is recorded.
+    Alive(bool),
     Notes(String),
     Picture(Option<PictureFile>),
     Date(EventRef, Date),
@@ -337,6 +339,7 @@ fn command_kind(change: &Change) -> CommandKind {
         | Change::Professions(_)
         | Change::Noble(_)
         | Change::Title(_)
+        | Change::Alive(_)
         | Change::Notes(_)
         | Change::Picture(_) => CommandKind::EditPerson,
         Change::AddEvent(_) => CommandKind::AddEvent,
@@ -955,6 +958,7 @@ fn apply_change(
             };
         }
         Change::Title(text) => person.noble_title = Some(text),
+        Change::Alive(alive) => person.alive = alive,
         Change::Notes(text) => person.notes = text,
         Change::Picture(picture) => person.picture = picture,
         Change::Date(target, date) => {
@@ -1144,6 +1148,9 @@ fn apply_change(
         Change::RenamePlace(..) => {}
     }
     record.person = record.person.clone().normalized();
+    if record.unique_event(EventKind::Death).is_some() {
+        record.person.alive = false;
+    }
     Ok(effect)
 }
 

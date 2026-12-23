@@ -50,6 +50,8 @@ const KEY_SHOW_ALL_FIRST_NAMES: &str = "show_all_first_names";
 const KEY_LONG_FIRST_NAMES: &str = "long_first_names";
 /// Which name comes first on a summary card: [`NameOrder::code`].
 const KEY_CARD_NAME_ORDER: &str = "card_name_order";
+/// Whether a person too old to be alive cannot be marked as alive.
+const KEY_HIDE_ALIVE_WHEN_TOO_OLD: &str = "hide_alive_when_too_old";
 /// Whether the navigation bar shows the pages' names (`true`) or only their
 /// icons (`false`).
 const KEY_NAVIGATION_EXPANDED: &str = "navigation_expanded";
@@ -446,6 +448,12 @@ impl Library {
                 None => tracing::warn!(code, "ignoring unknown card name order"),
             }
         }
+        if let Some(value) = get_setting(&connection, KEY_HIDE_ALIVE_WHEN_TOO_OLD)? {
+            match value.parse() {
+                Ok(hidden) => settings.card_display.hide_alive_when_too_old = hidden,
+                Err(_) => tracing::warn!(value, "ignoring invalid alive option"),
+            }
+        }
         if let Some(value) = get_setting(&connection, KEY_NAVIGATION_EXPANDED)? {
             match value.parse() {
                 Ok(expanded) => settings.navigation_expanded = expanded,
@@ -522,6 +530,11 @@ impl Library {
             &transaction,
             KEY_CARD_NAME_ORDER,
             settings.card_display.name_order.code(),
+        )?;
+        set_setting(
+            &transaction,
+            KEY_HIDE_ALIVE_WHEN_TOO_OLD,
+            &settings.card_display.hide_alive_when_too_old.to_string(),
         )?;
         set_setting(
             &transaction,

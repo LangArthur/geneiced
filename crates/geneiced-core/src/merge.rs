@@ -121,7 +121,13 @@ pub fn plan_merge(
         merge_events(tree, survivor, removed, survivor == chosen);
     operations.extend(event_operations);
 
-    let merged = merged_person(survivor, chosen_record, other_record);
+    let mut merged = merged_person(survivor, chosen_record, other_record);
+    if [survivor, removed]
+        .into_iter()
+        .any(|person| tree.unique_event(person, EventKind::Death).is_some())
+    {
+        merged.alive = false;
+    }
     if let Some(current) = tree.person(survivor)
         && *current != merged
     {
@@ -405,6 +411,7 @@ fn merged_person(id: PersonId, priority: &Person, fallback: &Person) -> Person {
             (Some(title), _) => Some(title.clone()),
             (None, other) => other.clone(),
         },
+        alive: priority.alive || fallback.alive,
         picture: priority
             .picture
             .clone()

@@ -263,6 +263,7 @@ impl<'a> Builder<'a> {
             sex: sex(individual.sex),
             professions: split_list(&individual.profession),
             noble_title: (!title.is_empty()).then(|| title.to_owned()),
+            alive: false,
             picture: None,
             notes: notes.join("\n"),
         }

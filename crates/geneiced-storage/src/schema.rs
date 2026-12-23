@@ -40,6 +40,7 @@ pub(crate) const TREE: Schema = Schema {
     application_id: 0x4745_4E54,
     migrations: &[
         TREE_V1, TREE_V2, TREE_V3, TREE_V4, TREE_V5, TREE_V6, TREE_V7, TREE_V8, TREE_V9, TREE_V10,
+        TREE_V11,
     ],
 };
 
@@ -392,6 +393,11 @@ CREATE TABLE setting (
 
 /// Professions are stored in lowercase from now on.
 const TREE_V10: Migration = Migration::Code(lowercase_professions);
+
+/// Whether a person was marked as alive: nobody is in the trees saved before.
+const TREE_V11: Migration = Migration::Sql(
+    "ALTER TABLE person ADD COLUMN alive INTEGER NOT NULL DEFAULT 0 CHECK (alive IN (0, 1));",
+);
 
 fn lowercase_professions(connection: &Connection) -> rusqlite::Result<()> {
     let persons: Vec<(i64, String)> = connection
@@ -963,6 +969,39 @@ mod tests {
             })
             .unwrap();
         assert_eq!(kept, "Écuyer du Roi, LABOUREUR");
+    }
+
+    #[test]
+    fn version_10_persons_are_not_marked_as_alive() {
+        const TREE_AS_V10: Schema = Schema {
+            application_id: TREE.application_id,
+            migrations: &[
+                TREE_V1, TREE_V2, TREE_V3, TREE_V4, TREE_V5, TREE_V6, TREE_V7, TREE_V8, TREE_V9,
+                TREE_V10,
+            ],
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("tree.sqlite");
+        let mut connection = Connection::open(&path).unwrap();
+        migrate(&mut connection, &TREE_AS_V10, &path).unwrap();
+        connection
+            .execute_batch(
+                "INSERT INTO person (id, last_name, sex, profession, notes) VALUES
+                     (1, 'Corbel', 'U', '', 'Kept');
+                 INSERT INTO tree (id, name, root_person_id) VALUES (1, 'Kept', 1);",
+            )
+            .unwrap();
+
+        migrate(&mut connection, &TREE, &path).unwrap();
+        assert_eq!(version(&connection), TREE.version());
+        let person: (String, bool) = connection
+            .query_row("SELECT notes, alive FROM person", [], |row| {
+                Ok((row.get(0)?, row.get(1)?))
+            })
+            .unwrap();
+        assert_eq!(person, ("Kept".to_owned(), false));
+        let backup = Connection::open(dir.path().join("tree.sqlite.v10.bak")).unwrap();
+        assert_eq!(version(&backup), 10);
     }
 
     #[test]

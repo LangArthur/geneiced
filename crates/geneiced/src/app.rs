@@ -292,6 +292,8 @@ pub enum Message {
     ThemeSelected(ThemePreference),
     /// The married name field was shown (`true`) or hidden.
     MarriedNameToggled(bool),
+    /// Whether "Is alive" is hidden for the persons too old for it.
+    HideAliveToggled(bool),
     /// The summary cards were set to show every first name (`true`) or the
     /// first one only.
     AllFirstNamesToggled(bool),
@@ -647,7 +649,7 @@ impl App {
                 Page::Timeline => workspace.timeline.refresh(document, &self.localizer),
                 Page::Statistics => workspace.statistics.refresh(
                     document,
-                    self.settings.warning_checks(),
+                    self.settings.warning_checks(clock::current_day()),
                     self.settings.completeness_checks(),
                 ),
                 Page::Relationship => workspace.kinship.refresh(document, &self.localizer),
@@ -999,6 +1001,13 @@ impl App {
             Message::MarriedNameToggled(shown) => {
                 let display = CardDisplay {
                     married_name: shown,
+                    ..self.settings.card_display
+                };
+                self.set_card_display(display)
+            }
+            Message::HideAliveToggled(hidden) => {
+                let display = CardDisplay {
+                    hide_alive_when_too_old: hidden,
                     ..self.settings.card_display
                 };
                 self.set_card_display(display)
@@ -1392,7 +1401,7 @@ impl App {
                     &opened.tree,
                     opened.settings.tree_view,
                     opened.pictures_dir,
-                    self.settings.warning_checks(),
+                    self.settings.warning_checks(clock::current_day()),
                     self.settings.completeness_checks(),
                     self.settings.card_display,
                 );
@@ -1998,9 +2007,10 @@ impl App {
     /// they are shown.
     fn warning_checks_changed(&mut self) {
         if let TreeState::Open(workspace) = &mut self.tree {
-            workspace
-                .view
-                .set_warning_checks(workspace.document.tree(), self.settings.warning_checks());
+            workspace.view.set_warning_checks(
+                workspace.document.tree(),
+                self.settings.warning_checks(clock::current_day()),
+            );
         }
     }
 
@@ -2177,8 +2187,11 @@ mod tests {
     }
 
     /// Clicks the widget showing `label` and returns the produced messages.
+    /// The window is tall enough for a whole dialog, as only what is in view
+    /// can be clicked.
     fn click(app: &App, label: &str) -> Vec<Message> {
-        let mut ui = simulator(view(app));
+        let mut ui =
+            iced_test::Simulator::with_size(iced::Settings::default(), (1024.0, 2000.0), view(app));
         if let Err(error) = ui.click(label) {
             panic!("cannot click {label:?}: {error}");
         }
@@ -2679,8 +2692,16 @@ mod tests {
         let TreeState::Open(workspace) = &mut app.tree else {
             panic!("the tree should be open");
         };
-        // The root person was born about 1990: they may still be alive.
+        // The root person was born about 1990, and is alive.
         let root = workspace.document.tree().root();
+        let (alive, _) = workspace
+            .document
+            .edit(root, Change::Alive(true))
+            .unwrap()
+            .unwrap();
+        workspace
+            .view
+            .tree_changed(workspace.document.tree(), &alive.operations, &app.localizer);
         let (applied, _) = workspace
             .document
             .edit(
@@ -2747,6 +2768,12 @@ mod tests {
             [Message::MarriedNameToggled(false)]
         ));
         let _ = app.update(Message::MarriedNameToggled(false));
+        let messages = click(&app, "Hide “Is alive” for persons older than 120");
+        assert!(matches!(
+            messages.as_slice(),
+            [Message::HideAliveToggled(false)]
+        ));
+        let _ = app.update(Message::HideAliveToggled(false));
         let messages = click(&app, "Show every first name on the cards");
         assert!(matches!(
             messages.as_slice(),
@@ -2756,6 +2783,7 @@ mod tests {
         let chosen = CardDisplay {
             married_name: false,
             all_first_names: true,
+            hide_alive_when_too_old: false,
             ..CardDisplay::default()
         };
         assert_eq!(app.settings().card_display, chosen);

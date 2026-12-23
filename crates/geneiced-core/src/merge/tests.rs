@@ -405,3 +405,36 @@ fn linked_events_follow_the_survivor() {
     tree.apply_all(&command.inverse().operations).unwrap();
     assert_eq!(tree.to_parts().events, before.events);
 }
+
+#[test]
+fn a_merged_person_is_alive_unless_a_death_is_recorded() {
+    for (alive, dead, expected) in [
+        (None, None, false),
+        (Some(4), None, true),
+        (Some(5), None, true),
+        (Some(4), Some(5), false),
+        (Some(5), Some(4), false),
+    ] {
+        let mut tree = tree();
+        let mut operations = Vec::new();
+        if let Some(alive) = alive {
+            let old = tree.person(id(alive)).unwrap().clone();
+            operations.push(Operation::UpdatePerson {
+                new: Person {
+                    alive: true,
+                    ..old.clone()
+                },
+                old,
+            });
+        }
+        if let Some(dead) = dead {
+            let death = event(&mut tree, EventKind::Death, Participants::single(id(dead)));
+            operations.push(Operation::InsertEvent(death));
+        }
+        tree.apply_all(&operations).unwrap();
+        let command = plan_merge(&tree, id(4), id(5)).unwrap();
+        tree.apply_all(&command.operations).unwrap();
+        let merged = tree.person(id(4)).unwrap();
+        assert_eq!(merged.alive, expected, "{alive:?} {dead:?}");
+    }
+}

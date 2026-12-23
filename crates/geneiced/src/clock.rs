@@ -1,5 +1,4 @@
-//! The current day, for the figures that depend on it (who may still be
-//! alive), and the current time, for when a note was created.
+//! Time related function
 
 /// Today's day number (days since 1970-01-01, in UTC).
 pub fn current_day() -> i64 {

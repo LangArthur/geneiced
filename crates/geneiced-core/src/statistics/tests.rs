@@ -6,9 +6,6 @@ use crate::operation::Operation;
 use crate::person::Person;
 use crate::tree::TreeParts;
 
-/// 28 November 2026, the day the statistics are computed in the tests.
-const TODAY: i64 = 20_785;
-
 fn id(raw: i64) -> PersonId {
     PersonId::from_raw(raw)
 }
@@ -34,9 +31,17 @@ fn person(raw: i64, first: &[&str], last: &str, sex: Sex, profession: &str) -> P
     }
 }
 
+fn alive(person: Person) -> Person {
+    Person {
+        alive: true,
+        ..person
+    }
+}
+
 /// A fictional family. 1 (root) is the daughter of 2 and 3, who are
 /// half-siblings through 4 (pedigree collapse); 5 is 2's mother. 6 has the
-/// same names and birth as 1 (a suspected duplicate) and is in no line.
+/// same names and birth as 1 (a suspected duplicate) and is in no line. 1, 3
+/// and 6 are alive.
 fn family() -> FamilyTree {
     let mut next_event = 0;
     let mut event = |kind: EventKind, who: Participants, when: &str| {
@@ -91,7 +96,7 @@ fn family() -> FamilyTree {
         name: "Fictional".into(),
         root: Some(id(1)),
         persons: vec![
-            person(1, &["Aube"], "Valbrume", Sex::Female, ""),
+            alive(person(1, &["Aube"], "Valbrume", Sex::Female, "")),
             person(
                 2,
                 &["Odon", "Jorel"],
@@ -99,10 +104,10 @@ fn family() -> FamilyTree {
                 Sex::Male,
                 "Boulanger, Meunier, boulanger",
             ),
-            person(3, &["Léa"], "Corbel", Sex::Female, "boulanger"),
+            alive(person(3, &["Léa"], "Corbel", Sex::Female, "boulanger")),
             person(4, &["Jorel"], "Valbrume", Sex::Male, " Boulanger "),
             person(5, &["Rosalie"], "", Sex::Female, ""),
-            person(6, &["Aube"], "Valbrume", Sex::Unknown, ""),
+            alive(person(6, &["Aube"], "Valbrume", Sex::Unknown, "")),
         ],
         events,
         places: vec![
@@ -179,7 +184,6 @@ fn data_quality_counts_persons() {
 #[test]
 fn incomplete_cards_say_what_they_miss_closest_first() {
     let incomplete = statistics(&family()).incomplete;
-    // 1 and 6, born in 1990, and 3, born about 1962, may still be alive;
     // 5 has no last name, 6 no sex.
     assert_eq!(
         incomplete.cards,
@@ -210,18 +214,13 @@ fn incomplete_cards_say_what_they_miss_closest_first() {
 
 /// The figures of `tree` with the default checks.
 fn statistics(tree: &FamilyTree) -> Statistics {
-    Statistics::of(
-        tree,
-        WarningChecks::default(),
-        CompletenessChecks::default(),
-        TODAY,
-    )
+    Statistics::of(tree, WarningChecks::on(0), CompletenessChecks::default())
 }
 
 #[test]
 fn strict_incomplete_cards_need_exact_dates() {
     let strict = CompletenessChecks { exact_dates: true };
-    let incomplete = Statistics::of(&family(), WarningChecks::default(), strict, TODAY).incomplete;
+    let incomplete = Statistics::of(&family(), WarningChecks::on(0), strict).incomplete;
     // 3 is born about 1962.
     let card = incomplete.cards.iter().find(|card| card.person == id(3));
     assert!(card.is_some_and(|card| card.missing.contains(&Missing::BirthDate)));
@@ -296,11 +295,11 @@ fn every_missing_item_is_found() {
 }
 
 #[test]
-fn a_person_born_less_than_a_century_ago_may_be_alive() {
-    let born_on = |when: &str| {
-        let mut tree = FamilyTree::new("Alive", person(1, &["Aube"], "Valbrume", Sex::Female, ""));
+fn only_a_person_marked_as_alive_may_have_no_death() {
+    let missing = |person: Person| {
+        let mut tree = FamilyTree::new("Alive", person);
         let birth = Event {
-            date: date(when),
+            date: date("1990-05-02"),
             ..Event::new(
                 EventId::from_raw(1),
                 EventKind::Birth,
@@ -308,15 +307,13 @@ fn a_person_born_less_than_a_century_ago_may_be_alive() {
             )
         };
         tree.apply(&Operation::InsertEvent(birth)).unwrap();
-        statistics(&tree).incomplete.cards.is_empty()
+        let cards = statistics(&tree).incomplete.cards;
+        cards.into_iter().flat_map(|card| card.missing).collect()
     };
-    // A century ago tomorrow, today, and the day before.
-    assert!(born_on("1926-11-29"));
-    assert!(!born_on("1926-11-28"));
-    assert!(born_on("ABT 1926"));
-    assert!(!born_on("BEF 1926"));
-    assert!(!born_on("AFT 1920"));
-    assert!(born_on("AFT 1930"));
+    let aube = person(1, &["Aube"], "Valbrume", Sex::Female, "");
+    let of_aube: Vec<Missing> = missing(aube.clone());
+    assert_eq!(of_aube, [Missing::DeathDate]);
+    assert!(missing(alive(aube)).is_empty());
 }
 
 #[test]

@@ -124,6 +124,11 @@ pub struct CardDisplay {
     pub long_names: LongNames,
     /// Which name comes first on the summary cards.
     pub name_order: NameOrder,
+    /// Whether a person older than
+    /// [`OLDEST_ALIVE`](crate::warnings::OLDEST_ALIVE) cannot be marked as
+    /// alive on the full card and the person form. One who already is still
+    /// can be unmarked.
+    pub hide_alive_when_too_old: bool,
 }
 
 impl CardDisplay {
@@ -141,6 +146,7 @@ impl Default for CardDisplay {
             all_first_names: false,
             long_names: LongNames::default(),
             name_order: NameOrder::default(),
+            hide_alive_when_too_old: true,
         }
     }
 }
@@ -190,11 +196,12 @@ impl Settings {
         self.undo_history_size
     }
 
-    /// What the data warnings check.
-    pub fn warning_checks(&self) -> WarningChecks {
+    /// What the data warnings check on `today`, a day number.
+    pub fn warning_checks(&self, today: i64) -> WarningChecks {
         WarningChecks {
             kinds: self.warning_kinds,
             ages: self.parent_ages,
+            today,
         }
     }
 
@@ -375,6 +382,7 @@ mod tests {
         assert!(!display.all_first_names);
         assert_eq!(display.name_order, NameOrder::LastNameFirst);
         assert_eq!(display.long_names, LongNames::GrowCard);
+        assert!(display.hide_alive_when_too_old);
         assert!(!display.grows_cards());
         let all = CardDisplay {
             all_first_names: true,
@@ -407,12 +415,12 @@ mod tests {
     #[test]
     fn every_warning_is_checked_by_default() {
         let mut settings = Settings::default();
-        assert_eq!(settings.warning_checks(), WarningChecks::default());
+        assert_eq!(settings.warning_checks(20_810), WarningChecks::on(20_810));
         settings
             .warning_kinds
             .set(crate::WarningKind::ParentTooOld, false);
         settings.parent_ages = ParentAges::new(16, 60).unwrap();
-        let checks = settings.warning_checks();
+        let checks = settings.warning_checks(20_810);
         assert!(!checks.kinds.contains(crate::WarningKind::ParentTooOld));
         assert_eq!(checks.ages, settings.parent_ages);
     }

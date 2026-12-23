@@ -105,6 +105,7 @@ fn a_created_tree_reopens_identically() {
         sex: Sex::Female,
         professions: vec!["Weaver".into(), " Miller ".into()],
         noble_title: Some("Comtesse de Brumeval".into()),
+        alive: true,
         ..Person::new(PersonId::from_raw(0))
     };
     let opened = library.create_tree(" Valbrume family ", root).unwrap();
@@ -112,6 +113,7 @@ fn a_created_tree_reopens_identically() {
     let root = opened.tree.person(opened.tree.root()).unwrap().clone();
     assert_eq!(root.first_names, ["Zéphyrine", "Aube"]);
     assert_eq!(root.title(), Some("Comtesse de Brumeval"));
+    assert!(root.alive);
     assert_eq!(root.professions, ["weaver", "miller"]);
     assert!(opened.pictures_dir.is_dir());
     let id = opened.id.clone();
@@ -479,6 +481,7 @@ fn settings_round_trip_and_default() {
     settings.card_display.all_first_names = true;
     settings.card_display.long_names = LongNames::ShrinkText;
     settings.card_display.name_order = NameOrder::FirstNamesFirst;
+    settings.card_display.hide_alive_when_too_old = false;
     settings.navigation_expanded = false;
     settings
         .warning_kinds
@@ -494,6 +497,7 @@ fn settings_round_trip_and_default() {
     assert!(loaded.card_display.all_first_names);
     assert_eq!(loaded.card_display.long_names, LongNames::ShrinkText);
     assert_eq!(loaded.card_display.name_order, NameOrder::FirstNamesFirst);
+    assert!(!loaded.card_display.hide_alive_when_too_old);
     assert!(!loaded.navigation_expanded);
     assert_eq!(
         loaded.warning_kinds.disabled().collect::<Vec<_>>(),
