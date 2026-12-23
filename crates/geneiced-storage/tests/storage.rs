@@ -472,7 +472,7 @@ fn settings_round_trip_and_default() {
     assert_eq!(library.load_settings(defaults).unwrap(), settings);
 
     settings.theme = None;
-    settings.parent_ages = ParentAges::new(14, 70).unwrap();
+    settings.parent_ages = ParentAges::new(0, 150).unwrap();
     settings.check_for_updates = false;
     settings.strict_completion = true;
     settings.card_display.married_name = false;

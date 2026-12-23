@@ -43,6 +43,8 @@ first names.
 - **Strict completion** (settings, off by default): a card gets its complete
   check only when its birth, death and marriage dates are exact (a day, a
   month and a year). The incomplete cards of the statistics follow it too.
+- **Ages of parents** (settings): any age is accepted, as long as the youngest
+  is below the oldest, and a message says why the ages typed are not used.
 - **Duplicate events warning** (can be turned off in the settings): two
   events of the same type, with the same date and the same persons, are each
   flagged in the life of the full card, with buttons to delete that copy or

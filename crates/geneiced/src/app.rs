@@ -199,6 +199,15 @@ pub enum Opening {
     Copy,
 }
 
+/// Why the parent ages typed in the settings are not used.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ParentAgesProblem {
+    /// One of the fields is empty.
+    Missing,
+    /// The youngest is not below the oldest.
+    NotInOrder,
+}
+
 /// The Edit menu's requests to the [clipboard scope](clipboard::scope).
 #[derive(Debug, Default)]
 struct ClipboardState {
@@ -571,6 +580,15 @@ impl App {
     /// The youngest and oldest parent ages as typed.
     pub fn parent_age_drafts(&self) -> (&str, &str) {
         (&self.parent_age_drafts.0, &self.parent_age_drafts.1)
+    }
+
+    /// The parent ages as typed, or why the settings cannot take them.
+    pub fn typed_parent_ages(&self) -> Result<ParentAges, ParentAgesProblem> {
+        let (youngest, oldest) = self.parent_age_drafts();
+        let (Ok(youngest), Ok(oldest)) = (youngest.parse(), oldest.parse()) else {
+            return Err(ParentAgesProblem::Missing);
+        };
+        ParentAges::new(youngest, oldest).ok_or(ParentAgesProblem::NotInOrder)
     }
 
     /// The theme actually applied: the chosen one, else the operating
@@ -1031,16 +1049,8 @@ impl App {
                 } else {
                     self.parent_age_drafts.0 = draft;
                 }
-                // Both ages are kept as long as the pair is not valid.
-                let ages = self
-                    .parent_age_drafts
-                    .0
-                    .parse()
-                    .ok()
-                    .zip(self.parent_age_drafts.1.parse().ok())
-                    .and_then(|(youngest, oldest)| ParentAges::new(youngest, oldest));
-                match ages {
-                    Some(ages) if ages != self.settings.parent_ages => {
+                match self.typed_parent_ages() {
+                    Ok(ages) if ages != self.settings.parent_ages => {
                         self.settings.parent_ages = ages;
                         self.warning_checks_changed();
                         self.save_settings()
@@ -2372,16 +2382,43 @@ mod tests {
         age(&mut app, true, "9x5");
         assert_eq!(app.parent_age_drafts(), ("10", "95"));
         assert_eq!(app.settings().parent_ages, ParentAges::new(10, 95).unwrap());
-        // Out of range, or not below the oldest: the settings keep the last
-        // valid pair while the typed text stays.
         age(&mut app, false, "0");
-        assert_eq!(app.parent_age_drafts(), ("0", "95"));
-        assert_eq!(app.settings().parent_ages.youngest(), 10);
-        age(&mut app, true, "15");
+        age(&mut app, true, "150");
+        assert_eq!(app.settings().parent_ages, ParentAges::new(0, 150).unwrap());
+        // The settings keep the last valid pair while the typed text stays.
+        age(&mut app, false, "150");
+        assert_eq!(app.parent_age_drafts(), ("150", "150"));
+        assert_eq!(app.settings().parent_ages, ParentAges::new(0, 150).unwrap());
         age(&mut app, false, "16");
-        assert_eq!(app.settings().parent_ages, ParentAges::new(10, 95).unwrap());
         age(&mut app, true, "60");
         assert_eq!(app.settings().parent_ages, ParentAges::new(16, 60).unwrap());
+    }
+
+    #[test]
+    fn invalid_parent_ages_are_explained() {
+        const MISSING: &str = "Enter both ages. Until then, 10 and 80 stay in use.";
+        const ORDER: &str = "The youngest age must be lower than the oldest. \
+                             Until then, 10 and 80 stay in use.";
+        let dir = tempfile::tempdir().unwrap();
+        let (mut app, _) = start(dir.path());
+        let _ = app.update(Message::MenuAction(menu::Action::Settings));
+        assert!(!shows(&app, MISSING) && !shows(&app, ORDER));
+        for (oldest, draft, missing, order) in [
+            (false, "", true, false),
+            (false, "80", false, true),
+            (false, "81", false, true),
+            (true, "", true, false),
+            (true, "80", false, true),
+            (false, "10", false, false),
+        ] {
+            let _ = app.update(Message::ParentAgeChanged {
+                oldest,
+                draft: draft.into(),
+            });
+            assert_eq!(shows(&app, MISSING), missing, "{oldest} {draft:?}");
+            assert_eq!(shows(&app, ORDER), order, "{oldest} {draft:?}");
+            assert_eq!(app.settings().parent_ages, ParentAges::default());
+        }
     }
 
     #[test]

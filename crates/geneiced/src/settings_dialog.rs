@@ -9,7 +9,7 @@ use geneiced_i18n::{MessageId, msg};
 use iced::widget::{button, column, radio, row, space, text, text_input};
 use iced::{Element, Length, Padding};
 
-use crate::app::{App, Message};
+use crate::app::{App, Message, ParentAgesProblem};
 use crate::check::check;
 use crate::modal::{self, Height};
 use crate::theme;
@@ -149,18 +149,35 @@ pub fn view(app: &App) -> Element<'_, Message> {
         ]
         .spacing(4)
     };
-    let parent_ages = column![
+    let mut parent_ages = column![
         text(l.text(msg::SETTINGS_PARENT_AGES)).size(15),
         row![
             age_input(l.text(msg::SETTINGS_PARENT_YOUNGEST), youngest, false),
             age_input(l.text(msg::SETTINGS_PARENT_OLDEST), oldest, true),
         ]
         .spacing(16),
+    ]
+    .spacing(6);
+    if let Err(problem) = app.typed_parent_ages() {
+        let message = match problem {
+            ParentAgesProblem::Missing => msg::SETTINGS_PARENT_AGES_MISSING,
+            ParentAgesProblem::NotInOrder => msg::SETTINGS_PARENT_AGES_ORDER,
+        };
+        let used = settings.parent_ages;
+        let explanation = l.format(
+            message,
+            &[
+                ("youngest", i64::from(used.youngest()).into()),
+                ("oldest", i64::from(used.oldest()).into()),
+            ],
+        );
+        parent_ages = parent_ages.push(text(explanation).size(13).style(theme::error_text));
+    }
+    let parent_ages = parent_ages.push(
         text(l.text(msg::SETTINGS_PARENT_AGES_HELP))
             .size(13)
             .style(theme::muted),
-    ]
-    .spacing(6);
+    );
 
     // Buttons ticking or unticking every kind (disabled when nothing would
     // change), a tick per kind of data warning, then the ages the parent

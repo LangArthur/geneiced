@@ -358,6 +358,8 @@ pub mod msg {
         SETTINGS_PARENT_YOUNGEST => "settings-parent-youngest",
         SETTINGS_PARENT_OLDEST => "settings-parent-oldest",
         SETTINGS_PARENT_AGES_HELP => "settings-parent-ages-help",
+        SETTINGS_PARENT_AGES_MISSING => "settings-parent-ages-missing",
+        SETTINGS_PARENT_AGES_ORDER => "settings-parent-ages-order",
         SETTINGS_UPDATES => "settings-updates",
         SETTINGS_CHECK_UPDATES => "settings-check-updates",
         ABOUT_TITLE => "about-title",

@@ -155,7 +155,7 @@ A dialog of the File menu, available without a tree; changes are applied and sav
 - Language and theme: follow the operating system until chosen.
 - Cards: show the married name field (on by default; a recorded married name is kept when hidden), show every first name on the summary cards (off by default) and how long ones fit (a taller card, the default, or a smaller text), last name or first names first.
 - Undo history size: 20 by default, 1 to 500.
-- Warnings: a tick per data warning kind, with Tick all and Untick all, then the parents' ages (youngest 1–40, oldest 20–120).
+- Warnings: a tick per data warning kind, with Tick all and Untick all, then the parents' ages: below the youngest or above the oldest.
 - Complete cards: strict completion (off by default).
 - Updates: the check at start-up (on by default) and the running version.
 

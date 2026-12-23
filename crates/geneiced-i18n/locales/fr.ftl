@@ -838,6 +838,8 @@ settings-parent-ages = Âge des parents
 settings-parent-youngest = Le plus jeune
 settings-parent-oldest = Le plus âgé
 settings-parent-ages-help = Un parent plus jeune ou plus âgé que ces âges à la naissance de son enfant reçoit un avertissement, son enfant aussi.
+settings-parent-ages-missing = Saisissez les deux âges. En attendant, { $youngest } et { $oldest } restent utilisés.
+settings-parent-ages-order = L’âge du plus jeune doit être inférieur à celui du plus âgé. En attendant, { $youngest } et { $oldest } restent utilisés.
 settings-updates = Mises à jour
 settings-check-updates = Rechercher une nouvelle version au démarrage de Geneiced
 

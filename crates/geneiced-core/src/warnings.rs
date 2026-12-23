@@ -22,7 +22,6 @@
 //! likely wrong) is flagged.
 
 use std::collections::HashSet;
-use std::ops::RangeInclusive;
 
 use crate::date::{Date, Qualifier, add_months, add_years};
 use crate::event::{Event, EventKind};
@@ -213,16 +212,9 @@ pub struct ParentAges {
 }
 
 impl ParentAges {
-    pub const YOUNGEST_RANGE: RangeInclusive<u32> = 1..=40;
-    pub const OLDEST_RANGE: RangeInclusive<u32> = 20..=120;
-
-    /// The ages, or `None` when one of them is outside its range or when the
-    /// youngest is not below the oldest.
+    /// The ages, or `None` when the youngest is not below the oldest.
     pub fn new(youngest: u32, oldest: u32) -> Option<Self> {
-        (Self::YOUNGEST_RANGE.contains(&youngest)
-            && Self::OLDEST_RANGE.contains(&oldest)
-            && youngest < oldest)
-            .then_some(Self { youngest, oldest })
+        (youngest < oldest).then_some(Self { youngest, oldest })
     }
 
     pub fn youngest(self) -> u32 {
@@ -237,8 +229,8 @@ impl ParentAges {
 impl Default for ParentAges {
     fn default() -> Self {
         Self {
-            youngest: 10,
-            oldest: 80,
+            youngest: 14,
+            oldest: 75,
         }
     }
 }
@@ -837,13 +829,33 @@ mod tests {
     }
 
     #[test]
-    fn parent_ages_stay_in_their_ranges() {
+    fn the_youngest_parent_age_is_below_the_oldest() {
         assert_eq!(ParentAges::default(), ParentAges::new(10, 80).unwrap());
-        assert!(ParentAges::new(0, 80).is_none());
-        assert!(ParentAges::new(10, 121).is_none());
         assert!(ParentAges::new(30, 30).is_none());
-        let ages = ParentAges::new(40, 120).unwrap();
-        assert_eq!((ages.youngest(), ages.oldest()), (40, 120));
+        assert!(ParentAges::new(31, 30).is_none());
+        for (youngest, oldest) in [(0, 1), (45, 150), (0, u32::MAX)] {
+            let ages = ParentAges::new(youngest, oldest).unwrap();
+            assert_eq!((ages.youngest(), ages.oldest()), (youngest, oldest));
+        }
+    }
+
+    #[test]
+    fn extreme_parent_ages_are_compared() {
+        let widest = ParentAges::new(0, u32::MAX).unwrap();
+        for child in ["1800-03-10", "1800-03-11", "9999"] {
+            assert_eq!(
+                parent_and_child("1800-03-10", "", child, widest),
+                (Vec::new(), Vec::new())
+            );
+        }
+        let highest = ParentAges::new(u32::MAX - 1, u32::MAX).unwrap();
+        assert_eq!(
+            parent_and_child("1800", "", "9999", highest).0,
+            [Warning::ParentTooYoung {
+                parent: id(2),
+                youngest: u32::MAX - 1
+            }]
+        );
     }
 
     #[test]

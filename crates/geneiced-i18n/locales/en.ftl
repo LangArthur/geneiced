@@ -812,6 +812,8 @@ settings-parent-ages = Ages of parents
 settings-parent-youngest = Youngest
 settings-parent-oldest = Oldest
 settings-parent-ages-help = A parent younger or older than these ages at the birth of their child gets a data warning, and so does the child.
+settings-parent-ages-missing = Enter both ages. Until then, { $youngest } and { $oldest } stay in use.
+settings-parent-ages-order = The youngest age must be lower than the oldest. Until then, { $youngest } and { $oldest } stay in use.
 settings-updates = Updates
 settings-check-updates = Check for a new version when Geneiced starts
 
