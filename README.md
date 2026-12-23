@@ -114,3 +114,4 @@ these credits:
 - Timeline page: [Timeline icons created by Magnific - Flaticon](https://www.flaticon.com/free-icons/timeline)
 - Statistics page: [Statistics icons created by Magnific - Flaticon](https://www.flaticon.com/free-icons/statistics)
 - Relationship calculator page: [Relationship icons created by Magnific - Flaticon](https://www.flaticon.com/free-icons/relationship)
+- Notes page: [Notes icons created by Pixel perfect - Flaticon](https://www.flaticon.com/free-icons/notes)

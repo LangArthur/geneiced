@@ -868,6 +868,7 @@ about-icon-outside-persons = Page des personnes extérieures :
 about-icon-timeline = Page de la frise chronologique :
 about-icon-statistics = Page des statistiques :
 about-icon-relationship = Page du calcul de parenté :
+about-icon-notes = Page des notes :
 language-english = English
 language-french = Français
 

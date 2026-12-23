@@ -47,6 +47,8 @@ const TIMELINE: &[u8] = include_bytes!("../assets/timeline.svg");
 const STATISTICS: &[u8] = include_bytes!("../assets/statistics.svg");
 /// Three persons joined to a point between them.
 const RELATIONSHIP: &[u8] = include_bytes!("../assets/relationship.svg");
+/// A notepad with three lines of text.
+const NOTES: &[u8] = include_bytes!("../assets/notes.svg");
 
 /// The application icon, 512 pixels a side.
 const APPLICATION: &[u8] = include_bytes!("../assets/geneiced.png");
@@ -142,6 +144,11 @@ pub fn statistics<'a>(color: fn(&Theme) -> Color) -> Svg<'a> {
 /// The relationship calculator in the navigation bar.
 pub fn relationship<'a>(color: fn(&Theme) -> Color) -> Svg<'a> {
     icon(RELATIONSHIP, PAGE_ICON_SIZE, color)
+}
+
+/// The notes in the navigation bar.
+pub fn notes<'a>(color: fn(&Theme) -> Color) -> Svg<'a> {
+    icon(NOTES, PAGE_ICON_SIZE, color)
 }
 
 /// The fan chart of the family tree page.

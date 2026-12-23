@@ -13,7 +13,7 @@ use super::editor::{self, NoteEditor, Suggestion};
 use super::highlighter::{self, MarkdownHighlighter};
 use super::{FILTER_INPUT, Message, NOTE_TEXT, NotesView, TAG_INPUT};
 use crate::drop_down::drop_down;
-use crate::{icons, modal, theme};
+use crate::{buttons, icons, modal, theme};
 
 const PAGE_MAX_WIDTH: f32 = 900.0;
 const DIALOG_WIDTH: f32 = 760.0;
@@ -29,17 +29,12 @@ pub fn view<'a>(
     l: &'a Localizer,
     theme: &Theme,
 ) -> Element<'a, Message> {
-    let new = button(
-        row![
-            icons::add(theme::panel_text),
-            text(l.text(msg::NOTES_NEW)).size(14)
-        ]
-        .spacing(6)
-        .align_y(Alignment::Center),
-    )
-    .padding([6, 12])
-    .style(button::primary)
-    .on_press(Message::New);
+    let new = buttons::labelled(
+        icons::add,
+        l.text(msg::NOTES_NEW),
+        button::primary,
+        Some(Message::New),
+    );
     let header = row![
         text(l.text(msg::NAV_NOTES)).size(28),
         space::horizontal(),

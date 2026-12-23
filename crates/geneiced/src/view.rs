@@ -105,8 +105,7 @@ fn page_icon<'a>(page: Page, color: fn(&Theme) -> iced::Color) -> iced::widget::
         Page::Timeline => icons::timeline(color),
         Page::Statistics => icons::statistics(color),
         Page::Relationship => icons::relationship(color),
-        // Until the notes have an icon of their own.
-        Page::Notes => icons::statistics(color),
+        Page::Notes => icons::notes(color),
     }
 }
 
@@ -466,4 +465,33 @@ fn update_notification<'a>(
     .width(Length::Fill)
     .style(theme::panel)
     .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use iced_test::Simulator;
+
+    use super::*;
+
+    #[test]
+    fn each_page_has_its_own_icon() {
+        let dir = tempfile::tempdir().unwrap();
+        let side = icons::PAGE_ICON_SIZE;
+        for (index, page) in Page::ALL.into_iter().enumerate() {
+            let icon: Element<'_, Message> = page_icon(page, theme::panel_text).into();
+            let drawn = Simulator::with_size(iced::Settings::default(), (side, side), icon)
+                .snapshot(&Theme::Light)
+                .unwrap();
+            let matches = |page: Page| {
+                drawn
+                    .matches_image(dir.path().join(navigation_id(page)))
+                    .unwrap()
+            };
+            for other in Page::ALL.into_iter().take(index) {
+                assert!(!matches(other), "{page:?} is drawn as {other:?}");
+            }
+            // The first comparison with a missing picture saves it.
+            assert!(matches(page));
+        }
+    }
 }

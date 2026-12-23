@@ -842,6 +842,7 @@ about-icon-outside-persons = Outside persons page:
 about-icon-timeline = Timeline page:
 about-icon-statistics = Statistics page:
 about-icon-relationship = Relationship calculator page:
+about-icon-notes = Notes page:
 language-english = English
 language-french = Français
 

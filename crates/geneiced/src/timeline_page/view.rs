@@ -189,7 +189,7 @@ fn filters<'a>(
     if shows_timeline(page) {
         top = top.push(
             container(floating::icon_button(
-                icons::fit_to_screen(floating::on_secondary),
+                icons::fit_to_screen,
                 l.text(msg::TIMELINE_FIT),
                 theme::floating_button,
                 Message::Fit,

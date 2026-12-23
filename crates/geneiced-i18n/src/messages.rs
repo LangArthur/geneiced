@@ -383,6 +383,7 @@ pub mod msg {
         ABOUT_ICON_TIMELINE => "about-icon-timeline",
         ABOUT_ICON_STATISTICS => "about-icon-statistics",
         ABOUT_ICON_RELATIONSHIP => "about-icon-relationship",
+        ABOUT_ICON_NOTES => "about-icon-notes",
         LANGUAGE_ENGLISH => "language-english",
         LANGUAGE_FRENCH => "language-french",
         NOTIFY_SAVED => "notify-saved",
