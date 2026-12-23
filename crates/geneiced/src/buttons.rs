@@ -55,10 +55,11 @@ mod tests {
     use super::*;
     use crate::{floating, icons};
 
-    const STYLES: [(&str, Style); 4] = [
+    const STYLES: [(&str, Style); 5] = [
         ("primary", button::primary),
         ("secondary", theme::secondary),
         ("floating", theme::floating_button),
+        ("chosen floating", theme::chosen_floating_button),
         ("outlined", theme::outlined),
     ];
 

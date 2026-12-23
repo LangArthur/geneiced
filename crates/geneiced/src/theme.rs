@@ -929,6 +929,21 @@ pub fn floating_button(theme: &Theme, status: button::Status) -> button::Style {
     }
 }
 
+/// The [`floating_button`] of what is shown, among others: in the colours of
+/// the current page in the navigation bar.
+pub fn chosen_floating_button(theme: &Theme, status: button::Status) -> button::Style {
+    let palette = theme.extended_palette();
+    if palette.is_dark {
+        return button::primary(theme, status);
+    }
+    let colors = chosen(theme, palette.primary.base);
+    button::Style {
+        background: Some(colors.color.into()),
+        text_color: colors.text,
+        ..floating_button(theme, status)
+    }
+}
+
 /// The value of a filter, which opens its list: an [`outlined`] button,
 /// outlined in the link colour while the filter is `active` (it leaves
 /// something out), its text too unless filled (under the pointer, or while
@@ -1375,6 +1390,11 @@ mod tests {
                     list_entry(true)(&theme, button::Status::Active),
                     list_entry(false)(&theme, button::Status::Hovered),
                 ),
+                (
+                    "floating",
+                    chosen_floating_button(&theme, button::Status::Active),
+                    floating_button(&theme, button::Status::Hovered),
+                ),
             ] {
                 for style in [chosen, hovered] {
                     let ratio = contrast(fill(style.background), style.text_color);
@@ -1382,6 +1402,17 @@ mod tests {
                 }
                 assert_ne!(chosen.background, hovered.background, "{preference:?}");
             }
+        }
+    }
+
+    #[test]
+    fn a_chosen_button_has_the_colours_of_the_current_page() {
+        for preference in ThemePreference::ALL {
+            let theme = theme(preference);
+            let button = chosen_floating_button(&theme, button::Status::Active);
+            let page = menu_entry(true)(&theme, button::Status::Active);
+            assert_eq!(button.background, page.background, "{preference:?}");
+            assert_eq!(button.text_color, page.text_color, "{preference:?}");
         }
     }
 

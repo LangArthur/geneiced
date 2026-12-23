@@ -179,13 +179,13 @@ pub fn view<'a, M: 'a>(
         .into()
 }
 
-/// The buttons choosing the view, the active one filled, and the button
-/// fitting the chart to the screen.
+/// The buttons choosing the view, the active one coloured like the current
+/// page in the navigation bar, and the button fitting the chart to the screen.
 fn view_buttons<'a>(page: &'a TreeView, l: &'a Localizer) -> Element<'a, Message> {
     let mode_button = |mode: ViewMode| {
         let active = page.mode == mode;
         let style = if active {
-            button::primary
+            theme::chosen_floating_button
         } else {
             theme::floating_button
         };
