@@ -11,6 +11,11 @@ of its version: its text becomes the notes of the GitHub release.
 - **File**: Open recent lists the last ten trees opened; Save writes the
   pending changes at once; Save as saves a copy of the open tree under a new
   name and opens it; Quit closes Geneiced.
+- **GEDCOM import**: the import dialog also creates a tree from a GEDCOM file
+  (`.ged`, versions 7 and 5.5) or a GEDZIP archive (`.gdz`, with its
+  pictures). The root person is chosen in the dialog, the first person of the
+  file being proposed. Dated facts become events, the others go in the notes
+  of the person, and a report lists what was not imported.
 - **Export, import and settings** are now dialogs opened from the File menu
   instead of pages of the navigation bar.
 - **Edit**: Undo, Redo, Cut, Copy and Paste (on text), Find, which puts the

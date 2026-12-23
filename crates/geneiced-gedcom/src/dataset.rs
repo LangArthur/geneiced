@@ -34,9 +34,8 @@ use crate::date::{Timestamp, date_value};
 use crate::lines::{Lines, RecordKind, Xref};
 use crate::media;
 use crate::plan::{Family, Plan};
+use crate::{PRODUCT, SLASH_IN_NAME};
 
-/// Product identifier written in the header.
-const PRODUCT: &str = "GENEICED";
 const PRODUCT_NAME: &str = "Geneiced";
 /// `TYPE` of a custom event whose name is missing; never expected, since
 /// the tree refuses empty type names.
@@ -316,7 +315,7 @@ impl<'t> Writer<'_, 't> {
 /// similar-looking U+2215 in the payload, while `GIVN` and `SURN` keep the
 /// text as typed.
 fn personal_name(given: &str, surname: &str) -> String {
-    let piece = |text: &str| text.replace('/', "\u{2215}");
+    let piece = |text: &str| text.replace('/', SLASH_IN_NAME);
     if given.is_empty() {
         format!("/{}/", piece(surname))
     } else {

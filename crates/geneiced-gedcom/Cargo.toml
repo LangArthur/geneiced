@@ -1,6 +1,6 @@
 [package]
 name = "geneiced-gedcom"
-description = "GEDCOM 7 and GEDZIP export of Geneiced trees"
+description = "GEDCOM and GEDZIP export and import of Geneiced trees"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -10,8 +10,11 @@ publish.workspace = true
 
 [dependencies]
 geneiced-core.workspace = true
+geneiced-i18n.workspace = true
+geneiced-import.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
+unicode-normalization.workspace = true
 zip.workspace = true
 
 [dev-dependencies]

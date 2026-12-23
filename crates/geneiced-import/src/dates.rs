@@ -1,4 +1,6 @@
-//! Heredis dates: GEDCOM 5.5.1 date text, read into Geneiced dates.
+//! GEDCOM dates, read into Geneiced dates: the syntax of GEDCOM 5.5.1, also
+//! written by Heredis (`@#DJULIAN@ 14 MAR 1700`), and that of GEDCOM 7
+//! (`JULIAN 14 MAR 1700`).
 //!
 //! Geneiced dates are Gregorian, exact or vague (about, before, after,
 //! between). What has no exact equivalent is changed into the closest date
@@ -17,7 +19,7 @@
 
 use geneiced_core::{Date, ImportIssue, JulianDate, PartialDate, Qualifier, RepublicanDate};
 
-/// A date read from a Heredis file.
+/// A date read from an imported file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReadDate {
     pub date: Date,
@@ -26,8 +28,7 @@ pub struct ReadDate {
     pub issues: Vec<ImportIssue>,
 }
 
-/// Reads a GEDCOM 5.5.1 date as Heredis writes it. An empty text is an
-/// unknown date, with no issue.
+/// Reads a GEDCOM date. An empty text is an unknown date, with no issue.
 pub fn read_date(text: &str) -> ReadDate {
     let normalized = text
         .trim()
@@ -154,12 +155,12 @@ enum Calendar {
     Republican,
 }
 
-/// A date of one calendar: `[escape] [[day] month] year`.
+/// A date of one calendar: `[calendar] [[day] month] year`.
 fn point(tokens: &[&str], issues: &mut Issues) -> Option<Point> {
     let (calendar, tokens) = match tokens.split_first()? {
-        (&"@#DGREGORIAN@", rest) => (Calendar::Gregorian, rest),
-        (&"@#DJULIAN@", rest) => (Calendar::Julian, rest),
-        (&"@#DFRENCH_R@", rest) => (Calendar::Republican, rest),
+        (&("@#DGREGORIAN@" | "GREGORIAN"), rest) => (Calendar::Gregorian, rest),
+        (&("@#DJULIAN@" | "JULIAN"), rest) => (Calendar::Julian, rest),
+        (&("@#DFRENCH_R@" | "FRENCH_R"), rest) => (Calendar::Republican, rest),
         (escape, _) if escape.starts_with("@#") => return None,
         _ => (Calendar::Gregorian, tokens),
     };

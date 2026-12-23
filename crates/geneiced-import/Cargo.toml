@@ -1,0 +1,16 @@
+[package]
+name = "geneiced-import"
+description = "What the imports of Geneiced share: GEDCOM dates and the import report"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+geneiced-core.workspace = true
+geneiced-i18n.workspace = true
+
+[lints]
+workspace = true

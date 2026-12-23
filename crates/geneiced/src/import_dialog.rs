@@ -1,32 +1,48 @@
-//! The import dialog: a new tree from a Heredis file.
+//! The import dialog: a new tree from a GEDCOM file, a GEDZIP archive or a
+//! Heredis file.
 //!
 //! The dialog says what is imported, then asks for the file with the system's
 //! open dialog. The file is checked on a background thread and its name
-//! proposed for the new tree. The import runs on a background thread too:
-//! the Heredis file is read, the tree built, then written into the library
-//! with its pictures, a copy of the file and the report. The application
-//! then opens the new tree and shows the summary (see [`ImportSummary`]).
+//! proposed for the new tree. GEDCOM files name no root person: theirs is
+//! chosen in the dialog, the first person of the file being proposed. The
+//! import runs on a background thread too: the tree is built, then written
+//! into the library with its pictures, a copy of the file and the report.
+//! The application then opens the new tree and shows the summary (see
+//! [`ImportSummary`]).
 
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use geneiced_core::{FamilyTree, Language, Membership, PartialDate};
+use geneiced_core::{
+    EventKind, FamilyTree, Language, Membership, NameIndex, PartialDate, PersonId,
+};
+use geneiced_gedcom::import::{GedcomError, GedcomFile};
 use geneiced_heredis::{HeredisError, ReportHeader};
 use geneiced_i18n::{Localizer, MessageId, msg};
+use geneiced_storage::pictures::MAX_PICTURE_BYTES;
 use geneiced_storage::{Library, PictureImport, StorageError, TreeImport};
-use iced::widget::{button, column, container, row, text, text_input};
+use iced::widget::{Id, button, column, container, row, text, text_input};
 use iced::{Alignment, Element, Length, Task};
 
 use crate::background::{self, JobError};
 use crate::clock::current_day;
 use crate::modal::{self, Height};
+use crate::person_search::{self, PersonSearch};
+use crate::shortcuts::Direction;
 use crate::tree_page::Notice;
 use crate::{errors, theme};
 
 const WIDTH: f32 = 640.0;
 const LABEL_WIDTH: f32 = 160.0;
 const SUMMARY_WIDTH: f32 = 520.0;
+/// The results of the search of the root person leave room for the rest of
+/// the dialog.
+const RESULTS_HEIGHT: f32 = 160.0;
+/// The extension of the Heredis files; any other file is read as GEDCOM.
+const HEREDIS_EXTENSION: &str = "heredis";
+
+pub const ROOT_INPUT: Id = Id::new("import-root-search");
 
 #[derive(Debug, Clone)]
 pub enum Message {
@@ -37,9 +53,14 @@ pub enum Message {
     /// The chosen file was checked.
     Checked {
         path: PathBuf,
-        result: Result<(), Arc<ImportError>>,
+        result: Result<CheckedFile, Arc<ImportError>>,
     },
     NameChanged(String),
+    /// Searches the root person.
+    SearchRoot(String),
+    /// Chooses the highlighted result.
+    SubmitRoot,
+    ChooseRoot(PersonId),
     /// The Import button: the application starts the import.
     Import,
     /// "Open the report" in the summary.
@@ -60,18 +81,129 @@ enum Activity {
     Importing,
 }
 
+/// What the check of a file found.
+#[derive(Debug, Clone)]
+pub enum CheckedFile {
+    Heredis,
+    Gedcom(Arc<GedcomCheck>),
+}
+
+/// A GEDCOM file, read, with the persons to choose the root person from.
+#[derive(Debug)]
+pub struct GedcomCheck {
+    file: GedcomFile,
+    tree: FamilyTree,
+    index: NameIndex,
+}
+
 /// The import to run, asked by the Import button.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct ImportRequest {
     pub file: PathBuf,
     /// The name of the new tree.
     pub name: String,
+    pub source: Source,
+}
+
+/// What an import reads.
+#[derive(Debug, Clone)]
+pub enum Source {
+    Heredis,
+    Gedcom {
+        check: Arc<GedcomCheck>,
+        root: PersonId,
+    },
+}
+
+/// The file chosen and checked.
+#[derive(Debug)]
+struct ChosenFile {
+    path: PathBuf,
+    /// The choice of the root person, which Heredis files name themselves.
+    root: Option<RootChoice>,
+}
+
+#[derive(Debug)]
+struct RootChoice {
+    check: Arc<GedcomCheck>,
+    search: PersonSearch,
+    chosen: Option<PersonId>,
+}
+
+impl RootChoice {
+    fn new(check: Arc<GedcomCheck>, l: &Localizer) -> Self {
+        let first = check.tree.root();
+        let mut choice = Self {
+            check,
+            search: PersonSearch::default(),
+            chosen: None,
+        };
+        choice.choose(first, l);
+        choice
+    }
+
+    fn search(&mut self, query: String) {
+        self.search.search(query, &self.check.index);
+        self.chosen = None;
+    }
+
+    /// Chooses a person; their name replaces the query.
+    fn choose(&mut self, person: PersonId, l: &Localizer) {
+        if let Some(record) = self.check.tree.person(person) {
+            self.search = PersonSearch {
+                query: l.person_name(record),
+                ..PersonSearch::default()
+            };
+            self.chosen = Some(person);
+        }
+    }
+
+    fn view<'a>(&self, l: &Localizer, enabled: bool) -> Element<'a, Message> {
+        let tree = &self.check.tree;
+        let mut input = text_input(&l.text(msg::TREE_SEARCH_PLACEHOLDER), &self.search.query)
+            .id(ROOT_INPUT)
+            .padding(8);
+        if enabled {
+            input = input
+                .on_input(Message::SearchRoot)
+                .on_submit(Message::SubmitRoot);
+        }
+        let mut picker =
+            column![input.width(Length::Fixed(person_search::RESULTS_WIDTH))].spacing(4);
+        if self.search.open {
+            let results = person_search::results(&self.search, tree, l, Message::ChooseRoot);
+            picker = picker.push(container(results).max_height(RESULTS_HEIGHT));
+        } else {
+            if let Some(person) = self.chosen {
+                let birth = tree
+                    .unique_event(person, EventKind::Birth)
+                    .map_or_else(|| l.text(msg::UNKNOWN), |event| l.date(&event.date));
+                picker = picker.push(
+                    text(l.format(msg::TREE_SEARCH_RESULT_BIRTH, &[("date", birth.into())]))
+                        .size(12)
+                        .style(theme::muted),
+                );
+            }
+            picker = picker.push(
+                text(l.text(msg::IMPORT_ROOT_HELP))
+                    .size(13)
+                    .style(theme::muted),
+            );
+        }
+        row![
+            container(text(l.text(msg::IMPORT_ROOT)))
+                .padding([8, 0])
+                .width(LABEL_WIDTH),
+            picker.width(Length::Fill),
+        ]
+        .spacing(12)
+        .into()
+    }
 }
 
 #[derive(Debug)]
 pub struct ImportView {
-    /// The Heredis file chosen and checked.
-    file: Option<PathBuf>,
+    file: Option<ChosenFile>,
     name: String,
     activity: Activity,
 }
@@ -113,11 +245,10 @@ impl ImportView {
                 };
                 self.activity = Activity::Checking(path.clone());
                 let checked = path.clone();
+                let language = l.language();
                 return (
                     Task::perform(
-                        background::run(move || {
-                            geneiced_heredis::reader::check(&checked).map_err(ImportError::from)
-                        }),
+                        background::run(move || check(&checked, language)),
                         move |result| Message::Checked {
                             path: path.clone(),
                             result: result.map_err(Arc::new),
@@ -133,12 +264,20 @@ impl ImportView {
                 }
                 self.activity = Activity::Idle;
                 match result {
-                    Ok(()) => {
+                    Ok(CheckedFile::Heredis) => {
                         self.name = default_name(&path);
-                        self.file = Some(path);
+                        self.file = Some(ChosenFile { path, root: None });
+                    }
+                    Ok(CheckedFile::Gedcom(check)) => {
+                        self.name = check
+                            .file
+                            .tree_name()
+                            .map_or_else(|| default_name(&path), str::to_owned);
+                        let root = Some(RootChoice::new(check, l));
+                        self.file = Some(ChosenFile { path, root });
                     }
                     Err(error) => {
-                        tracing::warn!(%error, "not an importable Heredis file");
+                        tracing::warn!(%error, "not an importable file");
                         return (
                             Task::none(),
                             vec![Notice::Error(l.format(
@@ -155,6 +294,23 @@ impl ImportView {
                     self.name = name;
                 }
             }
+            Message::SearchRoot(query) => {
+                if let Some(choice) = self.root_choice() {
+                    choice.search(query);
+                }
+            }
+            Message::SubmitRoot => {
+                if let Some(choice) = self.root_choice()
+                    && let Some(person) = choice.search.highlighted()
+                {
+                    choice.choose(person, l);
+                }
+            }
+            Message::ChooseRoot(person) => {
+                if let Some(choice) = self.root_choice() {
+                    choice.choose(person, l);
+                }
+            }
             Message::Import => {
                 if let Some(request) = self.request() {
                     self.activity = Activity::Importing;
@@ -166,13 +322,51 @@ impl ImportView {
         (Task::none(), Vec::new(), None)
     }
 
+    /// The choice of the root person, while it can change.
+    fn root_choice(&mut self) -> Option<&mut RootChoice> {
+        self.file
+            .as_mut()
+            .filter(|_| self.activity == Activity::Idle)?
+            .root
+            .as_mut()
+    }
+
+    /// Closes the search results. Returns whether they were open.
+    pub fn escape(&mut self) -> bool {
+        self.root_choice()
+            .is_some_and(|choice| std::mem::take(&mut choice.search.open))
+    }
+
+    /// Moves the highlighted search result.
+    pub fn move_highlight(&mut self, direction: Direction) {
+        let down = match direction {
+            Direction::Up => false,
+            Direction::Down => true,
+            Direction::Left | Direction::Right => return,
+        };
+        if let Some(choice) = self.root_choice() {
+            choice.search.move_highlight(down);
+        }
+    }
+
     /// The import the Import button would start, if it can.
     fn request(&self) -> Option<ImportRequest> {
-        let file = self.file.clone()?;
+        let file = self.file.as_ref()?;
         let name = self.name.trim();
-        (self.activity == Activity::Idle && !name.is_empty()).then(|| ImportRequest {
-            file,
+        if self.activity != Activity::Idle || name.is_empty() {
+            return None;
+        }
+        let source = match &file.root {
+            None => Source::Heredis,
+            Some(choice) => Source::Gedcom {
+                check: Arc::clone(&choice.check),
+                root: choice.chosen?,
+            },
+        };
+        Some(ImportRequest {
+            file: file.path.clone(),
             name: name.to_owned(),
+            source,
         })
     }
 
@@ -187,7 +381,7 @@ impl ImportView {
 
     #[cfg(test)]
     pub fn file(&self) -> Option<&Path> {
-        self.file.as_deref()
+        self.file.as_ref().map(|file| file.path.as_path())
     }
 
     #[cfg(test)]
@@ -208,7 +402,27 @@ fn default_name(path: &Path) -> String {
         .unwrap_or_default()
 }
 
-/// Opens the system's open dialog on Heredis files.
+/// Checks that a file can be imported, by its extension.
+pub fn check(path: &Path, language: Language) -> Result<CheckedFile, ImportError> {
+    let is_heredis = path
+        .extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case(HEREDIS_EXTENSION));
+    if is_heredis {
+        geneiced_heredis::reader::check(path)?;
+        return Ok(CheckedFile::Heredis);
+    }
+    let file = GedcomFile::read(path)?;
+    let l = Localizer::new(language);
+    let tree = geneiced_gedcom::import::build_tree(&file, "", None, &l)?.tree;
+    let index = NameIndex::new(&tree);
+    Ok(CheckedFile::Gedcom(Arc::new(GedcomCheck {
+        file,
+        tree,
+        index,
+    })))
+}
+
+/// Opens the system's open dialog on the files that can be imported.
 fn choose_file(l: &Localizer) -> Task<Message> {
     let title = l.text(msg::IMPORT_DIALOG_TITLE);
     let filter = l.text(msg::IMPORT_DIALOG_FILTER);
@@ -216,7 +430,7 @@ fn choose_file(l: &Localizer) -> Task<Message> {
         async move {
             rfd::AsyncFileDialog::new()
                 .set_title(&title)
-                .add_filter(&filter, &["heredis"])
+                .add_filter(&filter, &["ged", "gdz", HEREDIS_EXTENSION, "GED", "GDZ"])
                 .pick_file()
                 .await
                 .map(|file| file.path().to_path_buf())
@@ -230,6 +444,8 @@ fn choose_file(l: &Localizer) -> Task<Message> {
 pub enum ImportError {
     #[error(transparent)]
     Heredis(#[from] HeredisError),
+    #[error(transparent)]
+    Gedcom(#[from] GedcomError),
     #[error(transparent)]
     Storage(#[from] StorageError),
     #[error("the import was interrupted")]
@@ -265,9 +481,20 @@ fn import(
     request: &ImportRequest,
     language: Language,
 ) -> Result<ImportOutcome, ImportError> {
-    let file = geneiced_heredis::reader::read(&request.file)?;
     let l = Localizer::new(language);
-    let built = geneiced_heredis::build_tree(&file, &request.name, &l)?;
+    match &request.source {
+        Source::Heredis => import_heredis(library, request, &l),
+        Source::Gedcom { check, root } => import_gedcom(library, request, &check.file, *root, &l),
+    }
+}
+
+fn import_heredis(
+    library: &Library,
+    request: &ImportRequest,
+    l: &Localizer,
+) -> Result<ImportOutcome, ImportError> {
+    let file = geneiced_heredis::reader::read(&request.file)?;
+    let built = geneiced_heredis::build_tree(&file, &request.name, l)?;
     let pictures = built
         .pictures
         .iter()
@@ -282,15 +509,7 @@ fn import(
             },
         })
         .collect();
-    let header = ReportHeader {
-        file_name: request
-            .file
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_default(),
-        version: file.version_text.clone(),
-        imported_on: PartialDate::from_day_number(current_day()),
-    };
+    let header = report_header(request, file.version_text.clone());
     let left_out = built.leftovers.len();
     let leftovers = built.leftovers;
     let import = TreeImport {
@@ -299,9 +518,60 @@ fn import(
         original: request.file.clone(),
     };
     let imported = library.import_tree(import, |tree| {
-        geneiced_heredis::report(&l, tree, &leftovers, &header)
+        geneiced_heredis::report(l, tree, &leftovers, &header)
     })?;
     Ok(ImportOutcome { imported, left_out })
+}
+
+fn import_gedcom(
+    library: &Library,
+    request: &ImportRequest,
+    file: &GedcomFile,
+    root: PersonId,
+    l: &Localizer,
+) -> Result<ImportOutcome, ImportError> {
+    let built = geneiced_gedcom::import::build_tree(file, &request.name, Some(root), l)?;
+    // Removed at the end, once the library has its own copies.
+    let folder =
+        tempfile::tempdir().map_err(|error| GedcomError::Read(std::env::temp_dir(), error))?;
+    let locations = file.locate_pictures(&built.pictures, folder.path(), MAX_PICTURE_BYTES)?;
+    let pictures = built
+        .pictures
+        .into_iter()
+        .zip(locations)
+        .map(|(picture, locations)| PictureImport {
+            person: picture.person,
+            locations,
+            thumbnail: None,
+            original: picture.file,
+        })
+        .collect();
+    let header = report_header(request, file.version_text());
+    let leftovers = built.leftovers;
+    let import = TreeImport {
+        tree: built.tree,
+        pictures,
+        original: request.file.clone(),
+    };
+    let imported = library.import_tree(import, |tree| {
+        geneiced_gedcom::import::report::report(l, tree, &leftovers, &header)
+    })?;
+    Ok(ImportOutcome {
+        imported,
+        left_out: leftovers.len(),
+    })
+}
+
+fn report_header(request: &ImportRequest, version: String) -> ReportHeader {
+    ReportHeader {
+        file_name: request
+            .file
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default(),
+        version,
+        imported_on: PartialDate::from_day_number(current_day()),
+    }
 }
 
 /// What the summary dialog shows after an import.
@@ -426,7 +696,11 @@ pub fn view<'a, M: Clone + 'a>(
         .spacing(12)
         .align_y(Alignment::Center);
     if let Some(file) = &page.file {
-        file_row = file_row.push(text(file.display().to_string()).width(Length::Fill));
+        file_row = file_row.push(
+            text(file.path.display().to_string())
+                .wrapping(text::Wrapping::WordOrGlyph)
+                .width(Length::Fill),
+        );
     }
     file_row = file_row.push(
         button(text(l.text(choose_label)))
@@ -436,7 +710,7 @@ pub fn view<'a, M: Clone + 'a>(
     content = content.push(file_row);
 
     let mut buttons = Vec::new();
-    if page.file.is_some() {
+    if let Some(file) = &page.file {
         let mut name = text_input("", &page.name).padding(8);
         if idle {
             name = name
@@ -451,6 +725,9 @@ pub fn view<'a, M: Clone + 'a>(
             .spacing(12)
             .align_y(Alignment::Center),
         );
+        if let Some(root) = &file.root {
+            content = content.push(root.view(l, idle));
+        }
         let (label, on_press) = match page.activity {
             Activity::Importing => (msg::IMPORT_BUSY, None),
             _ => (msg::IMPORT_BUTTON, page.request().map(|_| Message::Import)),

@@ -1,13 +1,11 @@
-//! What an import leaves out, and the plain-text report that lists it with
-//! every value the import changed or could not read, so that nothing is
-//! lost. The report is written in the language of the application.
+//! What an import leaves out, and how the import report describes it.
 
 use std::collections::BTreeMap;
-use std::fmt::Write as _;
 
-use geneiced_core::search::fold;
-use geneiced_core::{Date, EventId, EventKind, FamilyTree, PartialDate, PersonId, PlaceId};
+use geneiced_core::{EventId, FamilyTree, PersonId, PlaceId};
 use geneiced_i18n::{Localizer, msg};
+use geneiced_import::report::{event_name, person_name};
+use geneiced_import::{LeftOut, ReportHeader};
 
 /// What the import could not put into the tree.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -136,15 +134,6 @@ pub enum OtherLeftover {
     },
 }
 
-/// What the report says about the import itself.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ReportHeader {
-    pub file_name: String,
-    /// The Heredis version that last wrote the file.
-    pub version: String,
-    pub imported_on: Option<PartialDate>,
-}
-
 /// The leftover report of an imported tree.
 pub fn report(
     l: &Localizer,
@@ -152,190 +141,35 @@ pub fn report(
     leftovers: &Leftovers,
     header: &ReportHeader,
 ) -> String {
-    let mut out = String::new();
-    let title = l.text(msg::IMPORT_REPORT_TITLE);
-    line(&mut out, &title);
-    line(&mut out, &"=".repeat(title.chars().count()));
-    line(
-        &mut out,
-        &l.format(
-            msg::IMPORT_REPORT_FILE,
-            &[
-                ("name", header.file_name.as_str().into()),
-                ("version", header.version.as_str().into()),
-            ],
-        ),
-    );
-    line(
-        &mut out,
-        &l.format(msg::IMPORT_REPORT_TREE, &[("name", tree.name().into())]),
-    );
-    if let Some(day) = header.imported_on {
-        let date = l.date(&Date::On(day));
-        line(
-            &mut out,
-            &l.format(msg::IMPORT_REPORT_DATE, &[("date", date.into())]),
-        );
-    }
-    out.push('\n');
-    line(&mut out, &l.text(msg::IMPORT_REPORT_INTRO));
-    out.push('\n');
-    line(
-        &mut out,
-        &l.format(
-            msg::IMPORT_REPORT_COUNTS,
-            &[
-                ("persons", l.integer(tree.person_count() as u128).into()),
-                ("events", l.integer(tree.events().count() as u128).into()),
-                ("places", l.integer(tree.places().count() as u128).into()),
-                (
-                    "warnings",
-                    l.integer(tree.import_warning_count() as u128).into(),
-                ),
-            ],
-        ),
-    );
-
-    // Warnings, under the first person of their subject.
-    let mut warnings: BTreeMap<PersonKey, Vec<String>> = BTreeMap::new();
-    for warning in tree.import_warnings() {
-        if let Some(person) = warning.persons(tree).first() {
-            warnings
-                .entry(PersonKey::new(tree, *person))
-                .or_default()
-                .push(l.import_warning(tree, warning));
-        }
-    }
-    section(&mut out, &l.text(msg::IMPORT_REPORT_SECTION_WARNINGS));
-    by_person(&mut out, l, tree, &warnings);
-
-    let mut persons: BTreeMap<PersonKey, Vec<String>> = BTreeMap::new();
-    for (person, items) in &leftovers.persons {
-        persons.insert(
-            PersonKey::new(tree, *person),
-            items
-                .iter()
-                .map(|item| person_item(l, tree, item))
-                .collect(),
-        );
-    }
-    section(&mut out, &l.text(msg::IMPORT_REPORT_SECTION_PERSONS));
-    by_person(&mut out, l, tree, &persons);
-
-    section(&mut out, &l.text(msg::IMPORT_REPORT_SECTION_PLACES));
-    let places: Vec<String> = leftovers
-        .places
-        .iter()
-        .filter_map(|place| place_item(l, tree, place))
-        .collect();
-    items(&mut out, l, &places);
-
-    section(&mut out, &l.text(msg::IMPORT_REPORT_SECTION_OTHER));
-    let mut other = Vec::new();
+    let mut left_out = LeftOut {
+        persons: leftovers
+            .persons
+            .iter()
+            .map(|(person, items)| {
+                let texts = items
+                    .iter()
+                    .map(|item| person_item(l, tree, item))
+                    .collect();
+                (*person, texts)
+            })
+            .collect(),
+        places: leftovers
+            .places
+            .iter()
+            .filter_map(|place| place_item(l, tree, place))
+            .collect(),
+        other: Vec::new(),
+    };
     if leftovers.root_not_found {
         let name = person_name(l, tree, tree.root());
-        other.push(l.format(msg::IMPORT_REPORT_ROOT_NOT_FOUND, &[("name", name.into())]));
+        left_out
+            .other
+            .push(l.format(msg::IMPORT_REPORT_ROOT_NOT_FOUND, &[("name", name.into())]));
     }
-    other.extend(leftovers.other.iter().map(|item| other_item(l, item)));
-    items(&mut out, l, &other);
-    out
-}
-
-/// Persons in the order of their names, then of their identifiers.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-struct PersonKey {
-    last_name: String,
-    first_names: String,
-    person: PersonId,
-}
-
-impl PersonKey {
-    fn new(tree: &FamilyTree, person: PersonId) -> Self {
-        let (last_name, first_names) = tree.person(person).map_or_else(Default::default, |p| {
-            (fold(&p.last_name), fold(&p.first_names.join(" ")))
-        });
-        Self {
-            last_name,
-            first_names,
-            person,
-        }
-    }
-}
-
-fn line(out: &mut String, text: &str) {
-    out.push_str(text);
-    out.push('\n');
-}
-
-fn section(out: &mut String, title: &str) {
-    out.push('\n');
-    line(out, title);
-    line(out, &"-".repeat(title.chars().count()));
-}
-
-fn items(out: &mut String, l: &Localizer, items: &[String]) {
-    if items.is_empty() {
-        line(out, &l.text(msg::IMPORT_REPORT_NONE));
-    }
-    for item in items {
-        item_line(out, "- ", item);
-    }
-}
-
-/// An item of a list; the lines of a text of several lines are indented.
-fn item_line(out: &mut String, bullet: &str, text: &str) {
-    let indent = " ".repeat(bullet.chars().count());
-    for (index, part) in text.lines().enumerate() {
-        let _ = writeln!(out, "{}{part}", if index == 0 { bullet } else { &indent });
-    }
-}
-
-fn by_person(
-    out: &mut String,
-    l: &Localizer,
-    tree: &FamilyTree,
-    entries: &BTreeMap<PersonKey, Vec<String>>,
-) {
-    if entries.is_empty() {
-        line(out, &l.text(msg::IMPORT_REPORT_NONE));
-    }
-    for (key, texts) in entries {
-        line(out, &person_label(l, tree, key.person));
-        for text in texts {
-            item_line(out, "  - ", text);
-        }
-    }
-}
-
-/// A person as the report names them: their name, and the years of their
-/// birth and death when known.
-fn person_label(l: &Localizer, tree: &FamilyTree, person: PersonId) -> String {
-    let name = person_name(l, tree, person);
-    let year = |kind| {
-        tree.unique_event(person, kind)
-            .map(|event| event.date)
-            .filter(|date| !date.is_unknown())
-            .map(|date| l.short_date(&date))
-    };
-    match (year(EventKind::Birth), year(EventKind::Death)) {
-        (None, None) => name,
-        (birth, death) => {
-            let dates = format!(
-                "{} – {}",
-                birth.unwrap_or_else(|| "?".into()),
-                death.unwrap_or_else(|| "?".into())
-            );
-            l.format(
-                msg::IMPORT_REPORT_PERSON,
-                &[("name", name.into()), ("dates", dates.into())],
-            )
-        }
-    }
-}
-
-fn person_name(l: &Localizer, tree: &FamilyTree, person: PersonId) -> String {
-    tree.person(person)
-        .map_or_else(|| l.text(msg::UNKNOWN), |person| l.person_name(person))
+    left_out
+        .other
+        .extend(leftovers.other.iter().map(|item| other_item(l, item)));
+    geneiced_import::report::report(l, tree, msg::IMPORT_REPORT_TITLE, header, &left_out)
 }
 
 fn person_item(l: &Localizer, tree: &FamilyTree, item: &PersonLeftover) -> String {
@@ -377,10 +211,7 @@ fn person_item(l: &Localizer, tree: &FamilyTree, item: &PersonLeftover) -> Strin
             l.format(msg::IMPORT_REPORT_MEDIA, &[("path", path.as_str().into())])
         }
         PersonLeftover::EventMedia { event, path } => {
-            let event = tree.event(*event).map_or_else(
-                || l.text(msg::UNKNOWN),
-                |event| l.tree_event_name(tree, event),
-            );
+            let event = event_name(l, tree, *event);
             l.format(
                 msg::IMPORT_REPORT_MEDIA_EVENT,
                 &[("event", event.into()), ("path", path.as_str().into())],
@@ -417,10 +248,7 @@ fn person_item(l: &Localizer, tree: &FamilyTree, item: &PersonLeftover) -> Strin
             ],
         ),
         PersonLeftover::SecondEvent { event } => {
-            let event = tree.event(*event).map_or_else(
-                || l.text(msg::UNKNOWN),
-                |event| l.tree_event_name(tree, event),
-            );
+            let event = event_name(l, tree, *event);
             l.format(msg::IMPORT_REPORT_SECOND_EVENT, &[("event", event.into())])
         }
     }

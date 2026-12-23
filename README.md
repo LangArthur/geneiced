@@ -57,8 +57,9 @@ unit-tested:
 | `geneiced-storage` | SQLite library, versioned schemas and migrations, autosave worker, profile pictures and thumbnails |
 | `geneiced-i18n` | English and French texts (Fluent), dates, names, numbers and relationship names formatting |
 | `geneiced-layout` | Layout of the tree view, fan chart, timeline and relationship chains, cameras and smooth transitions |
-| `geneiced-gedcom` | GEDCOM 7 and GEDZIP export |
-| `geneiced-heredis` | Heredis import: reader, dates, mapping and the report of what was left out |
+| `geneiced-import` | What the imports share: GEDCOM dates and the layout of the import report |
+| `geneiced-gedcom` | GEDCOM 7 and GEDZIP export; import of GEDCOM 7 and 5.5 files and of GEDZIP archives |
+| `geneiced-heredis` | Heredis import: reader, mapping and the report of what was left out |
 | `geneiced-update` | Update check: the latest release published on GitHub |
 | `geneiced` | The iced application |
 
