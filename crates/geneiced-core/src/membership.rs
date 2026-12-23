@@ -177,6 +177,27 @@ mod tests {
     }
 
     #[test]
+    fn spouses_without_a_common_child_stay_outside() {
+        use crate::event::{Event, EventKind, Participants};
+        let mut tree = tree();
+        // The root marries 4, then 6.
+        tree.apply(&Operation::InsertPerson(Person::new(id(6))))
+            .unwrap();
+        for spouse in [4, 6] {
+            let event = Event::new(
+                tree.new_event_id(),
+                EventKind::Marriage,
+                Participants::couple(id(1), id(spouse)),
+            );
+            tree.apply(&Operation::InsertEvent(event)).unwrap();
+        }
+        let membership = Membership::new(&tree);
+        assert!(!membership.in_tree(id(4)));
+        assert!(!membership.in_tree(id(6)));
+        assert_eq!(membership.outside_persons(&tree), [id(4), id(5), id(6)]);
+    }
+
+    #[test]
     fn connections_can_skip_a_person() {
         let tree = tree();
         // Without the father, siblings stay connected through their family.
