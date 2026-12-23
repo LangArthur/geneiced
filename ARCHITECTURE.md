@@ -92,7 +92,7 @@ Every v1 page exists, and the Heredis import is done. Not done yet:
   - death before birth;
   - an event before birth, or certainly more than one calendar month after the death;
   - a parent born after their child;
-  - a parent younger or older than the settings' ages at a birth (default 10 and 80);
+  - a parent younger or older than the settings' ages at a birth (default 14 and 75);
   - a parent who died more than a year before a birth;
   - an event entered more than once: same type, same known date, same persons. Each copy is flagged.
 - The parent-and-child checks flag both. Each kind can be turned off in the settings (stored as the codes turned off, so new kinds are on).

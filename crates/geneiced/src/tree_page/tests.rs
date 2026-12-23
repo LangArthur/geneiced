@@ -1105,7 +1105,7 @@ fn parents_too_old_or_dead_before_the_birth_are_flagged() {
     fixture.open_card(1);
     assert!(shows(
         &fixture,
-        "Their parent Odon Valbrume was older than 80 at their birth."
+        "Their parent Odon Valbrume was older than 75 at their birth."
     ));
     assert!(shows(
         &fixture,
@@ -1115,12 +1115,12 @@ fn parents_too_old_or_dead_before_the_birth_are_flagged() {
     fixture.open_card(2);
     assert!(shows(
         &fixture,
-        "Older than 80 at the birth of their child Aube Valbrume."
+        "Older than 75 at the birth of their child Aube Valbrume."
     ));
 
     // Older parents allowed by the settings: Odon is no longer flagged.
     let mut checks = WarningChecks {
-        ages: ParentAges::new(10, 95).unwrap(),
+        ages: ParentAges::new(14, 95).unwrap(),
         ..WarningChecks::default()
     };
     fixture
@@ -1129,7 +1129,7 @@ fn parents_too_old_or_dead_before_the_birth_are_flagged() {
     assert!(!fixture.view.warnings.has_warnings(id(2)));
     assert!(!shows(
         &fixture,
-        "Older than 80 at the birth of their child Aube Valbrume."
+        "Older than 75 at the birth of their child Aube Valbrume."
     ));
     // Ilda's death still is, until that kind is turned off.
     assert!(fixture.view.warnings.has_warnings(id(1)));

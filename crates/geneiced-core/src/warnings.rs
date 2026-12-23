@@ -722,27 +722,27 @@ mod tests {
         let ages = ParentAges::default();
         let young = Warning::ParentTooYoung {
             parent: id(2),
-            youngest: 10,
+            youngest: 14,
         };
         let young_parent = Warning::TooYoungAtBirthOf {
             child: id(1),
-            youngest: 10,
+            youngest: 14,
         };
-        // Nine years and a day short of ten, then exactly ten.
+        // A day short of fourteen, then exactly fourteen.
         assert_eq!(
-            parent_and_child("1800-03-10", "", "1810-03-09", ages),
+            parent_and_child("1800-03-10", "", "1814-03-09", ages),
             (vec![young], vec![young_parent])
         );
         assert_eq!(
-            parent_and_child("1800-03-10", "", "1810-03-10", ages),
+            parent_and_child("1800-03-10", "", "1814-03-10", ages),
             (vec![], vec![])
         );
         // Vague dates: flagged only when certain.
         assert_eq!(
-            parent_and_child("1800", "", "1808", ages),
+            parent_and_child("1800", "", "1812", ages),
             (vec![young], vec![young_parent])
         );
-        assert!(parent_and_child("1800", "", "1810", ages).0.is_empty());
+        assert!(parent_and_child("1800", "", "1814", ages).0.is_empty());
         assert!(parent_and_child("BEF 1800", "", "1805", ages).0.is_empty());
         // Born after the child: that warning only.
         assert_eq!(
@@ -752,27 +752,28 @@ mod tests {
 
         let old = Warning::ParentTooOld {
             parent: id(2),
-            oldest: 80,
+            oldest: 75,
         };
         let old_parent = Warning::TooOldAtBirthOf {
             child: id(1),
-            oldest: 80,
+            oldest: 75,
         };
-        // Eighty years and a day, then eighty-one.
+        // A day short of seventy-six, then exactly seventy-six.
         assert!(
-            parent_and_child("1800-03-10", "", "1881-03-09", ages)
+            parent_and_child("1800-03-10", "", "1876-03-09", ages)
                 .0
                 .is_empty()
         );
         assert_eq!(
-            parent_and_child("1800-03-10", "", "1881-03-10", ages),
+            parent_and_child("1800-03-10", "", "1876-03-10", ages),
             (vec![old], vec![old_parent])
         );
         assert_eq!(parent_and_child("BEF 1800", "", "1890", ages).0, [old]);
-        assert!(parent_and_child("1800", "", "1881", ages).0.is_empty());
-        // A born on 29 February has their birthday on 28 February.
+        assert!(parent_and_child("1800", "", "1876", ages).0.is_empty());
+        // Born on 29 February, their birthday is on 28 February in 1900, which
+        // is not a leap year.
         assert_eq!(
-            parent_and_child("1804-02-29", "", "1885-02-28", ages).0,
+            parent_and_child("1824-02-29", "", "1900-02-28", ages).0,
             [old]
         );
 
@@ -830,7 +831,7 @@ mod tests {
 
     #[test]
     fn the_youngest_parent_age_is_below_the_oldest() {
-        assert_eq!(ParentAges::default(), ParentAges::new(10, 80).unwrap());
+        assert_eq!(ParentAges::default(), ParentAges::new(14, 75).unwrap());
         assert!(ParentAges::new(30, 30).is_none());
         assert!(ParentAges::new(31, 30).is_none());
         for (youngest, oldest) in [(0, 1), (45, 150), (0, u32::MAX)] {

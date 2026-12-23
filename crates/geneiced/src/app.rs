@@ -2372,7 +2372,7 @@ mod tests {
         let (mut app, _) = start(dir.path());
         let _ = app.update(Message::MenuAction(menu::Action::Settings));
         assert!(shows(&app, "Ages of parents"));
-        assert_eq!(app.parent_age_drafts(), ("10", "80"));
+        assert_eq!(app.parent_age_drafts(), ("14", "75"));
         let age = |app: &mut App, oldest: bool, draft: &str| {
             let _ = app.update(Message::ParentAgeChanged {
                 oldest,
@@ -2380,8 +2380,8 @@ mod tests {
             });
         };
         age(&mut app, true, "9x5");
-        assert_eq!(app.parent_age_drafts(), ("10", "95"));
-        assert_eq!(app.settings().parent_ages, ParentAges::new(10, 95).unwrap());
+        assert_eq!(app.parent_age_drafts(), ("14", "95"));
+        assert_eq!(app.settings().parent_ages, ParentAges::new(14, 95).unwrap());
         age(&mut app, false, "0");
         age(&mut app, true, "150");
         assert_eq!(app.settings().parent_ages, ParentAges::new(0, 150).unwrap());
@@ -2396,20 +2396,20 @@ mod tests {
 
     #[test]
     fn invalid_parent_ages_are_explained() {
-        const MISSING: &str = "Enter both ages. Until then, 10 and 80 stay in use.";
+        const MISSING: &str = "Enter both ages. Until then, 14 and 75 stay in use.";
         const ORDER: &str = "The youngest age must be lower than the oldest. \
-                             Until then, 10 and 80 stay in use.";
+                             Until then, 14 and 75 stay in use.";
         let dir = tempfile::tempdir().unwrap();
         let (mut app, _) = start(dir.path());
         let _ = app.update(Message::MenuAction(menu::Action::Settings));
         assert!(!shows(&app, MISSING) && !shows(&app, ORDER));
         for (oldest, draft, missing, order) in [
             (false, "", true, false),
-            (false, "80", false, true),
-            (false, "81", false, true),
+            (false, "75", false, true),
+            (false, "76", false, true),
             (true, "", true, false),
-            (true, "80", false, true),
-            (false, "10", false, false),
+            (true, "75", false, true),
+            (false, "14", false, false),
         ] {
             let _ = app.update(Message::ParentAgeChanged {
                 oldest,
