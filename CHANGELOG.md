@@ -5,98 +5,77 @@ of its version: its text becomes the notes of the GitHub release.
 
 ## 0.3.0
 
-- **Menus**: the menu bar is reorganised into File, Edit, Tools and Help
-  menus, their entries grouped by kind; pointing at another menu while one is
-  open opens it.
-- **File**: Open recent lists the last ten trees opened; Save writes the
-  pending changes at once; Save as saves a copy of the open tree under a new
-  name and opens it; Quit closes Geneiced.
-- **GEDCOM import**: the import dialog also creates a tree from a GEDCOM file
-  (`.ged`, versions 7 and 5.5) or a GEDZIP archive (`.gdz`, with its
-  pictures). The root person is chosen in the dialog, the first person of the
-  file being proposed. Dated facts become events, the others go in the notes
-  of the person, and a report lists what was not imported.
-- **Export, import and settings** are now dialogs opened from the File menu
-  instead of pages of the navigation bar.
-- **Edit**: Undo, Redo, Cut, Copy and Paste (on text), Find, which puts the
-  cursor in the search of the family tree, and "Change the root person…",
-  moved from the former Tree menu.
+An update mostly focused on the interface, improving its readability.
+
+- **Interface changes**: the interface has been fully redone.
+  - **Menus**:
+    - The menu bar has been compacted and reorganised into File, Edit, Tools
+      and Help menus. Undo and Redo buttons were added to it.
+    - Navigation bar: each page has an icon beside its name. The button at the
+      left of the menu bar now reduces the bar to its icons instead of hiding
+      it.
+  - Several dialogs can be closed with the × at their top right, Escape or a
+    click outside them.
+  - **Export, import and settings** are now dialogs opened from the File menu
+    instead of pages of the navigation bar.
+  - **Light theme**: full rework of the color palette.
+  - **Tree page**: the different buttons and tools of the family tree were
+    reorganised and moved to harmonize the interface. It includes the following
+    changes:
+    - Titles of nobility are shown on the cards, under the first name, and in
+      the fan chart cells that have room for them.
+    - A new "is alive" tick, to make a person with no death date still
+      considered complete.
+    - By default a male parent takes the name of his children.
+    - It is now possible to edit parents. When an old parent has no remaining
+      link to the tree, they will be moved to the Outside persons page, with all
+      their ancestors.
+    - New person from an event: the search adding a person to an event offers
+      "New person…", which creates an outside person and adds them to the event,
+      as for the partner of a marriage.
+    - New warning for duplicate events.
+    - Professions are always saved in lowercase.
+  - **Outside persons**: their cards are drawn like those of the family tree,
+    with the check of a complete card and the warning badges. Pointing at a card
+    or clicking it opens the full card beside it, as in the family tree, and a
+    right-click offers Add parent, Add child and Delete. Like the family tree,
+    the tools of this page have been reorganized and reworked.
+  - **Timeline**: its toolbar is replaced by a Filters box at the top right,
+    where each filter shows its value (for example "3 hidden") and opens its
+    list, above the note on exact dates.
+  - **Cards settings**: several new settings were added to control cards
+    appearance:
+    - The married name field of a person's details can be hidden from the full
+      cards.
+    - A card can show every first name instead of the first one only. A field in
+      the settings changes how they are shown for persons with many or long
+      first names.
+    - The cards can show the first names before the last name.
+    - Strict completion: a card gets its complete check only when its birth,
+      death and marriage dates are exact (a day, a month and a year). The
+      incomplete cards of the statistics follow it too.
+    - Warnings about parents' ages can now take any value.
+- **Notes**: a new page of the navigation bar keeps notes about the tree,
+  written in Markdown.
+- **GEDCOM import**: Geneiced can now import a tree from a GEDCOM file (`.ged`,
+  versions 7 and 5.5) or a GEDZIP archive (`.gdz`). The root person is chosen
+  during the import. Dated facts become events, the others go in the notes of
+  the person, and a report lists what was not imported.
 - **Calendar converters** (Tools menu): republican and Julian dates converted
   to Gregorian dates and back, centred in a band at the top of the page. Both
   sides can be edited, and each follows the other at once. The converter shown
   is ticked in the Tools menu, and choosing it again closes it.
-- **Check for updates** (Help menu) asks GitHub at once, even when the
-  automatic check is turned off, and says when Geneiced is up to date.
-- **UI update**: menu bar has been compacted, text in export and import modals
-has be rephrased and simplified. menu bar tone has been sets apart from the
-navigation bar.
-- **Light theme** full rework of the color palette
-- **Undo and Redo** buttons in the menu bar.
-- **Outside persons**: their cards are drawn like those of the family tree,
-  with the check of a complete card and the warning badges. Pointing at a card
-  or clicking it opens the full card beside it, as in the family tree, and a
-  right-click offers Add parent, Add child and Delete. Like the family tree,
-  the tools of this page has been reorganized and reworked.
-- **Titles of nobility** are shown on the cards, under the first name, and in
-  the fan chart cells that have room for them.
-- **Cards settings**: several apperance changes:
-- the married name field of a person's details can be
-  hidden from the full cards
-- A card can show every first name instead of the first one only. A field in
-the settings allow to change the way it is rendered for persons with a lot / long
-first names.
-- The cards can show the first names before the last name, as chosen in the
-  settings.
-- **Is alive**: a new tick beside the death in the full card, off by default.
-  A person without a death date is complete only when ticked as alive. The tick
-  is hidden for persons older than 120 (a setting, on by default), and a new 
-  warning flags those ticked as alive. The statistics count them too.
-- **Opening another tree** while one is open shows the texts of its cards at
-  once, instead of empty cards until the window was resized.
-- **Strict completion** (settings, off by default): a card gets its complete
-  check only when its birth, death and marriage dates are exact (a day, a
-  month and a year). The incomplete cards of the statistics follow it too.
-- **Ages of parents** (settings): any age is accepted, as long as the youngest
-  is below the oldest, and a message says why the ages typed are not used.
-- **Duplicate events warning** (can be turned off in the settings): two
-  events of the same type, with the same date and the same persons, are each
-  flagged in the life of the full card, with buttons to delete that copy or
-  to merge the others into it.
-- **Add parent**: the new parent starts as a man with the child's last name
-  (a woman, without it, from the mother's slot or when the father is already
-  there). Changing the sex to female clears the child's name, unless another
-  name was typed.
-- **New person from an event**: the search adding a person to an event offers
-  "New person…", which creates an outside person and adds them to the event,
-  as for the partner of a marriage.
-- **Notes**: a new page of the navigation bar keeps notes about the tree,
-  written in Markdown.
-- **Family tree page rework**: reorganised the differents buttons and tools of
-the family tree and move them to harmonize the interface. Fit to screen is now
-an icon.
-- **Timeline**: its toolbar is replaced by a Filters box at the top right,
-  where each filter shows its value (for example "3 hidden") and opens its
-  list, above the note on exact dates.
-- **Relationship calculator**: center the content of the page.
-- **Navigation bar**: each page has an icon beside its name, The button at the
-  left of the menu bar now reduces the bar to its icons instead of hiding it.
-- **Notifications** are shown at the bottom centre of the page instead of the
-  bottom right.
-- **Dialogs** close with the × at their top right, Escape or a click outside
-  them; their Close and Cancel buttons are gone. The form of a new person
-  closes with its × or Escape only, so that a stray click does not lose what
-  was typed.
-- **Parents**: the full card lists each parent with Replace, which opens a
-  search of the person taking their place, and ×, which removes them. Only
-  that person changes: their brothers and sisters keep their parents.
-- **First names** can now be seperated by a comma.
-- **Professions** are always saved in lowercase.
-- **Dates**: the qualifier of a date (about, before, after, between) can be
-  chosen before the date is typed, instead of going back to "exact".
+- **Bug fixes**:
+  - Opening another tree while one is open now correctly displays its text.
+  - A message is now shown when the parents' ages typed in the settings are
+    invalid.
+  - First names can now be separated by a comma.
+  - The qualifier of a date (about, before, after, between) can be chosen before
+    the date is typed, instead of going back to "exact".
 
 ## 0.2.0
 
-This update contains several utilities that was missing from the first
+This update contains several utilities that were missing from the first
 release.
 
 - **Dates**: a date typed in full that does not exist, such as 36/18/1998,
