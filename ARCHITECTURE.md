@@ -147,7 +147,7 @@ Entries are grouped, separated by lines, greyed out when unusable; pointing at a
 
 ## Navigation bar
 
-- On the left, one entry per page with its icon: Family tree, Outside persons, Timeline, Statistics, Relationship calculator, Notes. They need an open tree.
+- On the left, one entry per page with its icon: Family tree, Outside persons, Timeline, Notes, Statistics, Relationship calculator. They need an open tree.
 - The menu bar's hamburger expands it (icons and names) or reduces it (icons with tooltips); saved in the settings.
 
 ## Settings
@@ -358,13 +358,13 @@ In both themes, what is raised (cards, panels, dialogs) is lighter than the page
 
 | Colour | Use |
 | --- | --- |
-| `#FFFFFF` | Raised surfaces, menu bar, text on dark fills |
-| `#F6F6F6` | Page, fields |
+| `#FFFFFF` | Raised surfaces, menu bar, dropdowns, fields of the calendar converters, text on dark fills |
+| `#F6F6F6` | Page, other fields |
 | `#EDEDED` | Navigation bar |
 | `#E3E3E3` | Elements under the pointer, tags, empty part of bars |
 | `#D4D4D4` | Borders of surfaces, separators |
 | `#00702F` | Primary: nearer to its base than shade 4 |
-| `#DDF3E4` | Current page and chosen entry of a list, their text in `#00702F` |
+| `#DDF3E4` | Current page, view shown (tree or fan chart) and chosen entry of a list, their text or icon in `#00702F` |
 | `#F0CE6B` | Warnings, instead of UICP: badges, notifications, borders of the boxes |
 | `#FFF6DB` | Warning boxes |
 | `#735600` | Texts of warnings |
