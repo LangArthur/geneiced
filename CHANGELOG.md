@@ -49,6 +49,8 @@ first names.
   A person without a death date is complete only when ticked as alive. The tick
   is hidden for persons older than 120 (a setting, on by default), and a new 
   warning flags those ticked as alive. The statistics count them too.
+- **Opening another tree** while one is open shows the texts of its cards at
+  once, instead of empty cards until the window was resized.
 - **Strict completion** (settings, off by default): a card gets its complete
   check only when its birth, death and marriage dates are exact (a day, a
   month and a year). The incomplete cards of the statistics follow it too.

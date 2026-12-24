@@ -1,3 +1,4 @@
+use geneiced_core::date_input::DateMode;
 use geneiced_core::{
     CardDisplay, CommandKind, CompletenessChecks, EventKind, EventRef, History, KindInput,
     Language, LongNames, NameOrder, ParentAges, ParentSlot, Person, Sex, TreeViewSettings,
@@ -7,6 +8,7 @@ use geneiced_layout::Point;
 
 use crate::measure::text_width;
 use iced::mouse;
+use iced::widget::text_editor;
 
 use super::*;
 
@@ -546,6 +548,12 @@ fn the_card_delay_restarts_after_the_tree_moved() {
 
 fn input(field: Field, text: &str) -> Message {
     Message::Editor(EditorMessage::Input(field, text.to_owned()))
+}
+
+/// Types a letter in a field of several lines.
+fn insert(field: Field, letter: char) -> Message {
+    let edit = text_editor::Edit::Insert(letter);
+    Message::Editor(EditorMessage::Text(field, text_editor::Action::Edit(edit)))
 }
 
 /// The last name typed in the open form.
@@ -1363,6 +1371,150 @@ fn the_person_form_does_not_offer_alive_to_a_person_too_old() {
     assert!(shows(&fixture, "Is alive"));
 }
 
+#[test]
+fn alive_is_offered_as_the_birth_date_is_typed() {
+    const BIRTH: Field = Field::Date(EventRef::Birth);
+    let mut fixture = Fixture::new();
+    fixture.open_card(1);
+    // Hidden once the year is written in full, not by the first digits.
+    for typed in ["1", "18", "185"] {
+        fixture.send(input(BIRTH, typed));
+        assert!(shows(&fixture, "Is alive"), "{typed}");
+    }
+    fixture.send(input(BIRTH, "1850"));
+    assert!(!shows(&fixture, "Is alive"));
+    assert!(
+        fixture
+            .tree()
+            .unique_event(id(1), EventKind::Birth)
+            .is_none()
+    );
+    fixture.send(Message::Editor(EditorMessage::Submit(BIRTH)));
+    assert!(!shows(&fixture, "Is alive"));
+
+    // Until another date is written in full, the saved one counts.
+    for typed in ["01850", "0/1850", "05/1850", "185", "19", "13/1990", "abc"] {
+        fixture.send(input(BIRTH, typed));
+        assert!(!shows(&fixture, "Is alive"), "{typed}");
+    }
+    for typed in ["1990", "05/1990", ""] {
+        fixture.send(input(BIRTH, typed));
+        assert!(shows(&fixture, "Is alive"), "{typed:?}");
+        fixture.send(input(BIRTH, "1850"));
+        assert!(!shows(&fixture, "Is alive"));
+    }
+
+    // A range counts once both of its dates are written.
+    let mode = |mode| Message::Editor(EditorMessage::Mode(EventRef::Birth, mode));
+    fixture.send(mode(DateMode::Between));
+    for (end, shown) in [("19", false), ("1990", true), ("1860", false)] {
+        fixture.send(Message::Editor(EditorMessage::RangeEnd(
+            EventRef::Birth,
+            end.into(),
+        )));
+        assert_eq!(shows(&fixture, "Is alive"), shown, "{end}");
+    }
+}
+
+#[test]
+fn alive_is_offered_as_the_death_is_typed() {
+    const DATE: Field = Field::Date(EventRef::Death);
+    const PLACE: Field = Field::Place(EventRef::Death);
+    let mut fixture = Fixture::new();
+    edit_elsewhere(
+        &mut fixture,
+        1,
+        Change::Date(EventRef::Death, "2001".parse().unwrap()),
+    );
+    fixture.open_card(1);
+    assert!(!shows(&fixture, "Is alive"));
+
+    // Shown as soon as the date is cleared, hidden as soon as one is typed.
+    fixture.send(input(DATE, ""));
+    assert!(shows(&fixture, "Is alive"));
+    assert!(
+        fixture
+            .tree()
+            .unique_event(id(1), EventKind::Death)
+            .is_some()
+    );
+    fixture.send(input(DATE, "2"));
+    assert!(!shows(&fixture, "Is alive"));
+
+    // Ticking it saves the cleared date first.
+    fixture.send(input(DATE, ""));
+    fixture.send(Message::Editor(EditorMessage::Alive(true)));
+    assert!(
+        fixture
+            .tree()
+            .unique_event(id(1), EventKind::Death)
+            .is_none()
+    );
+    assert!(fixture.tree().person(id(1)).unwrap().alive);
+
+    // Any other field of the death records it too.
+    fixture.send(input(PLACE, "B"));
+    assert!(!shows(&fixture, "Is alive"));
+    fixture.send(input(PLACE, ""));
+    assert!(shows(&fixture, "Is alive"));
+    fixture.send(insert(Field::Source(EventRef::Death), 'x'));
+    assert!(!shows(&fixture, "Is alive"));
+    fixture.send(Message::Editor(EditorMessage::Submit(Field::Source(
+        EventRef::Death,
+    ))));
+    assert!(!fixture.tree().person(id(1)).unwrap().alive);
+
+    // The source is still there once the date typed is cleared.
+    fixture.send(input(DATE, "2001"));
+    fixture.send(input(DATE, ""));
+    assert!(!shows(&fixture, "Is alive"));
+}
+
+#[test]
+fn a_refused_death_date_hides_alive_until_it_is_cleared() {
+    const DATE: Field = Field::Date(EventRef::Death);
+    let mut fixture = Fixture::new();
+    fixture.open_card(1);
+    fixture.send(input(DATE, "31/02/2001"));
+    fixture.send(Message::Editor(EditorMessage::Submit(DATE)));
+    assert!(!shows(&fixture, "Is alive"));
+    // It stays in its field while another one is typed.
+    fixture.send(input(Field::LastName, "Corbel"));
+    assert!(!shows(&fixture, "Is alive"));
+    fixture.send(input(DATE, ""));
+    assert!(shows(&fixture, "Is alive"));
+}
+
+#[test]
+fn a_death_recorded_without_details_hides_alive() {
+    let mut fixture = Fixture::new();
+    let event = fixture.document.with_ids(|_, ids| ids.event());
+    let death = geneiced_core::Event::new(
+        event,
+        EventKind::Death,
+        geneiced_core::Participants::single(id(1)),
+    );
+    fixture.apply(&[Operation::InsertEvent(death)]);
+    fixture.open_card(1);
+    assert!(!shows(&fixture, "Is alive"));
+}
+
+#[test]
+fn the_person_form_offers_alive_as_dates_are_typed() {
+    let mut fixture = Fixture::new();
+    fixture.send(Message::AddParent(id(2)));
+    assert!(shows(&fixture, "Is alive"));
+    for (field, typed, shown) in [
+        (Field::Date(EventRef::Birth), "1850", false),
+        (Field::Date(EventRef::Birth), "1990", true),
+        (Field::Date(EventRef::Death), "2", false),
+        (Field::Date(EventRef::Death), "", true),
+    ] {
+        fixture.send(input(field, typed));
+        assert_eq!(shows(&fixture, "Is alive"), shown, "{field:?} {typed:?}");
+    }
+}
+
 /// What the summary card of `person` says of their death.
 fn death_line(fixture: &mut Fixture, person: i64) -> String {
     let labels = &mut fixture.view.labels;
@@ -1486,6 +1638,7 @@ impl Fixture {
                 cache: &view.fan_cache,
             },
             revision: view.revision,
+            viewport: view.viewport,
         };
         let bounds = iced::Rectangle::new(iced::Point::ORIGIN, view.viewport.unwrap());
         canvas
