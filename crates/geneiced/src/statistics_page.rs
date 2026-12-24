@@ -151,6 +151,7 @@ pub fn view<'a>(
         .push(life(statistics, tree, l))
         .push(rankings(statistics, l));
     scrollable(container(content).padding(32).width(Length::Fill))
+        .style(theme::scrolling)
         .width(Length::Fill)
         .height(Length::Fill)
         .into()
@@ -352,7 +353,7 @@ fn incomplete_list<'a>(
     let toggle = |label: MessageId| {
         button(text(l.text(label)).size(13))
             .padding([4, 10])
-            .style(button::secondary)
+            .style(theme::secondary)
             .on_press(Message::ToggleIncomplete)
     };
     let count = text(l.format(
@@ -450,7 +451,7 @@ fn incomplete_list<'a>(
                 .size(13),
             )
             .padding([4, 10])
-            .style(button::secondary)
+            .style(theme::secondary)
             .on_press(Message::ShowMoreIncomplete),
         );
     }
@@ -483,7 +484,7 @@ fn import_warnings_list<'a>(
     let toggle = |label: MessageId| {
         button(text(l.text(label)).size(13))
             .padding([4, 10])
-            .style(button::secondary)
+            .style(theme::secondary)
             .on_press(Message::ToggleImportWarnings)
     };
     let count = text(l.format(
@@ -567,7 +568,7 @@ fn import_warnings_list<'a>(
                 .size(13),
             )
             .padding([4, 10])
-            .style(button::secondary)
+            .style(theme::secondary)
             .on_press(Message::ShowMoreImportWarnings),
         );
     }
@@ -1021,7 +1022,7 @@ mod tests {
         };
         assert!(shows(&page, "With a death date") && shows(&page, "Alive"));
         assert!(shows(&page, "Incomplete cards"));
-        assert!(shows(&page, "Without a death date or “Is alive”"));
+        assert!(shows(&page, "Death not recorded"));
         let complete = page.statistics().unwrap().overview.persons - total;
         assert!(shows(&page, &complete.to_string()));
         assert!(shows(&page, "complete cards"));
@@ -1062,16 +1063,16 @@ mod tests {
             WarningChecks::on(0),
             CompletenessChecks::default(),
         );
-        assert!(shows(&page, "Without a birth date"));
-        assert!(!shows(&page, "Without an exact birth date"));
+        assert!(shows(&page, "Birth not recorded"));
+        assert!(!shows(&page, "Without an exact birth date recorded"));
 
         let strict = CompletenessChecks { exact_dates: true };
         page.refresh(&document, WarningChecks::on(0), strict);
         assert_eq!(page.statistics().unwrap().incomplete.checks, strict);
-        assert!(shows(&page, "Without an exact birth date"));
-        assert!(shows(&page, "Without an exact death date or “Is alive”"));
+        assert!(shows(&page, "Without an exact birth date recorded"));
+        assert!(shows(&page, "Without an exact death recorded"));
         assert!(shows(&page, "With a marriage not exactly dated"));
-        assert!(!shows(&page, "Without a birth date"));
+        assert!(!shows(&page, "Birth not recorded"));
     }
 
     #[test]

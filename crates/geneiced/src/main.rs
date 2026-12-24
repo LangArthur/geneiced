@@ -7,6 +7,7 @@ mod about;
 mod app;
 mod background;
 mod band;
+mod buttons;
 mod change_root;
 mod check;
 mod click;

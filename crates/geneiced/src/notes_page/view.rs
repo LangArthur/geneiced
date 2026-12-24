@@ -13,7 +13,7 @@ use super::editor::{self, NoteEditor, Suggestion};
 use super::highlighter::{self, MarkdownHighlighter};
 use super::{FILTER_INPUT, Message, NOTE_TEXT, NotesView, TAG_INPUT};
 use crate::drop_down::drop_down;
-use crate::{icons, modal, theme};
+use crate::{buttons, icons, modal, theme};
 
 const PAGE_MAX_WIDTH: f32 = 900.0;
 const DIALOG_WIDTH: f32 = 760.0;
@@ -29,17 +29,12 @@ pub fn view<'a>(
     l: &'a Localizer,
     theme: &Theme,
 ) -> Element<'a, Message> {
-    let new = button(
-        row![
-            icons::add(theme::panel_text),
-            text(l.text(msg::NOTES_NEW)).size(14)
-        ]
-        .spacing(6)
-        .align_y(Alignment::Center),
-    )
-    .padding([6, 12])
-    .style(button::primary)
-    .on_press(Message::New);
+    let new = buttons::labelled(
+        icons::add,
+        l.text(msg::NOTES_NEW),
+        button::primary,
+        Some(Message::New),
+    );
     let header = row![
         text(l.text(msg::NAV_NOTES)).size(28),
         space::horizontal(),
@@ -69,6 +64,7 @@ pub fn view<'a>(
         .spacing(24)
         .max_width(PAGE_MAX_WIDTH);
     let content = scrollable(container(body).padding(32).center_x(Length::Fill))
+        .style(theme::scrolling)
         .width(Length::Fill)
         .height(Length::Fill);
     // A press outside the filter closes its list.
@@ -201,7 +197,7 @@ fn tag_list<'a>(
     } else {
         Length::Shrink
     };
-    container(scrollable(rows).height(height))
+    container(scrollable(rows).style(theme::scrolling).height(height))
         .padding(8)
         .width(Length::Fill)
         .style(theme::suggestions)

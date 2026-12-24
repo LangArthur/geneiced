@@ -6,9 +6,9 @@ use geneiced_core::{FamilyTree, PersonId, Sosa, TreeViewSettings};
 use geneiced_i18n::{Localizer, msg};
 use iced::widget::{
     Column, button, canvas, center, column, container, mouse_area, opaque, pick_list, pin, row,
-    rule, scrollable, space, stack, svg, text, text_input,
+    rule, scrollable, space, stack, text, text_input,
 };
-use iced::{Alignment, Color, Element, Font, Length, Rectangle, Size, Theme, mouse};
+use iced::{Alignment, Element, Font, Length, Rectangle, Size, mouse};
 
 use super::canvas::TreeCanvas;
 use super::editor::{Fields, Lookup, heading};
@@ -19,6 +19,7 @@ use super::{
     card, layout_size,
 };
 use crate::band::Band;
+use crate::buttons::{self, Icon};
 use crate::check::check;
 use crate::floating;
 use crate::icons;
@@ -178,24 +179,19 @@ pub fn view<'a, M: 'a>(
         .into()
 }
 
-/// The buttons choosing the view, the active one filled, and the button
-/// fitting the chart to the screen.
+/// The buttons choosing the view, the active one coloured like the current
+/// page in the navigation bar, and the button fitting the chart to the screen.
 fn view_buttons<'a>(page: &'a TreeView, l: &'a Localizer) -> Element<'a, Message> {
     let mode_button = |mode: ViewMode| {
         let active = page.mode == mode;
         let style = if active {
-            button::primary
+            theme::chosen_floating_button
         } else {
-            button::secondary
+            theme::floating_button
         };
-        let color = if active {
-            floating::on_primary
-        } else {
-            floating::on_secondary
-        };
-        let (icon, label) = match mode {
-            ViewMode::Tree => (icons::tree_view(color), msg::TREE_VIEW_TREE),
-            ViewMode::Fan => (icons::fan_chart(color), msg::TREE_VIEW_FAN),
+        let (icon, label): (Icon<'_>, _) = match mode {
+            ViewMode::Tree => (icons::tree_view, msg::TREE_VIEW_TREE),
+            ViewMode::Fan => (icons::fan_chart, msg::TREE_VIEW_FAN),
         };
         container(floating::icon_button(
             icon,
@@ -206,9 +202,9 @@ fn view_buttons<'a>(page: &'a TreeView, l: &'a Localizer) -> Element<'a, Message
         .id(view_button_id(mode))
     };
     let fit = container(floating::icon_button(
-        icons::fit_to_screen(floating::on_secondary),
+        icons::fit_to_screen,
         l.text(msg::TREE_FIT),
-        button::secondary,
+        theme::floating_button,
         Message::Fit,
     ))
     .id(FIT_BUTTON);
@@ -270,17 +266,13 @@ impl SettingsWidths {
 /// A button of the tree settings: an icon and a label, outlined, disabled
 /// without a `message`.
 fn settings_button<'a>(
-    icon: fn(fn(&Theme) -> Color) -> svg::Svg<'a>,
+    icon: Icon<'a>,
     label: String,
     width: f32,
     message: Option<Message>,
 ) -> Element<'a, Message> {
-    let color = if message.is_some() {
-        theme::panel_text
-    } else {
-        theme::disabled_text
-    };
-    let content = row![icon(color), floating::row_text(label)]
+    let icon = buttons::icon(icon, theme::outlined, message.is_some());
+    let content = row![icon, floating::row_text(label)]
         .spacing(SETTINGS_ICON_GAP)
         .align_y(Alignment::Center);
     button(container(content).center(Length::Fill))
@@ -344,7 +336,7 @@ fn tree_settings<'a>(page: &'a TreeView, l: &'a Localizer) -> Element<'a, Messag
             .interaction(mouse::Interaction::Pointer),
         );
     }
-    content = content.push(container(rule::horizontal(1)).padding([2, 0]));
+    content = content.push(container(rule::horizontal(1).style(theme::separator)).padding([2, 0]));
     content = content.push(
         row![
             settings_button(icons::home, root, widths.button, Some(Message::ShowRoot)),
@@ -914,15 +906,15 @@ fn person_form<'a>(
     ) {
         sections.extend([
             copy.into(),
-            rule::horizontal(1).into(),
+            rule::horizontal(1).style(theme::separator).into(),
             heading(l.text(msg::PARENT_FORM_NEW)),
         ]);
     }
     sections.extend([
         fields.names().map(Message::Editor),
-        rule::horizontal(1).into(),
+        rule::horizontal(1).style(theme::separator).into(),
         fields.life().map(Message::Editor),
-        rule::horizontal(1).into(),
+        rule::horizontal(1).style(theme::separator).into(),
         fields.notes().map(Message::Editor),
     ]);
     if let Some(error) = &form.error {
@@ -939,7 +931,9 @@ fn person_form<'a>(
     // which stay visible.
     let content = column![
         title,
-        scrollable(Column::with_children(sections).spacing(14).padding(4)).height(Length::Fill),
+        scrollable(Column::with_children(sections).spacing(14).padding(4))
+            .style(theme::scrolling)
+            .height(Length::Fill),
         actions,
     ]
     .spacing(14);

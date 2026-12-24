@@ -13,7 +13,7 @@ use iced::{Alignment, Element, Length, Padding, Point, Rectangle, Size};
 use super::gallery::{self, GalleryCanvas};
 use super::view::{context_menu, full_card_beside, search_field};
 use super::{Anchor, Message, Section, TreeView};
-use crate::floating::{CONTROL_MARGIN, icon_button, on_primary, placed};
+use crate::floating::{CONTROL_MARGIN, icon_button, placed};
 use crate::{icons, theme};
 
 pub const SEARCH_INPUT: &str = "outside-search";
@@ -67,7 +67,7 @@ fn search_bar<'a>(page: &'a TreeView, l: &'a Localizer) -> Element<'a, Message> 
 /// tooltip.
 fn new_button<'a>(l: &'a Localizer) -> Element<'a, Message> {
     let add = container(icon_button(
-        icons::add(on_primary),
+        icons::add,
         l.text(msg::OUTSIDE_NEW),
         button::primary,
         Message::NewOutsidePerson,
@@ -124,6 +124,7 @@ fn gallery<'a>(
     .width(Length::Fill)
     .height(Length::Fixed(height));
     let scrolled = scrollable(cards)
+        .style(theme::scrolling)
         .id(GALLERY)
         .on_scroll(|viewport| Message::OutsideScrolled(viewport.absolute_offset().y))
         .width(Length::Fill)

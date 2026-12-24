@@ -166,6 +166,14 @@ impl NoteEditor {
         }
     }
 
+    pub fn can_step_typing(&self, redo: bool) -> bool {
+        if redo {
+            self.history.can_redo()
+        } else {
+            self.history.can_undo()
+        }
+    }
+
     /// Undoes (or redoes) a step of the typing. Returns whether there was
     /// one.
     pub fn step_typing(&mut self, redo: bool) -> bool {

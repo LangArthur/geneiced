@@ -2,14 +2,15 @@
 //!
 //! Each palette colour has eight shades, from 1 (darkest) to 8 (lightest).
 //! Neutral is used for surfaces and text, Primary for interactive and
-//! highlighted elements, and UICP for things that need attention.
+//! highlighted elements, and UICP for things that need attention. The light
+//! theme adds the colours of [`light`].
 
 use iced::theme::palette::{
     Background, Danger, Extended, Pair, Primary, Secondary, Success, Warning,
 };
 use iced::theme::{Palette, Theme};
-use iced::widget::{button, container, text_editor, text_input};
-use iced::{Border, Color, Shadow, Vector};
+use iced::widget::{button, container, rule, scrollable, text_editor, text_input};
+use iced::{Background as Fill, Border, Color, Shadow, Vector};
 
 use geneiced_core::ThemePreference;
 
@@ -49,6 +50,30 @@ pub mod shade {
     ];
 }
 
+/// Colours of the light theme.
+pub mod light {
+    use iced::{Color, color};
+
+    /// Borders of the surfaces and separators.
+    pub const LINE: Color = color!(0xD4D4D4);
+    /// What is under the pointer, tags and the empty part of bars.
+    pub const FILL: Color = color!(0xE3E3E3);
+    /// The navigation bar.
+    pub const BAR: Color = color!(0xEDEDED);
+    pub const PAGE: Color = color!(0xF6F6F6);
+    /// Cards, panels, dialogs and the menu bar.
+    pub const RAISED: Color = color!(0xFFFFFF);
+    pub const GREEN: Color = color!(0x00702F);
+    /// Behind [`GREEN`] text: the current page, the chosen entry of a list.
+    pub const GREEN_TINT: Color = color!(0xDDF3E4);
+    /// Badges, notifications and borders of warnings.
+    pub const YELLOW: Color = color!(0xF0CE6B);
+    /// Behind the texts and links of warnings.
+    pub const YELLOW_TINT: Color = color!(0xFFF6DB);
+    /// Texts of warnings.
+    pub const YELLOW_TEXT: Color = color!(0x735600);
+}
+
 /// Shade `n` (1 to 8) of a palette colour.
 const fn s(colors: &[Color; 8], n: usize) -> Color {
     colors[n - 1]
@@ -71,41 +96,42 @@ const fn pair(color: Color, text: Color) -> Pair {
 }
 
 fn light_extended() -> Extended {
+    let on_dark = light::RAISED;
     Extended {
         background: Background {
-            base: pair(n(8), n(2)),
-            weakest: pair(n(8), n(2)),
-            weaker: pair(n(7), n(2)),
-            weak: pair(n(7), n(2)),
-            neutral: pair(n(6), n(1)),
+            base: pair(light::PAGE, n(2)),
+            weakest: pair(light::PAGE, n(2)),
+            weaker: pair(light::BAR, n(2)),
+            weak: pair(light::RAISED, n(2)),
+            neutral: pair(light::FILL, n(2)),
             strong: pair(n(5), n(1)),
-            stronger: pair(n(4), n(8)),
-            strongest: pair(n(3), n(8)),
+            stronger: pair(n(4), on_dark),
+            strongest: pair(n(3), on_dark),
         },
         primary: Primary {
-            base: pair(p(4), n(8)),
+            base: pair(light::GREEN, on_dark),
             weak: pair(p(7), n(1)),
-            strong: pair(p(3), n(8)),
+            strong: pair(p(3), on_dark),
         },
         secondary: Secondary {
-            base: pair(n(4), n(8)),
+            base: pair(n(4), on_dark),
             weak: pair(n(6), n(1)),
-            strong: pair(n(3), n(8)),
+            strong: pair(n(3), on_dark),
         },
         success: Success {
-            base: pair(p(4), n(8)),
+            base: pair(light::GREEN, on_dark),
             weak: pair(p(7), n(1)),
-            strong: pair(p(3), n(8)),
+            strong: pair(p(3), on_dark),
         },
         warning: Warning {
-            base: pair(u(4), n(8)),
-            weak: pair(u(7), n(1)),
-            strong: pair(u(3), n(8)),
+            base: pair(light::YELLOW, n(2)),
+            weak: pair(light::YELLOW_TINT, n(2)),
+            strong: pair(light::YELLOW_TEXT, on_dark),
         },
         danger: Danger {
-            base: pair(u(3), n(8)),
+            base: pair(u(3), on_dark),
             weak: pair(u(7), n(1)),
-            strong: pair(u(2), n(8)),
+            strong: pair(u(2), on_dark),
         },
         is_dark: false,
     }
@@ -184,8 +210,77 @@ pub fn muted_text(theme: &Theme) -> Color {
     if theme.extended_palette().is_dark {
         n(6)
     } else {
-        n(3)
+        n(4)
     }
+}
+
+/// Borders of the surfaces and of the fields at rest.
+fn line(theme: &Theme) -> Color {
+    let palette = theme.extended_palette();
+    if palette.is_dark {
+        palette.background.neutral.color
+    } else {
+        light::LINE
+    }
+}
+
+/// A black shadow or dimming, `dark` and `light` being its opacity in each
+/// theme.
+fn shade_of_black(theme: &Theme, dark: f32, light: f32) -> Color {
+    let opacity = if theme.extended_palette().is_dark {
+        dark
+    } else {
+        light
+    };
+    Color::from_rgba(0.0, 0.0, 0.0, opacity)
+}
+
+/// What is chosen among others: a tint in the light theme, `dark` in the
+/// dark one.
+fn chosen(theme: &Theme, dark: Pair) -> Pair {
+    if theme.extended_palette().is_dark {
+        dark
+    } else {
+        pair(light::GREEN_TINT, light::GREEN)
+    }
+}
+
+/// Lines between the parts of a surface.
+pub fn separator(theme: &Theme) -> rule::Style {
+    let default = rule::default(theme);
+    if theme.extended_palette().is_dark {
+        default
+    } else {
+        rule::Style {
+            color: light::LINE,
+            ..default
+        }
+    }
+}
+
+/// Lines at the edge of the menu bar and between its parts, like the borders
+/// of the surfaces.
+pub fn edge(theme: &Theme) -> rule::Style {
+    rule::Style {
+        color: line(theme),
+        ..rule::default(theme)
+    }
+}
+
+/// Scrolling areas: in the light theme, their bar at rest is a mid-grey, the
+/// default one being nearly black.
+pub fn scrolling(theme: &Theme, status: scrollable::Status) -> scrollable::Style {
+    let palette = theme.extended_palette();
+    let mut style = scrollable::default(theme, status);
+    if !palette.is_dark {
+        let at_rest = Fill::from(palette.background.strongest.color);
+        for rail in [&mut style.vertical_rail, &mut style.horizontal_rail] {
+            if rail.scroller.background == at_rest {
+                rail.scroller.background = palette.background.strong.color.into();
+            }
+        }
+    }
+    style
 }
 
 /// Surface of floating panels: dialogs, menus and notifications.
@@ -195,12 +290,12 @@ pub fn panel(theme: &Theme) -> container::Style {
         background: Some(palette.background.weak.color.into()),
         text_color: Some(palette.background.weak.text),
         border: Border {
-            color: palette.background.neutral.color,
+            color: line(theme),
             width: 1.0,
             radius: 8.0.into(),
         },
         shadow: Shadow {
-            color: Color::from_rgba(0.0, 0.0, 0.0, 0.25),
+            color: shade_of_black(theme, 0.25, 0.14),
             offset: Vector::new(0.0, 4.0),
             blur_radius: 16.0,
         },
@@ -218,7 +313,7 @@ pub fn floating(theme: &Theme) -> container::Style {
             ..panel.border
         },
         shadow: Shadow {
-            color: Color::from_rgba(0.0, 0.0, 0.0, 0.2),
+            color: shade_of_black(theme, 0.2, 0.1),
             offset: Vector::new(0.0, 2.0),
             blur_radius: 8.0,
         },
@@ -226,12 +321,19 @@ pub fn floating(theme: &Theme) -> container::Style {
     }
 }
 
-/// The menu bar: one shade further from the page than the navigation bar.
+/// The menu bar, apart from the navigation bar beside it: raised in the
+/// light theme, and in the tone of the page in the dark one, whose raised
+/// surfaces have the tone of the navigation bar.
 pub fn menu_bar(theme: &Theme) -> container::Style {
-    let palette = theme.extended_palette();
+    let background = theme.extended_palette().background;
+    let surface = if theme.extended_palette().is_dark {
+        background.base
+    } else {
+        background.weak
+    };
     container::Style {
-        background: Some(palette.background.neutral.color.into()),
-        text_color: Some(palette.background.neutral.text),
+        background: Some(surface.color.into()),
+        text_color: Some(surface.text),
         ..container::Style::default()
     }
 }
@@ -264,9 +366,9 @@ pub fn bar(theme: &Theme) -> container::Style {
 }
 
 /// Dims the interface behind a dialog.
-pub fn backdrop(_theme: &Theme) -> container::Style {
+pub fn backdrop(theme: &Theme) -> container::Style {
     container::Style {
-        background: Some(Color::from_rgba(0.0, 0.0, 0.0, 0.45).into()),
+        background: Some(shade_of_black(theme, 0.45, 0.3).into()),
         ..container::Style::default()
     }
 }
@@ -313,7 +415,7 @@ pub fn field_input(theme: &Theme, status: text_input::Status) -> text_input::Sty
             radius: 4.0.into(),
         },
         text_input::Status::Active | text_input::Status::Disabled => Border {
-            color: palette.background.neutral.color,
+            color: line(theme),
             width: 1.0,
             radius: 4.0.into(),
         },
@@ -326,6 +428,16 @@ pub fn field_input(theme: &Theme, status: text_input::Status) -> text_input::Sty
     }
 }
 
+/// The text inputs beside lists to choose from, filled like these lists.
+pub fn list_input(theme: &Theme, status: text_input::Status) -> text_input::Style {
+    let surface = theme.extended_palette().background.weak;
+    text_input::Style {
+        background: surface.color.into(),
+        value: surface.text,
+        ..text_input::default(theme, status)
+    }
+}
+
 /// A field holding other widgets (a text input drawn with [`bare_input`]
 /// and labels), drawn like an idle [`field_input`].
 pub fn tag_field(theme: &Theme) -> container::Style {
@@ -334,7 +446,7 @@ pub fn tag_field(theme: &Theme) -> container::Style {
         background: Some(palette.background.base.color.into()),
         text_color: Some(palette.background.base.text),
         border: Border {
-            color: palette.background.neutral.color,
+            color: line(theme),
             width: 1.0,
             radius: 4.0.into(),
         },
@@ -367,7 +479,7 @@ pub fn field_editor(theme: &Theme, status: text_editor::Status) -> text_editor::
             radius: 4.0.into(),
         },
         text_editor::Status::Active | text_editor::Status::Disabled => Border {
-            color: palette.background.neutral.color,
+            color: line(theme),
             width: 1.0,
             radius: 4.0.into(),
         },
@@ -403,12 +515,12 @@ pub fn warning_text(theme: &Theme) -> iced::widget::text::Style {
     }
 }
 
-/// UICP text readable on panels and on the page background.
+/// Text of warnings, readable on panels and on the page background.
 pub fn attention_text(theme: &Theme) -> Color {
     if theme.extended_palette().is_dark {
         u(7)
     } else {
-        u(4)
+        light::YELLOW_TEXT
     }
 }
 
@@ -435,7 +547,7 @@ pub fn section_card(theme: &Theme) -> container::Style {
         background: Some(palette.background.weak.color.into()),
         text_color: Some(palette.background.weak.text),
         border: Border {
-            color: palette.background.neutral.color,
+            color: line(theme),
             width: 1.0,
             radius: 8.0.into(),
         },
@@ -449,7 +561,7 @@ pub fn note_card(theme: &Theme, status: button::Status) -> button::Style {
     let palette = theme.extended_palette();
     let border = match status {
         button::Status::Hovered | button::Status::Pressed => link_text(theme),
-        button::Status::Active | button::Status::Disabled => palette.background.neutral.color,
+        button::Status::Active | button::Status::Disabled => line(theme),
     };
     button::Style {
         background: Some(palette.background.weak.color.into()),
@@ -537,6 +649,24 @@ pub fn attention_box(theme: &Theme) -> container::Style {
     }
 }
 
+/// A colour by sex. Blue and pink are not part of the palette.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SexColors {
+    pub male: Color,
+    pub female: Color,
+    pub unknown: Color,
+}
+
+impl SexColors {
+    fn of(&self, sex: geneiced_core::Sex) -> Color {
+        match sex {
+            geneiced_core::Sex::Male => self.male,
+            geneiced_core::Sex::Female => self.female,
+            geneiced_core::Sex::Unknown => self.unknown,
+        }
+    }
+}
+
 /// Colours of the tree view, drawn on a canvas rather than with widgets.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TreeColors {
@@ -549,12 +679,12 @@ pub struct TreeColors {
     pub selected: Color,
     /// Border of the card under the pointer.
     pub hovered: Color,
-    /// Card borders by sex. Blue and pink are not part of the palette.
-    pub male: Color,
-    pub female: Color,
-    pub unknown: Color,
-    /// Text drawn on the sex colours.
-    pub on_sex: Color,
+    /// Card borders, silhouettes and marks of the timeline: too soft in the
+    /// light theme for a text to be drawn on them.
+    pub marks: SexColors,
+    /// Badges holding a text.
+    pub badges: SexColors,
+    pub on_badge: Color,
     /// Marker of repeated nodes.
     pub repeated: Color,
     pub on_repeated: Color,
@@ -567,17 +697,22 @@ pub struct TreeColors {
 
 impl TreeColors {
     pub fn sex(&self, sex: geneiced_core::Sex) -> Color {
-        match sex {
-            geneiced_core::Sex::Male => self.male,
-            geneiced_core::Sex::Female => self.female,
-            geneiced_core::Sex::Unknown => self.unknown,
-        }
+        self.marks.of(sex)
+    }
+
+    pub fn badge(&self, sex: geneiced_core::Sex) -> Color {
+        self.badges.of(sex)
     }
 }
 
 pub fn tree_colors(theme: &Theme) -> TreeColors {
     let palette = theme.extended_palette();
     if palette.is_dark {
+        let sexes = SexColors {
+            male: iced::color!(0x6E9EFF),
+            female: iced::color!(0xF28AC0),
+            unknown: n(6),
+        };
         TreeColors {
             canvas: n(2),
             card: n(3),
@@ -586,10 +721,9 @@ pub fn tree_colors(theme: &Theme) -> TreeColors {
             line: n(5),
             selected: p(6),
             hovered: p(7),
-            male: iced::color!(0x6E9EFF),
-            female: iced::color!(0xF28AC0),
-            unknown: n(6),
-            on_sex: n(1),
+            marks: sexes,
+            badges: sexes,
+            on_badge: n(1),
             repeated: palette.warning.base.color,
             on_repeated: palette.warning.base.text,
             complete: palette.success.base.color,
@@ -598,22 +732,29 @@ pub fn tree_colors(theme: &Theme) -> TreeColors {
         }
     } else {
         TreeColors {
-            canvas: n(8),
-            card: n(8),
+            canvas: light::PAGE,
+            card: light::RAISED,
             text: n(2),
             muted: n(4),
             line: n(5),
-            selected: p(4),
+            selected: light::GREEN,
             hovered: p(5),
-            male: iced::color!(0x1D4ED8),
-            female: iced::color!(0xAD1457),
-            unknown: n(4),
-            on_sex: n(8),
+            marks: SexColors {
+                male: iced::color!(0x6C8DD2),
+                female: iced::color!(0xCB729B),
+                unknown: n(5),
+            },
+            badges: SexColors {
+                male: iced::color!(0x4A70C4),
+                female: iced::color!(0xB8517F),
+                unknown: n(4),
+            },
+            on_badge: light::RAISED,
             repeated: palette.warning.base.color,
             on_repeated: palette.warning.base.text,
             complete: palette.success.base.color,
             on_complete: palette.success.base.text,
-            shadow: Color::from_rgba(0.0, 0.0, 0.0, 0.18),
+            shadow: Color::from_rgba(0.0, 0.0, 0.0, 0.1),
         }
     }
 }
@@ -681,7 +822,7 @@ pub fn link_text(theme: &Theme) -> Color {
     if theme.extended_palette().is_dark {
         p(7)
     } else {
-        p(3)
+        light::GREEN
     }
 }
 
@@ -713,7 +854,7 @@ pub fn list_entry(highlighted: bool) -> impl Fn(&Theme, button::Status) -> butto
     move |theme, status| {
         let palette = theme.extended_palette();
         let background = match (highlighted, status) {
-            (true, _) => Some(palette.primary.weak),
+            (true, _) => Some(chosen(theme, palette.primary.weak)),
             (false, button::Status::Hovered | button::Status::Pressed) => {
                 Some(palette.background.neutral)
             }
@@ -746,7 +887,7 @@ pub fn outlined(theme: &Theme, status: button::Status) -> button::Style {
             palette.background.neutral.text,
             palette.background.stronger.color,
         ),
-        button::Status::Disabled => (None, disabled_text(theme), palette.background.neutral.color),
+        button::Status::Disabled => (None, disabled_text(theme), line(theme)),
     };
     button::Style {
         background,
@@ -757,6 +898,59 @@ pub fn outlined(theme: &Theme, status: button::Status) -> button::Style {
             radius: 4.0.into(),
         },
         ..button::Style::default()
+    }
+}
+
+/// Buttons beside or instead of a primary one. In the light theme, where a
+/// dark fill would stand out more than the primary button, they are
+/// [`outlined`] on a raised surface.
+pub fn secondary(theme: &Theme, status: button::Status) -> button::Style {
+    let palette = theme.extended_palette();
+    if palette.is_dark {
+        return button::secondary(theme, status);
+    }
+    let style = outlined(theme, status);
+    button::Style {
+        background: style
+            .background
+            .or_else(|| Some(palette.background.weak.color.into())),
+        // As round as the primary buttons.
+        border: Border {
+            radius: 2.0.into(),
+            ..style.border
+        },
+        ..style
+    }
+}
+
+/// Secondary buttons floating over a chart, bordered like the [`floating`]
+/// boxes beside them.
+pub fn floating_button(theme: &Theme, status: button::Status) -> button::Style {
+    let style = secondary(theme, status);
+    if theme.extended_palette().is_dark {
+        return style;
+    }
+    button::Style {
+        border: Border {
+            color: line(theme),
+            ..style.border
+        },
+        ..style
+    }
+}
+
+/// The [`floating_button`] of what is shown, among others: in the colours of
+/// the current page in the navigation bar.
+pub fn chosen_floating_button(theme: &Theme, status: button::Status) -> button::Style {
+    let palette = theme.extended_palette();
+    if palette.is_dark {
+        return button::primary(theme, status);
+    }
+    let colors = chosen(theme, palette.primary.base);
+    button::Style {
+        background: Some(colors.color.into()),
+        text_color: colors.text,
+        ..floating_button(theme, status)
     }
 }
 
@@ -786,9 +980,14 @@ pub fn panel_text(theme: &Theme) -> Color {
     theme.extended_palette().background.weak.text
 }
 
-/// Text and icons of a disabled [`outlined`] button.
+/// Text and icons of what is disabled: [`outlined`] buttons, entries of
+/// menus.
 pub fn disabled_text(theme: &Theme) -> Color {
-    theme.extended_palette().background.strong.color
+    if theme.extended_palette().is_dark {
+        n(5)
+    } else {
+        n(6)
+    }
 }
 
 /// Buttons of the menu bar: plain text on the bar, highlighted in the tone
@@ -800,12 +999,12 @@ pub fn menu_title(open: bool) -> impl Fn(&Theme, button::Status) -> button::Styl
         let highlighted =
             open || matches!(status, button::Status::Hovered | button::Status::Pressed);
         let (background, text_color) = match status {
-            button::Status::Disabled => (None, palette.background.stronger.color),
+            button::Status::Disabled => (None, disabled_text(theme)),
             _ if highlighted => (
                 Some(palette.background.weaker.color.into()),
                 palette.background.weaker.text,
             ),
-            _ => (None, palette.background.neutral.text),
+            _ => (None, palette.background.base.text),
         };
         button::Style {
             background,
@@ -825,14 +1024,14 @@ pub fn menu_entry(selected: bool) -> impl Fn(&Theme, button::Status) -> button::
     move |theme, status| {
         let palette = theme.extended_palette();
         let background = match (selected, status) {
-            (true, _) => Some(palette.primary.base),
+            (true, _) => Some(chosen(theme, palette.primary.base)),
             (false, button::Status::Hovered | button::Status::Pressed) => {
                 Some(palette.background.neutral)
             }
             (false, _) => None,
         };
         let text_color = match status {
-            button::Status::Disabled => palette.background.strong.color,
+            button::Status::Disabled => disabled_text(theme),
             _ => background.map_or(palette.background.weak.text, |pair| pair.text),
         };
         button::Style {
@@ -848,14 +1047,12 @@ pub fn menu_entry(selected: bool) -> impl Fn(&Theme, button::Status) -> button::
 }
 
 /// The colour of the icon of an entry drawn with [`menu_entry`]: its text
-/// colour when `enabled` (when not under the pointer, where the text of an
-/// entry not `selected` is one shade darker in the light theme), else the
-/// colour of its disabled text.
+/// colour when `enabled`, else the colour of its disabled text.
 pub fn menu_entry_icon(selected: bool, enabled: bool) -> fn(&Theme) -> Color {
     if !enabled {
-        |theme| theme.extended_palette().background.strong.color
+        disabled_text
     } else if selected {
-        |theme| theme.extended_palette().primary.base.text
+        |theme| chosen(theme, theme.extended_palette().primary.base).text
     } else {
         |theme| theme.extended_palette().background.weak.text
     }
@@ -864,6 +1061,7 @@ pub fn menu_entry_icon(selected: bool, enabled: bool) -> fn(&Theme) -> Color {
 #[cfg(test)]
 mod tests {
     use geneiced_core::Sex;
+    use iced::widget::pick_list;
 
     use super::*;
 
@@ -938,10 +1136,10 @@ mod tests {
             let theme = theme(preference);
             let menu_bar = color(menu_bar(&theme).background);
             let navigation = color(bar(&theme).background);
-            let page = theme.extended_palette().background.base.color;
-            // Further from the page than the navigation bar, in both themes.
-            let distance = |surface: Color| (luminance(surface) - luminance(page)).abs();
-            assert!(distance(menu_bar) > distance(navigation), "{preference:?}");
+            assert_ne!(menu_bar, navigation, "{preference:?}");
+            let edge = edge(&theme).color;
+            assert_ne!(edge, menu_bar, "{preference:?}");
+            assert_ne!(edge, navigation, "{preference:?}");
 
             let title = menu_title(false)(&theme, button::Status::Active);
             let ratio = contrast(menu_bar, title.text_color);
@@ -1086,9 +1284,9 @@ mod tests {
                 ("muted", colors.card, colors.muted),
                 // Dates of the timeline axis.
                 ("muted on canvas", colors.canvas, colors.muted),
-                ("male", colors.male, colors.on_sex),
-                ("female", colors.female, colors.on_sex),
-                ("unknown", colors.unknown, colors.on_sex),
+                ("male", colors.badges.male, colors.on_badge),
+                ("female", colors.badges.female, colors.on_badge),
+                ("unknown", colors.badges.unknown, colors.on_badge),
                 ("repeated", colors.repeated, colors.on_repeated),
                 ("complete", colors.complete, colors.on_complete),
             ];
@@ -1136,6 +1334,179 @@ mod tests {
     }
 
     #[test]
+    fn inputs_beside_lists_are_filled_like_them_and_readable() {
+        for preference in ThemePreference::ALL {
+            let theme = theme(preference);
+            let list = pick_list::default(&theme, pick_list::Status::Active);
+            for status in [
+                text_input::Status::Active,
+                text_input::Status::Hovered,
+                text_input::Status::Focused { is_hovered: false },
+            ] {
+                let input = list_input(&theme, status);
+                assert_eq!(input.background, list.background, "{preference:?}");
+                let background = fill(Some(input.background));
+                for (name, color) in [("value", input.value), ("placeholder", input.placeholder)] {
+                    let ratio = contrast(background, color);
+                    assert!(ratio >= 4.5, "{preference:?} {name}: {ratio:.2}");
+                }
+            }
+        }
+    }
+
+    fn fill(background: Option<iced::Background>) -> Color {
+        match background {
+            Some(iced::Background::Color(color)) => color,
+            other => panic!("not a plain colour: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn raised_surfaces_are_lighter_than_the_page() {
+        for preference in ThemePreference::ALL {
+            let theme = theme(preference);
+            let page = luminance(theme.extended_palette().background.base.color);
+            for (name, style) in [
+                ("panel", panel(&theme)),
+                ("floating", floating(&theme)),
+                ("section card", section_card(&theme)),
+            ] {
+                let surface = luminance(fill(style.background));
+                assert!(surface > page, "{preference:?} {name}");
+            }
+            let colors = tree_colors(&theme);
+            assert!(luminance(colors.card) > luminance(colors.canvas));
+        }
+    }
+
+    #[test]
+    fn links_and_muted_text_are_readable_on_tinted_surfaces() {
+        for preference in ThemePreference::ALL {
+            let theme = theme(preference);
+            let palette = theme.extended_palette();
+            let warning = fill(attention_box(&theme).background);
+            let hovered = fill(link(&theme, button::Status::Hovered).background);
+            // The duplicates of a full card are links in a warning box.
+            for (name, surface) in [
+                ("page", palette.background.base.color),
+                ("bar", palette.background.weaker.color),
+                ("panel", palette.background.weak.color),
+                ("hovered", hovered),
+                ("warning", warning),
+            ] {
+                let ratio = contrast(surface, link_text(&theme));
+                assert!(ratio >= 4.5, "{preference:?} link, {name}: {ratio:.2}");
+            }
+            let ratio = contrast(warning, attention_text(&theme));
+            assert!(ratio >= 4.5, "{preference:?} warning: {ratio:.2}");
+        }
+        // The dates under the names found by a search.
+        let day = theme(ThemePreference::Light);
+        let entry = fill(list_entry(true)(&day, button::Status::Active).background);
+        let ratio = contrast(entry, muted_text(&day));
+        assert!(ratio >= 4.5, "chosen, muted: {ratio:.2}");
+    }
+
+    #[test]
+    fn chosen_entries_are_readable_and_stand_out() {
+        for preference in ThemePreference::ALL {
+            let theme = theme(preference);
+            for (name, chosen, hovered) in [
+                (
+                    "menu",
+                    menu_entry(true)(&theme, button::Status::Active),
+                    menu_entry(false)(&theme, button::Status::Hovered),
+                ),
+                (
+                    "list",
+                    list_entry(true)(&theme, button::Status::Active),
+                    list_entry(false)(&theme, button::Status::Hovered),
+                ),
+                (
+                    "floating",
+                    chosen_floating_button(&theme, button::Status::Active),
+                    floating_button(&theme, button::Status::Hovered),
+                ),
+            ] {
+                for style in [chosen, hovered] {
+                    let ratio = contrast(fill(style.background), style.text_color);
+                    assert!(ratio >= 4.5, "{preference:?} {name}: {ratio:.2}");
+                }
+                assert_ne!(chosen.background, hovered.background, "{preference:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_chosen_button_has_the_colours_of_the_current_page() {
+        for preference in ThemePreference::ALL {
+            let theme = theme(preference);
+            let button = chosen_floating_button(&theme, button::Status::Active);
+            let page = menu_entry(true)(&theme, button::Status::Active);
+            assert_eq!(button.background, page.background, "{preference:?}");
+            assert_eq!(button.text_color, page.text_color, "{preference:?}");
+        }
+    }
+
+    #[test]
+    fn secondary_buttons_are_readable() {
+        for preference in ThemePreference::ALL {
+            let theme = theme(preference);
+            for style in [secondary, floating_button] {
+                for status in [button::Status::Active, button::Status::Hovered] {
+                    let style = style(&theme, status);
+                    let ratio = contrast(fill(style.background), style.text_color);
+                    assert!(ratio >= 4.5, "{preference:?} {status:?}: {ratio:.2}");
+                }
+            }
+        }
+        let day = theme(ThemePreference::Light);
+        let style = secondary(&day, button::Status::Active);
+        assert_eq!(fill(style.background), light::RAISED);
+        let ratio = contrast(light::RAISED, style.border.color);
+        assert!(ratio >= 3.0, "border: {ratio:.2}");
+    }
+
+    #[test]
+    fn scrollbars_are_visible_and_react_to_the_pointer() {
+        let status = |hovered| scrollable::Status::Hovered {
+            is_horizontal_scrollbar_hovered: false,
+            is_vertical_scrollbar_hovered: hovered,
+            is_horizontal_scrollbar_disabled: false,
+            is_vertical_scrollbar_disabled: false,
+        };
+        for preference in ThemePreference::ALL {
+            let theme = theme(preference);
+            let background = theme.extended_palette().background;
+            let bar = |hovered| {
+                let rail = scrolling(&theme, status(hovered)).vertical_rail;
+                fill(Some(rail.scroller.background))
+            };
+            for surface in [background.base, background.weak] {
+                // WCAG asks 3:1 for the parts of a control.
+                let ratio = contrast(surface.color, bar(false));
+                assert!(ratio >= 3.0, "{preference:?}: {ratio:.2}");
+            }
+            assert_ne!(bar(false), bar(true), "{preference:?}");
+        }
+    }
+
+    #[test]
+    fn the_marks_of_the_sexes_are_visible() {
+        for preference in ThemePreference::ALL {
+            let colors = tree_colors(&theme(preference));
+            for sex in [Sex::Male, Sex::Female, Sex::Unknown] {
+                // WCAG asks 3:1 for graphics: the borders are between the
+                // card and the canvas, the timeline marks on the canvas.
+                for surface in [colors.card, colors.canvas] {
+                    let ratio = contrast(surface, colors.sex(sex));
+                    assert!(ratio >= 3.0, "{preference:?} {sex:?}: {ratio:.2}");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn known_contrast_values() {
         assert!((contrast(Color::BLACK, Color::WHITE) - 21.0).abs() < 0.01);
         assert!((contrast(n(8), n(8)) - 1.0).abs() < 0.001);
@@ -1143,11 +1514,11 @@ mod tests {
 
     #[test]
     fn themes_expose_their_palettes() {
-        let light = theme(ThemePreference::Light);
+        let day = theme(ThemePreference::Light);
         let dark = theme(ThemePreference::Dark);
-        assert!(!light.extended_palette().is_dark);
+        assert!(!day.extended_palette().is_dark);
         assert!(dark.extended_palette().is_dark);
-        assert_eq!(light.palette().primary, p(4));
+        assert_eq!(day.palette().primary, light::GREEN);
         assert_eq!(dark.palette().background, n(2));
     }
 }

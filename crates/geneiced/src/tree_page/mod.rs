@@ -1401,6 +1401,16 @@ impl TreeView {
         }
     }
 
+    /// Whether [`step_typing`](Self::step_typing) would find a step; `None`
+    /// when the undo or redo is for the tree.
+    pub fn can_step_typing(&self, redo: bool) -> Option<bool> {
+        match (&self.form, &self.card) {
+            (Some(form), _) => form.editor.can_step_typing(redo),
+            (None, Some(card)) => card.editor.can_step_typing(redo),
+            (None, None) => None,
+        }
+    }
+
     /// Undoes a step of the typing in the field being typed in the open
     /// person form or full card, or redoes one with `redo`. The task puts the
     /// cursor back where the step was.

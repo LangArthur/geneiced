@@ -36,7 +36,7 @@ struct Credit {
     url: &'static str,
 }
 
-const CREDITS: [Credit; 8] = [
+const CREDITS: [Credit; 9] = [
     Credit {
         label: msg::ABOUT_ICON_APPLICATION,
         text: "Dna icons created by Smashicons - Flaticon",
@@ -76,6 +76,11 @@ const CREDITS: [Credit; 8] = [
         label: msg::ABOUT_ICON_RELATIONSHIP,
         text: "Relationship icons created by Magnific - Flaticon",
         url: "https://www.flaticon.com/free-icons/relationship",
+    },
+    Credit {
+        label: msg::ABOUT_ICON_NOTES,
+        text: "Notes icons created by Pixel perfect - Flaticon",
+        url: "https://www.flaticon.com/free-icons/notes",
     },
 ];
 

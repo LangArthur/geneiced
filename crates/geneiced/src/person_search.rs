@@ -126,7 +126,10 @@ pub fn results<'a, M: Clone + 'a>(
                 .padding([6, 10]),
             );
         }
-        scrollable(list).height(Length::Shrink).into()
+        scrollable(list)
+            .style(theme::scrolling)
+            .height(Length::Shrink)
+            .into()
     };
     let panel = container(body)
         .padding(4)

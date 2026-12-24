@@ -132,6 +132,7 @@ Entries are grouped, separated by lines, greyed out when unusable; pointing at a
 - **Edit**: Undo, Redo | Cut, Copy, Paste (on the field being typed, Copy also on selected data text) | Find (the search of the family tree, or of the outside persons in their section) | Change the root person….
 - **Tools**: republican and Julian calendar converters.
 - **Help**: Check for updates, About Geneiced.
+- After the menus, Undo and Redo buttons: greyed out when not possible.
 
 ## Calendar converters
 
@@ -146,7 +147,7 @@ Entries are grouped, separated by lines, greyed out when unusable; pointing at a
 
 ## Navigation bar
 
-- On the left, one entry per page with its icon: Family tree, Outside persons, Timeline, Statistics, Relationship calculator, Notes. They need an open tree.
+- On the left, one entry per page with its icon: Family tree, Outside persons, Timeline, Notes, Statistics, Relationship calculator. They need an open tree.
 - The menu bar's hamburger expands it (icons and names) or reduces it (icons with tooltips); saved in the settings.
 
 ## Settings
@@ -329,7 +330,7 @@ Data texts (names, dates, places, relationship sentences, rankings...) can be se
 # Design
 
 - Sober but trendy. Light and dark themes. The only animations are panning and zooming.
-- Every text and background pair meets WCAG AA (4.5:1), checked by tests, the blue and pink card colours included.
+- Contrasts meet WCAG AA, checked by tests: 4.5:1 between every text and its background, 3:1 for the blue and pink of card borders and timeline marks. In the light theme, the badges holding a text have a stronger blue and pink.
 
 ## Palette
 
@@ -350,6 +351,27 @@ Reference image: [docs/palette.png](docs/palette.png). Each colour has eight sha
 - **Neutral**: backgrounds, cards, panels, borders and text.
 - **Primary** (green): interactive and highlighted elements (buttons, links, focus, the selected person).
 - **UICP** (orange): things that need attention (warnings, duplicates, repeated-node markers).
+
+### Light theme
+
+In both themes, what is raised (cards, panels, dialogs) is lighter than the page. The shades of Neutral being too dark for that in the light theme, it has colours of its own:
+
+| Colour | Use |
+| --- | --- |
+| `#FFFFFF` | Raised surfaces, menu bar, dropdowns, fields of the calendar converters, text on dark fills |
+| `#F6F6F6` | Page, other fields |
+| `#EDEDED` | Navigation bar |
+| `#E3E3E3` | Elements under the pointer, tags, empty part of bars |
+| `#D4D4D4` | Borders of surfaces, separators |
+| `#00702F` | Primary: nearer to its base than shade 4 |
+| `#DDF3E4` | Current page, view shown (tree or fan chart) and chosen entry of a list, their text or icon in `#00702F` |
+| `#F0CE6B` | Warnings, instead of UICP: badges, notifications, borders of the boxes |
+| `#FFF6DB` | Warning boxes |
+| `#735600` | Texts of warnings |
+| `#6C8DD2`, `#CB729B` | Blue and pink of card borders, silhouettes and timeline marks |
+| `#4A70C4`, `#B8517F` | Blue and pink of the badges holding a text |
+
+Secondary buttons are outlined in the light theme and filled in the dark one.
 
 ## Icons
 

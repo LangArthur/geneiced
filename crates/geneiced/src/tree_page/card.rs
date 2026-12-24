@@ -288,7 +288,7 @@ pub fn view<'a>(
                             line,
                             button(text(l.text(msg::FULL_CARD_DISMISS)).size(12))
                                 .padding([2, 8])
-                                .style(button::secondary)
+                                .style(theme::secondary)
                                 .on_press(Message::DismissImportWarning(*id)),
                         ]
                         .spacing(8)
@@ -310,9 +310,9 @@ pub fn view<'a>(
         sections.push(duplicates(l, tree, person.id, &info.suspects));
     }
     sections.push(fields.names().map(Message::Editor));
-    sections.push(rule::horizontal(1).into());
+    sections.push(rule::horizontal(1).style(theme::separator).into());
     sections.push(fields.life().map(Message::Editor));
-    sections.push(rule::horizontal(1).into());
+    sections.push(rule::horizontal(1).style(theme::separator).into());
     sections.push(fields.notes().map(Message::Editor));
 
     let parents: Vec<PersonId> = tree.parents(person.id).iter().map(|(_, id)| id).collect();
@@ -359,16 +359,20 @@ pub fn view<'a>(
         }
     }
     if !relationships.is_empty() {
-        sections.push(rule::horizontal(1).into());
+        sections.push(rule::horizontal(1).style(theme::separator).into());
         sections.push(Column::with_children(relationships).spacing(10).into());
     }
 
     let content = Column::with_children(sections).spacing(14).padding(16);
-    container(iced::widget::scrollable(content).height(Length::Shrink))
-        .width(Length::Fixed(WIDTH))
-        .max_height(max_height)
-        .style(theme::panel)
-        .into()
+    container(
+        iced::widget::scrollable(content)
+            .style(theme::scrolling)
+            .height(Length::Shrink),
+    )
+    .width(Length::Fixed(WIDTH))
+    .max_height(max_height)
+    .style(theme::panel)
+    .into()
 }
 
 /// The suspected duplicates of a person, with the actions on them.
@@ -384,14 +388,14 @@ fn duplicates<'a>(
             let actions = row![
                 button(text(l.text(msg::DUPLICATE_MERGE)).size(12))
                     .padding([4, 8])
-                    .style(button::secondary)
+                    .style(theme::secondary)
                     .on_press(Message::Merge {
                         kept: person,
                         other: *other,
                     }),
                 button(text(l.text(msg::DUPLICATE_DISTINCT)).size(12))
                     .padding([4, 8])
-                    .style(button::secondary)
+                    .style(theme::secondary)
                     .on_press(Message::Distinct(person, *other)),
             ]
             .spacing(6);

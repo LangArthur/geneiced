@@ -1174,6 +1174,18 @@ impl Editor {
         self.pointer_on_suggestions = None;
     }
 
+    /// Whether [`step_typing`](Self::step_typing) would find a step; `None`
+    /// when the undo or redo is for the tree.
+    pub fn can_step_typing(&self, redo: bool) -> Option<bool> {
+        let history = &self.draft.as_ref()?.history;
+        let step = if redo {
+            history.can_redo()
+        } else {
+            history.can_undo()
+        };
+        (step || !self.is_unchanged()).then_some(step)
+    }
+
     /// Undoes a step of the typing in the field being typed, or redoes a
     /// step undone with `redo`. Once the field shows its saved text again
     /// and has no step left, it holds no draft any more (except a field
@@ -1929,7 +1941,7 @@ impl<'a> Fields<'a> {
             tooltip(
                 button(text(l.text(label)).size(12))
                     .padding([2, 8])
-                    .style(button::secondary)
+                    .style(theme::secondary)
                     .on_press(message),
                 container(text(l.text(help)).size(13))
                     .padding(6)
@@ -2290,7 +2302,7 @@ impl<'a> Fields<'a> {
         let mut items: Vec<Element<'a, EditorMessage>> = Vec::new();
         for entry in record.life() {
             if !items.is_empty() {
-                items.push(rule::horizontal(1).into());
+                items.push(rule::horizontal(1).style(theme::separator).into());
             }
             items.push(match entry {
                 LifeEntry::Birth => self.unique_event(EventRef::Birth),

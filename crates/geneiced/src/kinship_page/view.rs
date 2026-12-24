@@ -40,7 +40,7 @@ pub fn view<'a>(
         container(
             button(text(l.text(msg::KINSHIP_SWAP)).size(14))
                 .padding([6, 12])
-                .style(button::secondary)
+                .style(theme::secondary)
                 .on_press(Message::Swap)
         )
         .padding(iced::Padding {
@@ -60,6 +60,7 @@ pub fn view<'a>(
     ]
     .spacing(24);
     scrollable(container(body).padding(32).width(Length::Fill))
+        .style(theme::scrolling)
         .width(Length::Fill)
         .height(Length::Fill)
         .into()
@@ -378,6 +379,7 @@ fn diagram<'a>(
         .id(DIAGRAM);
     // As wide as the diagram, at most the width of the result.
     let scrolled = scrollable(diagram)
+        .style(theme::scrolling)
         .direction(scrollable::Direction::Horizontal(
             scrollable::Scrollbar::default(),
         ))

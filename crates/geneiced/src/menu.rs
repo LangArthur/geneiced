@@ -10,18 +10,23 @@ use geneiced_i18n::{Localizer, MessageId, msg};
 use geneiced_storage::TreeId;
 use iced::widget::text::{Shaping, Wrapping};
 use iced::widget::{
-    Column, button, container, mouse_area, opaque, row, rule, space, stack, text, tooltip,
+    Column, button, center, column, container, mouse_area, opaque, row, rule, space, stack, svg,
+    text, tooltip,
 };
 use iced::{Alignment, Element, Font, Length, Padding, Theme};
 
 use crate::app::{App, Message};
 use crate::converter::{Calendar, Converter};
+use crate::view::NAV_REDUCED_WIDTH;
 use crate::{icons, measure, theme};
 
 /// Height of the menu bar, compact like the one of VS Code.
 pub const BAR_HEIGHT: f32 = 30.0;
-/// Space between the sides of the window and the buttons of the menu bar.
-const BAR_PADDING: f32 = 4.0;
+/// Space between the sides of the window and the buttons of the menu bar:
+/// the navigation button is centred over the icons of the navigation bar.
+const BAR_PADDING: f32 = (NAV_REDUCED_WIDTH - TOGGLE_SIDE) / 2.0;
+/// Height of the line under the menu bar, part of the bar's height.
+const EDGE: f32 = 1.0;
 const BUTTON_SPACING: f32 = 2.0;
 /// Space around the icon of the navigation button.
 const TOGGLE_PADDING: f32 = 4.0;
@@ -29,6 +34,9 @@ const TOGGLE_PADDING: f32 = 4.0;
 const TOGGLE_SIDE: f32 = icons::MENU_SIZE + 2.0 * TOGGLE_PADDING;
 /// Horizontal position of the first menu, right of the navigation button.
 const FIRST_MENU_LEFT: f32 = BAR_PADDING + TOGGLE_SIDE + BUTTON_SPACING;
+/// Space around the line between the menus and the Undo button.
+const HISTORY_SPACING: f32 = 6.0;
+const HISTORY_LINE_HEIGHT: f32 = 16.0;
 /// Text size of the menus' titles in the menu bar.
 const TITLE_SIZE: f32 = 13.0;
 /// Font of the menus' titles, given to them rather than left to the
@@ -207,8 +215,8 @@ pub fn sections(app: &App, menu: Menu) -> Vec<Vec<Entry>> {
             let targets = app.clipboard_targets();
             vec![
                 vec![
-                    action(msg::MENU_EDIT_UNDO, Action::Undo, tree_open),
-                    action(msg::MENU_EDIT_REDO, Action::Redo, tree_open),
+                    action(msg::MENU_EDIT_UNDO, Action::Undo, app.can_step(false)),
+                    action(msg::MENU_EDIT_REDO, Action::Redo, app.can_step(true)),
                 ],
                 vec![
                     action(msg::MENU_EDIT_CUT, Action::Cut, targets.field),
@@ -266,16 +274,61 @@ pub fn submenu_entries(app: &App, submenu: Submenu) -> Vec<Entry> {
 }
 
 fn bar_text(theme: &Theme) -> iced::Color {
-    theme.extended_palette().background.neutral.text
+    theme.extended_palette().background.base.text
 }
 
-/// The menu bar: the navigation button, then the menus' buttons.
+/// Identifiers of the Undo and Redo buttons, which have no text, so that
+/// tests can click them.
+pub const UNDO_BUTTON: &str = "menu-undo";
+pub const REDO_BUTTON: &str = "menu-redo";
+
+/// Whether there is something to undo and to redo.
+#[derive(Debug, Clone, Copy)]
+struct Steps {
+    undo: bool,
+    redo: bool,
+}
+
+/// The Undo or Redo button of the menu bar, named by a tooltip.
+fn history_button<'a>(
+    icon: fn(fn(&Theme) -> iced::Color) -> svg::Svg<'a>,
+    hint: String,
+    id: &'static str,
+    action: Action,
+    enabled: bool,
+) -> Element<'a, Message> {
+    let color = if enabled {
+        bar_text
+    } else {
+        theme::disabled_text
+    };
+    let button = tooltip(
+        button(center(icon(color)))
+            .padding(0)
+            .width(Length::Fixed(TOGGLE_SIDE))
+            .height(Length::Fixed(TOGGLE_SIDE))
+            .style(theme::menu_title(false))
+            .on_press_maybe(enabled.then_some(Message::MenuAction(action))),
+        container(text(hint).size(13))
+            .padding(6)
+            .style(theme::panel),
+        tooltip::Position::Bottom,
+    );
+    container(button).id(id).into()
+}
+
+/// The menu bar: the navigation button, the menus' buttons, then Undo and
+/// Redo.
 pub fn bar(app: &App) -> Element<'_, Message> {
     bar_of(
         app.localizer(),
         app.menu(),
         app.library_failure().is_none(),
         app.settings().navigation_expanded,
+        Steps {
+            undo: app.can_step(false),
+            redo: app.can_step(true),
+        },
     )
 }
 
@@ -286,6 +339,7 @@ fn bar_of<'a>(
     open: Option<Menu>,
     enabled: bool,
     navigation_expanded: bool,
+    steps: Steps,
 ) -> Element<'a, Message> {
     let toggle = button(icons::menu(bar_text))
         .padding(TOGGLE_PADDING)
@@ -326,13 +380,35 @@ fn bar_of<'a>(
             menus.push(mouse_area(button).on_enter(Message::MenuHovered(title.menu)))
         },
     );
-    container(menus)
-        .padding([0.0, BAR_PADDING])
-        .height(Length::Fixed(BAR_HEIGHT))
-        .width(Length::Fill)
-        .align_y(Alignment::Center)
-        .style(theme::menu_bar)
-        .into()
+    let line = container(rule::vertical(1).style(theme::edge))
+        .height(Length::Fixed(HISTORY_LINE_HEIGHT))
+        .padding([0.0, HISTORY_SPACING]);
+    let buttons = menus
+        .push(line)
+        .push(history_button(
+            icons::undo,
+            l.text(msg::MENU_UNDO_HINT),
+            UNDO_BUTTON,
+            Action::Undo,
+            steps.undo,
+        ))
+        .push(history_button(
+            icons::redo,
+            l.text(msg::MENU_REDO_HINT),
+            REDO_BUTTON,
+            Action::Redo,
+            steps.redo,
+        ));
+    column![
+        container(buttons)
+            .padding([0.0, BAR_PADDING])
+            .height(Length::Fixed(BAR_HEIGHT - EDGE))
+            .width(Length::Fill)
+            .align_y(Alignment::Center)
+            .style(theme::menu_bar),
+        rule::horizontal(EDGE).style(theme::edge),
+    ]
+    .into()
 }
 
 /// An entry drawn in a menu: its tick in the `ticks` column of a menu that
@@ -386,7 +462,7 @@ pub fn panel(app: &App, menu: Menu) -> Element<'_, Message> {
     for (index, section) in sections.into_iter().enumerate() {
         if index > 0 {
             entries = entries.push(
-                container(rule::horizontal(1))
+                container(rule::horizontal(1).style(theme::separator))
                     .height(Length::Fixed(SEPARATOR_HEIGHT))
                     .padding([4, 8]),
             );
@@ -471,7 +547,16 @@ mod tests {
     fn menus_open_under_buttons_as_wide_as_their_titles() {
         for language in [Language::English, Language::French] {
             let l = Localizer::new(language);
-            let mut ui = simulator(bar_of(&l, None, true, true));
+            let mut ui = simulator(bar_of(
+                &l,
+                None,
+                true,
+                true,
+                Steps {
+                    undo: true,
+                    redo: false,
+                },
+            ));
             for menu in Menu::ALL {
                 let label = l.text(menu.title());
                 // The title fills its button inside the padding.

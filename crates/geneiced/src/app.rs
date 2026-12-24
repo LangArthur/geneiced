@@ -49,9 +49,9 @@ pub enum Page {
     /// The outside persons section of the family tree page.
     OutsidePersons,
     Timeline,
+    Notes,
     Statistics,
     Relationship,
-    Notes,
 }
 
 impl Page {
@@ -59,9 +59,9 @@ impl Page {
         Page::FamilyTree,
         Page::OutsidePersons,
         Page::Timeline,
+        Page::Notes,
         Page::Statistics,
         Page::Relationship,
-        Page::Notes,
     ];
 
     pub fn title(self) -> MessageId {
@@ -69,9 +69,9 @@ impl Page {
             Page::FamilyTree => msg::NAV_FAMILY_TREE,
             Page::OutsidePersons => msg::NAV_OUTSIDE_PERSONS,
             Page::Timeline => msg::NAV_TIMELINE,
+            Page::Notes => msg::NAV_NOTES,
             Page::Statistics => msg::NAV_STATISTICS,
             Page::Relationship => msg::NAV_RELATIONSHIP,
-            Page::Notes => msg::NAV_NOTES,
         }
     }
 
@@ -604,6 +604,34 @@ impl App {
 
     pub fn theme(&self) -> Theme {
         self.theme.clone()
+    }
+
+    /// Whether an undo, or a redo with `redo`, would change something: the
+    /// typing in the field being typed first, then the tree, as
+    /// [`Shortcut::Undo`] does.
+    pub fn can_step(&self, redo: bool) -> bool {
+        let TreeState::Open(workspace) = &self.tree else {
+            return false;
+        };
+        if self.dialog.is_some() {
+            return false;
+        }
+        let typing = if self.page == Page::Notes {
+            workspace.notes.can_step_typing(redo)
+        } else if self.page.shows_tree_view() {
+            workspace.view.can_step_typing(redo)
+        } else {
+            None
+        };
+        typing.unwrap_or_else(|| {
+            let history = workspace.document.history();
+            let step = if redo {
+                history.can_redo()
+            } else {
+                history.can_undo()
+            };
+            step && !workspace.view.has_dialog()
+        })
     }
 
     pub fn title(&self) -> String {
@@ -2966,6 +2994,84 @@ mod tests {
         assert_eq!(profession(&app).as_deref(), Some(""), "never saved");
     }
 
+    /// Clicks the Undo or Redo button of the menu bar and applies what it
+    /// sends. Returns whether it was enabled, checked against
+    /// [`App::can_step`].
+    fn press_history_button(app: &mut App, redo: bool) -> bool {
+        let id = if redo {
+            menu::REDO_BUTTON
+        } else {
+            menu::UNDO_BUTTON
+        };
+        let messages: Vec<Message> = {
+            let mut ui = simulator(view(app));
+            if let Err(error) = ui.click(iced_test::selector::id(id)) {
+                panic!("cannot click {id}: {error}");
+            }
+            ui.into_messages().collect()
+        };
+        assert_eq!(!messages.is_empty(), app.can_step(redo), "{id}");
+        let enabled = !messages.is_empty();
+        for message in messages {
+            let _ = app.update(message);
+        }
+        enabled
+    }
+
+    #[test]
+    fn the_history_buttons_follow_the_typing_then_the_tree() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut app, library) = start(dir.path());
+        assert!(!press_history_button(&mut app, false), "no tree");
+        open_new_tree(&mut app, &library);
+        assert!(!press_history_button(&mut app, false));
+        assert!(!press_history_button(&mut app, true));
+
+        let _ = app.update(Message::Navigate(Page::OutsidePersons));
+        let _ = app.update(Message::Tree(tree_page::Message::NewOutsidePerson));
+        assert!(!press_history_button(&mut app, false), "an empty form");
+        let _ = app.update(Message::Tree(tree_page::Message::Editor(
+            tree_page::EditorMessage::Input(tree_page::Field::FirstNames, "Rozenn".into()),
+        )));
+        // The typing in the form.
+        assert!(press_history_button(&mut app, false));
+        assert!(press_history_button(&mut app, true));
+        let _ = app.update(Message::Tree(tree_page::Message::SaveForm));
+
+        // Then the tree, from any page, but not under a dialog.
+        let persons = |app: &App| match &app.tree {
+            TreeState::Open(workspace) => workspace.document.tree().persons().count(),
+            _ => 0,
+        };
+        assert_eq!(persons(&app), 2);
+        let _ = app.update(Message::Navigate(Page::Statistics));
+        let _ = app.update(Message::MenuAction(menu::Action::Settings));
+        assert!(!app.can_step(false));
+        let _ = app.update(Message::CloseDialog);
+        assert!(press_history_button(&mut app, false));
+        assert_eq!(persons(&app), 1);
+        assert!(!press_history_button(&mut app, false));
+        assert!(press_history_button(&mut app, true));
+        assert_eq!(persons(&app), 2);
+        assert!(!press_history_button(&mut app, true));
+    }
+
+    #[test]
+    fn the_history_buttons_never_undo_the_tree_under_a_note() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut app, library) = start(dir.path());
+        open_new_tree(&mut app, &library);
+        let _ = app.update(Message::Navigate(Page::Notes));
+        write_note(&mut app, "Ask the archives");
+        let _ = app.update(Message::Shortcut(Shortcut::Escape));
+        assert!(app.can_step(false), "the note added");
+        let _ = app.update(Message::Notes(notes_page::Message::New));
+        assert!(!press_history_button(&mut app, false));
+        let _ = app.update(Message::Shortcut(Shortcut::Escape));
+        assert!(press_history_button(&mut app, false));
+        assert!(note_texts(&app).is_empty());
+    }
+
     #[test]
     fn ctrl_n_adds_a_parent_to_the_selected_person() {
         let dir = tempfile::tempdir().unwrap();
@@ -3844,6 +3950,27 @@ mod tests {
         )));
         let _ = app.update(Message::Converter(converter::Message::Close));
         assert!(app.converter().is_none());
+    }
+
+    #[test]
+    fn the_notes_are_right_beneath_the_timeline_in_the_navigation_bar() {
+        let dir = tempfile::tempdir().unwrap();
+        let (app, _) = start(dir.path());
+        let mut ui = simulator(view(&app));
+        let mut top = |page: Page| {
+            let id = crate::view::navigation_id(page);
+            match ui.find(iced_test::selector::id(id)) {
+                Ok(entry) => entry.bounds().y,
+                Err(error) => panic!("cannot find {id}: {error}"),
+            }
+        };
+        let timeline = top(Page::Timeline);
+        let next = Page::ALL
+            .into_iter()
+            .map(|page| (page, top(page)))
+            .filter(|(_, top)| *top > timeline)
+            .min_by(|(_, a), (_, b)| a.total_cmp(b));
+        assert_eq!(next.map(|(page, _)| page), Some(Page::Notes));
     }
 
     #[test]

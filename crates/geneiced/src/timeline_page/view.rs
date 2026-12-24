@@ -176,7 +176,7 @@ fn filters<'a>(
                 Message::TogglePersons,
             ),
         ),
-        container(rule::horizontal(1)).padding([2, 0]),
+        container(rule::horizontal(1).style(theme::separator)).padding([2, 0]),
         // The whole sentence, on as many lines as the box needs.
         text(l.text(msg::TIMELINE_EXACT_ONLY))
             .size(13)
@@ -189,9 +189,9 @@ fn filters<'a>(
     if shows_timeline(page) {
         top = top.push(
             container(floating::icon_button(
-                icons::fit_to_screen(floating::on_secondary),
+                icons::fit_to_screen,
                 l.text(msg::TIMELINE_FIT),
-                button::secondary,
+                theme::floating_button,
                 Message::Fit,
             ))
             .id(FIT_BUTTON),
@@ -432,8 +432,10 @@ fn filter_panel<'a>(
     let panel = container(
         column![
             actions,
-            scrollable(container(list).padding([4, 8])).height(height),
-            rule::horizontal(1),
+            scrollable(container(list).padding([4, 8]))
+                .style(theme::scrolling)
+                .height(height),
+            rule::horizontal(1).style(theme::separator),
             container(outside).padding([4, 8]),
         ]
         .spacing(6),
@@ -514,7 +516,9 @@ fn persons_panel<'a>(
             .style(theme::muted),
     ]
     .spacing(4);
-    content = content.push(rule::horizontal(1)).push(related);
+    content = content
+        .push(rule::horizontal(1).style(theme::separator))
+        .push(related);
     if !page.persons.is_empty() {
         content = content.push(
             button(text(l.text(msg::TIMELINE_SHOW_EVERYONE)).size(13))

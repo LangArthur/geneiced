@@ -284,7 +284,7 @@ impl Converter {
             .width(Length::Fill)
             .align_y(Alignment::Center)
             .style(theme::band),
-            rule::horizontal(1),
+            rule::horizontal(1).style(theme::separator),
         ]
         .height(Length::Fixed(HEIGHT))
         .into()
@@ -377,6 +377,7 @@ fn date_field<'a>(
         .padding([4, 8])
         .size(FIELD_TEXT_SIZE)
         .width(Length::Fixed(DATE_WIDTH))
+        .style(theme::list_input)
         .into()
 }
 

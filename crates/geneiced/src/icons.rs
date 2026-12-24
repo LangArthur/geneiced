@@ -31,6 +31,7 @@ const ADD: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 2
 const HOME: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11l9-7 9 7M5.5 9.5V20h13V9.5M10 20v-5.5h4V20"/></svg>"#;
 /// An arrow turning back to the left, for going back to the person
 /// selected before.
+const REDO: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 14l5-5-5-5M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/></svg>"#;
 const PREVIOUS: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14L4 9l5-5M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg>"#;
 /// Two parents joined above their child.
 const TREE_VIEW: &[u8] = include_bytes!("../assets/tree-view.svg");
@@ -47,6 +48,8 @@ const TIMELINE: &[u8] = include_bytes!("../assets/timeline.svg");
 const STATISTICS: &[u8] = include_bytes!("../assets/statistics.svg");
 /// Three persons joined to a point between them.
 const RELATIONSHIP: &[u8] = include_bytes!("../assets/relationship.svg");
+/// A notepad with three lines of text.
+const NOTES: &[u8] = include_bytes!("../assets/notes.svg");
 
 /// The application icon, 512 pixels a side.
 const APPLICATION: &[u8] = include_bytes!("../assets/geneiced.png");
@@ -110,6 +113,16 @@ pub fn home<'a>(color: fn(&Theme) -> Color) -> Svg<'a> {
     icon(HOME, BUTTON_ICON_SIZE, color)
 }
 
+/// Undoes the last change.
+pub fn undo<'a>(color: fn(&Theme) -> Color) -> Svg<'a> {
+    icon(PREVIOUS, BUTTON_ICON_SIZE, color)
+}
+
+/// Redoes the last change undone.
+pub fn redo<'a>(color: fn(&Theme) -> Color) -> Svg<'a> {
+    icon(REDO, BUTTON_ICON_SIZE, color)
+}
+
 /// Selects the person selected before.
 pub fn previous<'a>(color: fn(&Theme) -> Color) -> Svg<'a> {
     icon(PREVIOUS, BUTTON_ICON_SIZE, color)
@@ -142,6 +155,11 @@ pub fn statistics<'a>(color: fn(&Theme) -> Color) -> Svg<'a> {
 /// The relationship calculator in the navigation bar.
 pub fn relationship<'a>(color: fn(&Theme) -> Color) -> Svg<'a> {
     icon(RELATIONSHIP, PAGE_ICON_SIZE, color)
+}
+
+/// The notes in the navigation bar.
+pub fn notes<'a>(color: fn(&Theme) -> Color) -> Svg<'a> {
+    icon(NOTES, PAGE_ICON_SIZE, color)
 }
 
 /// The fan chart of the family tree page.

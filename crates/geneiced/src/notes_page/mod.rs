@@ -305,6 +305,14 @@ impl NotesView {
         outcome
     }
 
+    /// Whether [`step_typing`](Self::step_typing) would find a step; `None`
+    /// when no dialog is open.
+    pub fn can_step_typing(&self, redo: bool) -> Option<bool> {
+        self.editor
+            .as_ref()
+            .map(|editor| editor.can_step_typing(redo))
+    }
+
     /// Undoes (or redoes) a step of the typing in the note's dialog.
     /// `None` when no dialog is open, else whether there was a step.
     pub fn step_typing(&mut self, redo: bool) -> Option<bool> {
