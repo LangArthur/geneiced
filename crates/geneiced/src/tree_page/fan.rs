@@ -786,11 +786,12 @@ pub struct FanCanvas<'a> {
     /// Changes whenever the layout is rebuilt, so that node identifiers kept
     /// by the canvas are forgotten.
     pub revision: u64,
+    /// The size of the view the page knows; another one is reported to it.
+    pub viewport: Option<Size>,
 }
 
 #[derive(Debug, Default)]
 pub struct FanCanvasState {
-    size: Option<Size>,
     revision: u64,
     /// The cell under the pointer.
     hovered: Option<FanHit>,
@@ -874,8 +875,7 @@ impl Program<Message> for FanCanvas<'_> {
             state.click = None;
         }
         // Checked on window events only, so that no pointer event is lost.
-        if matches!(event, Event::Window(_)) && state.size != Some(bounds.size()) {
-            state.size = Some(bounds.size());
+        if matches!(event, Event::Window(_)) && self.viewport != Some(bounds.size()) {
             return Some(Action::publish(Message::Viewport(bounds.size())));
         }
         match event {

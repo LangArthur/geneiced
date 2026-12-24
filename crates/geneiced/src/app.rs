@@ -2212,6 +2212,8 @@ mod tests {
         Change, Command, CommandKind, Date, Event, EventKind, EventRef, Operation, ParentSlot,
         PartialDate, Participants, Person, PersonId, Sex,
     };
+    use iced_test::core::renderer::Headless;
+    use iced_test::runtime::{UserInterface, user_interface};
     use iced_test::simulator;
 
     use super::*;
@@ -2289,6 +2291,48 @@ mod tests {
         }
     }
 
+    /// The window of the application, whose widgets keep their state from a
+    /// frame to the next.
+    struct Window {
+        cache: user_interface::Cache,
+        renderer: iced::Renderer,
+    }
+
+    impl Window {
+        fn new() -> Self {
+            let renderer =
+                <iced::Renderer as Headless>::new(iced::Font::DEFAULT, 16.0.into(), None);
+            Self {
+                cache: user_interface::Cache::default(),
+                renderer: iced::futures::executor::block_on(renderer).unwrap(),
+            }
+        }
+
+        /// Shows the next frame and handles the messages it produces.
+        fn redraw(&mut self, app: &mut App) {
+            let mut messages = Vec::new();
+            let mut ui = UserInterface::build(
+                view(app),
+                iced::Size::new(1024.0, 768.0),
+                std::mem::take(&mut self.cache),
+                &mut self.renderer,
+            );
+            let _ = ui.update(
+                &[iced::Event::Window(window::Event::RedrawRequested(
+                    Instant::now(),
+                ))],
+                mouse::Cursor::Unavailable,
+                &mut self.renderer,
+                &mut iced::advanced::clipboard::Null,
+                &mut messages,
+            );
+            self.cache = ui.into_cache();
+            for message in messages {
+                let _ = app.update(message);
+            }
+        }
+    }
+
     /// Opens `menu` as a click on its button does.
     fn open_menu(app: &mut App, menu: Menu) {
         let _ = app.update(Message::ToggleMenu(menu));
@@ -2333,6 +2377,24 @@ mod tests {
             panic!("the tree should be open");
         };
         assert_eq!(library.last_tree().unwrap(), Some(workspace.id.clone()));
+    }
+
+    #[test]
+    fn the_cards_of_a_tree_replacing_another_have_their_texts() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut app, library) = start(dir.path());
+        let mut window = Window::new();
+        let root_has_texts = |app: &App| {
+            let workspace = app.workspace().unwrap();
+            let root = workspace.document.tree().root();
+            workspace.view.has_card_texts(root)
+        };
+        for tree in ["first", "second"] {
+            open_new_tree(&mut app, &library);
+            assert!(!root_has_texts(&app), "{tree}");
+            window.redraw(&mut app);
+            assert!(root_has_texts(&app), "{tree}");
+        }
     }
 
     #[test]

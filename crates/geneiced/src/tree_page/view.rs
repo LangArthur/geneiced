@@ -428,6 +428,7 @@ fn body<'a>(page: &'a TreeView, tree: &'a FamilyTree, l: &'a Localizer) -> Eleme
             duplicates: &page.duplicates,
             hovered: page.hovered.and_then(Anchor::node),
             revision: page.revision,
+            viewport: page.viewport,
         })
         .width(Length::Fill)
         .height(Length::Fill)
@@ -449,6 +450,7 @@ fn body<'a>(page: &'a TreeView, tree: &'a FamilyTree, l: &'a Localizer) -> Eleme
                 canvas(FanCanvas {
                     scene,
                     revision: page.revision,
+                    viewport: page.viewport,
                 })
                 .width(Length::Fill)
                 .height(Length::Fill),
@@ -553,7 +555,7 @@ pub(super) fn full_card_beside<'a>(
         warnings: geneiced_core::warnings::warnings_of(tree, open.person, page.warnings.checks()),
         suspects: page.duplicates.suspects(tree, open.person),
         married_name: page.display.married_name,
-        alive: page.offers_alive(&open.record),
+        alive: page.offers_alive(&open.record, &open.editor),
     };
     let content = card::view(
         l,
@@ -836,7 +838,7 @@ fn person_form<'a>(
         },
         l,
         married_name: page.display.married_name,
-        alive: page.offers_alive(record),
+        alive: page.offers_alive(record, &form.editor),
         duplicated: Vec::new(),
     };
 

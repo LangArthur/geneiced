@@ -1274,6 +1274,63 @@ impl Editor {
         self.draft.as_ref().filter(|draft| draft.field == field)
     }
 
+    /// What is typed in `field` and not saved: the field being typed, or a
+    /// date that could not be saved.
+    fn unsaved(&self, field: Field) -> Option<&Draft> {
+        self.draft_of(field)
+            .or_else(|| self.rejected_of(field).map(|rejected| &rejected.draft))
+    }
+
+    /// The date of `target` as it is typed, before it is saved: the saved one
+    /// until another is written in full.
+    pub fn typed_date(&self, record: &PersonRecord, target: EventRef) -> Date {
+        self.unsaved(Field::Date(target))
+            .and_then(|draft| date_input::build_typed(draft.mode, &draft.text, &draft.end))
+            .unwrap_or_else(|| event_date(record, target))
+    }
+
+    /// Whether the person has a death, what is typed about it and not saved
+    /// included.
+    pub fn has_death(&self, record: &PersonRecord) -> bool {
+        const FIELDS: [Field; 4] = [
+            Field::Date(EventRef::Death),
+            Field::Place(EventRef::Death),
+            Field::Description(EventRef::Death),
+            Field::Source(EventRef::Death),
+        ];
+        let saved = record.event(EventRef::Death);
+        if FIELDS.iter().all(|field| self.unsaved(*field).is_none()) {
+            // A death can be recorded without any detail.
+            return saved.is_some();
+        }
+        let saved_something = |field| {
+            saved.is_some_and(|death| match field {
+                Field::Date(_) => !death.date.is_unknown(),
+                Field::Place(_) => death.place.is_some(),
+                Field::Description(_) => !death.description.is_empty(),
+                Field::Source(_) => !death.source.is_empty(),
+                _ => false,
+            })
+        };
+        saved.is_some_and(|death| !death.associates.is_empty())
+            || FIELDS.into_iter().any(|field| {
+                self.typed_something(field)
+                    .unwrap_or_else(|| saved_something(field))
+            })
+    }
+
+    /// Whether what is typed in `field` and not saved is more than spaces;
+    /// `None` when the field shows what is saved.
+    fn typed_something(&self, field: Field) -> Option<bool> {
+        let draft = self.unsaved(field)?;
+        let filled = |text: &str| !text.trim().is_empty();
+        Some(if field.is_multiline() {
+            filled(&self.text_of(field))
+        } else {
+            filled(&draft.text) || (draft.mode.is_range() && filled(&draft.end))
+        })
+    }
+
     /// The date of `field` that could not be saved, if any.
     fn rejected_of(&self, field: Field) -> Option<&Rejected> {
         self.rejected
@@ -1654,7 +1711,7 @@ impl<'a> Fields<'a> {
         let field = Field::Date(target);
         let draft = self.draft_for(field);
         let rejected = self.editor.rejected_of(field);
-        let (mode, first, second) = match draft.or(rejected.map(|rejected| &rejected.draft)) {
+        let (mode, first, second) = match self.editor.unsaved(field) {
             Some(draft) => (draft.mode, draft.text.clone(), draft.end.clone()),
             None => date_input::texts(&event_date(self.record, target)),
         };

@@ -37,9 +37,9 @@ use geneiced_core::sosa::smallest_number;
 use geneiced_core::warnings::too_old_to_be_alive;
 use geneiced_core::{
     Applied, CardDisplay, Change, Command, CompletenessChecks, CompletenessIndex, Document,
-    DuplicateIndex, EditError, EventId, EventKind, EventRef, FamilyTree, ImportWarningId,
-    Membership, NameIndex, Operation, ParentSlot, PersonDraft, PersonId, PersonRecord, PictureFile,
-    Sex, Sosa, TreeViewSettings, WarningChecks, WarningIndex,
+    DuplicateIndex, EditError, EventId, EventRef, FamilyTree, ImportWarningId, Membership,
+    NameIndex, Operation, ParentSlot, PersonDraft, PersonId, PersonRecord, PictureFile, Sex, Sosa,
+    TreeViewSettings, WarningChecks, WarningIndex,
 };
 use geneiced_i18n::{Localizer, msg};
 use geneiced_layout::{
@@ -727,6 +727,12 @@ impl TreeView {
     #[cfg(test)]
     pub fn has_warnings(&self, person: PersonId) -> bool {
         self.warnings.has_warnings(person)
+    }
+
+    /// Whether the texts of `person`'s summary card are ready to be drawn.
+    #[cfg(test)]
+    pub fn has_card_texts(&self, person: PersonId) -> bool {
+        self.labels.get(person).is_some()
     }
 
     pub fn selected_person(&self) -> PersonId {
@@ -1552,14 +1558,14 @@ impl TreeView {
 
     /// Whether the tick "Is alive" is shown for `record`: until a death is
     /// recorded and, unless the settings always show it, while the person is
-    /// not too old for it. One already ticked can still be unticked.
-    fn offers_alive(&self, record: &PersonRecord) -> bool {
+    /// not too old for it. One already ticked can still be unticked. What is
+    /// typed in `editor` counts before it is saved.
+    fn offers_alive(&self, record: &PersonRecord, editor: &Editor) -> bool {
         let too_old = || {
-            record
-                .unique_event(EventKind::Birth)
-                .is_some_and(|birth| too_old_to_be_alive(&birth.date, self.warnings.checks().today))
+            let birth = editor.typed_date(record, EventRef::Birth);
+            too_old_to_be_alive(&birth, self.warnings.checks().today)
         };
-        record.unique_event(EventKind::Death).is_none()
+        !editor.has_death(record)
             && (record.person.alive || !self.display.hide_alive_when_too_old || !too_old())
     }
 
