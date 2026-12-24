@@ -377,6 +377,7 @@ fn date_field<'a>(
         .padding([4, 8])
         .size(FIELD_TEXT_SIZE)
         .width(Length::Fixed(DATE_WIDTH))
+        .style(theme::list_input)
         .into()
 }
 

@@ -428,6 +428,16 @@ pub fn field_input(theme: &Theme, status: text_input::Status) -> text_input::Sty
     }
 }
 
+/// The text inputs beside lists to choose from, filled like these lists.
+pub fn list_input(theme: &Theme, status: text_input::Status) -> text_input::Style {
+    let surface = theme.extended_palette().background.weak;
+    text_input::Style {
+        background: surface.color.into(),
+        value: surface.text,
+        ..text_input::default(theme, status)
+    }
+}
+
 /// A field holding other widgets (a text input drawn with [`bare_input`]
 /// and labels), drawn like an idle [`field_input`].
 pub fn tag_field(theme: &Theme) -> container::Style {
@@ -1051,6 +1061,7 @@ pub fn menu_entry_icon(selected: bool, enabled: bool) -> fn(&Theme) -> Color {
 #[cfg(test)]
 mod tests {
     use geneiced_core::Sex;
+    use iced::widget::pick_list;
 
     use super::*;
 
@@ -1318,6 +1329,27 @@ mod tests {
                     ratio >= 4.5,
                     "{preference:?} input {name}: contrast {ratio:.2}"
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn inputs_beside_lists_are_filled_like_them_and_readable() {
+        for preference in ThemePreference::ALL {
+            let theme = theme(preference);
+            let list = pick_list::default(&theme, pick_list::Status::Active);
+            for status in [
+                text_input::Status::Active,
+                text_input::Status::Hovered,
+                text_input::Status::Focused { is_hovered: false },
+            ] {
+                let input = list_input(&theme, status);
+                assert_eq!(input.background, list.background, "{preference:?}");
+                let background = fill(Some(input.background));
+                for (name, color) in [("value", input.value), ("placeholder", input.placeholder)] {
+                    let ratio = contrast(background, color);
+                    assert!(ratio >= 4.5, "{preference:?} {name}: {ratio:.2}");
+                }
             }
         }
     }
