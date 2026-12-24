@@ -12,6 +12,7 @@
 //! | profile picture | `OBJE` record (GEDZIP only) |
 //! | a person's parents | `FAM` record: first slot `HUSB`, second slot `WIFE`, whatever their sex |
 //! | birth, baptism, death | `BIRT`, `BAPM`, `DEAT` |
+//! | person marked as alive | `NO DEAT` up to the day of the export |
 //! | marriage | `MARR` in the partners' family; with one partner, in a family of its own |
 //! | civil or religious marriage | `TYPE Civil` or `TYPE Religious` of the `MARR` |
 //! | custom event | `EVEN` with its `TYPE` |
@@ -33,9 +34,8 @@ use crate::date::{Timestamp, date_value};
 use crate::lines::{Lines, RecordKind, Xref};
 use crate::media;
 use crate::plan::{Family, Plan};
+use crate::{PRODUCT, SLASH_IN_NAME};
 
-/// Product identifier written in the header.
-const PRODUCT: &str = "GENEICED";
 const PRODUCT_NAME: &str = "Geneiced";
 /// `TYPE` of a custom event whose name is missing; never expected, since
 /// the tree refuses empty type names.
@@ -50,6 +50,7 @@ pub(crate) fn write<'t>(
 ) -> String {
     let mut writer = Writer {
         plan,
+        created,
         lines: Lines::new(),
         persons: plan
             .persons
@@ -65,7 +66,7 @@ pub(crate) fn write<'t>(
             .map(|(index, picture)| (*picture, Xref::new(RecordKind::Multimedia, index)))
             .collect(),
     };
-    writer.header(created);
+    writer.header();
     for person in &plan.persons {
         writer.individual(person);
     }
@@ -83,6 +84,7 @@ pub(crate) fn write<'t>(
 #[derive(Debug)]
 struct Writer<'p, 't> {
     plan: &'p Plan<'t>,
+    created: Option<Timestamp>,
     lines: Lines,
     persons: HashMap<PersonId, Xref>,
     /// Source records, numbered in order of first use.
@@ -92,7 +94,7 @@ struct Writer<'p, 't> {
 }
 
 impl<'t> Writer<'_, 't> {
-    fn header(&mut self, created: Option<Timestamp>) {
+    fn header(&mut self) {
         let lines = &mut self.lines;
         lines.tag(0, "HEAD");
         lines.tag(1, "GEDC");
@@ -100,7 +102,7 @@ impl<'t> Writer<'_, 't> {
         lines.line(1, "SOUR", PRODUCT);
         lines.line(2, "VERS", env!("CARGO_PKG_VERSION"));
         lines.line(2, "NAME", PRODUCT_NAME);
-        if let Some(created) = created {
+        if let Some(created) = self.created {
             lines.line(1, "DATE", &created.date_exact());
             lines.line(2, "TIME", &created.time());
         }
@@ -136,6 +138,14 @@ impl<'t> Writer<'_, 't> {
         }
         for event in self.plan.individual_events(person.id) {
             self.event(event, Some(person.id));
+        }
+        // Without a date, `NO DEAT` would state that they never die.
+        if person.alive
+            && let Some(created) = self.created
+        {
+            self.lines.line(1, "NO", "DEAT");
+            self.lines
+                .line(2, "DATE", &format!("TO {}", created.date_exact()));
         }
         if let Some(links) = self.plan.links(person.id) {
             if let Some(family) = links.child_of {
@@ -305,7 +315,7 @@ impl<'t> Writer<'_, 't> {
 /// similar-looking U+2215 in the payload, while `GIVN` and `SURN` keep the
 /// text as typed.
 fn personal_name(given: &str, surname: &str) -> String {
-    let piece = |text: &str| text.replace('/', "\u{2215}");
+    let piece = |text: &str| text.replace('/', SLASH_IN_NAME);
     if given.is_empty() {
         format!("/{}/", piece(surname))
     } else {

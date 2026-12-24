@@ -48,6 +48,8 @@ fn a_tree_is_written_whole() {
 3 ROLE OTHER
 2 ASSO @I3@
 3 ROLE OTHER
+1 NO DEAT
+2 DATE TO 15 NOV 2026
 1 FAMC @F1@
 1 NOTE Line one
 2 CONT Line two

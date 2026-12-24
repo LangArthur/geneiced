@@ -10,13 +10,14 @@
 
 use geneiced_core::import_warning::{ListedWarning, listed};
 use geneiced_core::statistics::{AgeFigures, Average, GenerationRow, Missing, Statistics};
-use geneiced_core::{Document, EventKind, FamilyTree, ImportWarningId, PersonId, WarningChecks};
+use geneiced_core::{
+    CompletenessChecks, Document, EventKind, FamilyTree, ImportWarningId, PersonId, WarningChecks,
+};
 use geneiced_i18n::{Localizer, MessageId, msg};
 use iced::alignment::Horizontal;
 use iced::widget::{Column, button, column, container, row, scrollable, space, text, tooltip};
 use iced::{Alignment, Element, Length};
 
-use crate::clock::current_day;
 use crate::selectable::selectable;
 use crate::theme;
 use crate::tree_page::labels::BOLD;
@@ -58,9 +59,9 @@ pub enum Message {
 #[derive(Debug)]
 pub struct StatisticsView {
     statistics: Option<Statistics>,
-    /// Revision of the document, warning checks and day the figures were
-    /// computed from.
-    built_from: Option<(u64, WarningChecks, i64)>,
+    /// Revision of the document, warning and completeness checks and day the
+    /// figures were computed from.
+    built_from: Option<(u64, WarningChecks, CompletenessChecks)>,
     /// Whether the list of incomplete cards is unfolded.
     incomplete_open: bool,
     /// Number of incomplete cards listed once it is.
@@ -86,12 +87,17 @@ impl Default for StatisticsView {
 }
 
 impl StatisticsView {
-    /// Computes the figures again if the tree, the warning checks or the day
-    /// (which tells who may still be alive) changed since.
-    pub fn refresh(&mut self, document: &Document, checks: WarningChecks) {
-        let source = (document.revision(), checks, current_day());
+    /// Computes the figures again if the tree or the warning or completeness
+    /// checks changed since.
+    pub fn refresh(
+        &mut self,
+        document: &Document,
+        warnings: WarningChecks,
+        completeness: CompletenessChecks,
+    ) {
+        let source = (document.revision(), warnings, completeness);
         if self.built_from != Some(source) {
-            self.statistics = Some(Statistics::of(document.tree(), checks, source.2));
+            self.statistics = Some(Statistics::of(document.tree(), warnings, completeness));
             self.import_warnings = listed(document.tree());
             self.built_from = Some(source);
         }
@@ -145,6 +151,7 @@ pub fn view<'a>(
         .push(life(statistics, tree, l))
         .push(rankings(statistics, l));
     scrollable(container(content).padding(32).width(Length::Fill))
+        .style(theme::scrolling)
         .width(Length::Fill)
         .height(Length::Fill)
         .into()
@@ -270,6 +277,7 @@ fn quality<'a>(statistics: &Statistics, l: &Localizer) -> Element<'a, Message> {
     let rows = [
         (msg::STATS_WITH_BIRTH_DATE, quality.with_birth_date),
         (msg::STATS_WITH_DEATH_DATE, quality.with_death_date),
+        (msg::STATS_ALIVE, quality.alive),
         (msg::STATS_WITH_PLACE, quality.with_place),
         (msg::STATS_WITH_SOURCE, quality.with_source),
         (msg::STATS_WITH_WARNINGS, quality.with_warnings),
@@ -297,12 +305,22 @@ fn incomplete<'a>(statistics: &Statistics, l: &Localizer) -> Element<'a, Message
             persons,
         )),
         |list, (item, count)| {
-            list.push(share_row(l, l.text(missing_count(*item)), *count, persons))
+            list.push(share_row(
+                l,
+                l.text(missing_count(*item, incomplete.checks)),
+                *count,
+                persons,
+            ))
         },
     );
+    let help = if incomplete.checks.exact_dates {
+        msg::STATS_INCOMPLETE_HELP_STRICT
+    } else {
+        msg::STATS_INCOMPLETE_HELP
+    };
     section(
         l.text(msg::STATS_INCOMPLETE),
-        Some(l.text(msg::STATS_INCOMPLETE_HELP)),
+        Some(l.text(help)),
         card(None, rows.into()),
     )
 }
@@ -317,6 +335,7 @@ fn incomplete_list<'a>(
     l: &Localizer,
 ) -> Element<'a, Message> {
     let cards = &statistics.incomplete.cards;
+    let checks = statistics.incomplete.checks;
     let title = l.text(msg::STATS_INCOMPLETE_LIST);
     if cards.is_empty() {
         return section(
@@ -334,7 +353,7 @@ fn incomplete_list<'a>(
     let toggle = |label: MessageId| {
         button(text(l.text(label)).size(13))
             .padding([4, 10])
-            .style(button::secondary)
+            .style(theme::secondary)
             .on_press(Message::ToggleIncomplete)
     };
     let count = text(l.format(
@@ -384,7 +403,7 @@ fn incomplete_list<'a>(
             let items = entry
                 .missing
                 .iter()
-                .map(|item| l.text(missing_item(*item)))
+                .map(|item| l.text(missing_item(*item, checks)))
                 .collect::<Vec<_>>()
                 .join(", ");
             list.push(
@@ -432,7 +451,7 @@ fn incomplete_list<'a>(
                 .size(13),
             )
             .padding([4, 10])
-            .style(button::secondary)
+            .style(theme::secondary)
             .on_press(Message::ShowMoreIncomplete),
         );
     }
@@ -465,7 +484,7 @@ fn import_warnings_list<'a>(
     let toggle = |label: MessageId| {
         button(text(l.text(label)).size(13))
             .padding([4, 10])
-            .style(button::secondary)
+            .style(theme::secondary)
             .on_press(Message::ToggleImportWarnings)
     };
     let count = text(l.format(
@@ -549,7 +568,7 @@ fn import_warnings_list<'a>(
                 .size(13),
             )
             .padding([4, 10])
-            .style(button::secondary)
+            .style(theme::secondary)
             .on_press(Message::ShowMoreImportWarnings),
         );
     }
@@ -565,27 +584,34 @@ fn import_warnings_list<'a>(
     section(title, help, card(None, body.into()))
 }
 
-/// The label counting the cards missing `item`.
-fn missing_count(item: Missing) -> MessageId {
-    match item {
-        Missing::FirstNames => msg::STATS_MISSING_FIRST_NAMES,
-        Missing::LastName => msg::STATS_MISSING_LAST_NAME,
-        Missing::Sex => msg::STATS_MISSING_SEX,
-        Missing::BirthDate => msg::STATS_MISSING_BIRTH_DATE,
-        Missing::DeathDate => msg::STATS_MISSING_DEATH_DATE,
-        Missing::MarriageDate => msg::STATS_MISSING_MARRIAGE_DATE,
+/// The label counting the cards missing `item`, as judged by `checks`.
+fn missing_count(item: Missing, checks: CompletenessChecks) -> MessageId {
+    match (item, checks.exact_dates) {
+        (Missing::FirstNames, _) => msg::STATS_MISSING_FIRST_NAMES,
+        (Missing::LastName, _) => msg::STATS_MISSING_LAST_NAME,
+        (Missing::Sex, _) => msg::STATS_MISSING_SEX,
+        (Missing::BirthDate, false) => msg::STATS_MISSING_BIRTH_DATE,
+        (Missing::BirthDate, true) => msg::STATS_MISSING_BIRTH_DATE_EXACT,
+        (Missing::DeathDate, false) => msg::STATS_MISSING_DEATH_DATE,
+        (Missing::DeathDate, true) => msg::STATS_MISSING_DEATH_DATE_EXACT,
+        (Missing::MarriageDate, false) => msg::STATS_MISSING_MARRIAGE_DATE,
+        (Missing::MarriageDate, true) => msg::STATS_MISSING_MARRIAGE_DATE_EXACT,
     }
 }
 
-/// The name of `item` in the list of what a card misses.
-fn missing_item(item: Missing) -> MessageId {
-    match item {
-        Missing::FirstNames => msg::STATS_ITEM_FIRST_NAMES,
-        Missing::LastName => msg::STATS_ITEM_LAST_NAME,
-        Missing::Sex => msg::STATS_ITEM_SEX,
-        Missing::BirthDate => msg::STATS_ITEM_BIRTH_DATE,
-        Missing::DeathDate => msg::STATS_ITEM_DEATH_DATE,
-        Missing::MarriageDate => msg::STATS_ITEM_MARRIAGE_DATE,
+/// The name of `item` in the list of what a card misses, as judged by
+/// `checks`.
+fn missing_item(item: Missing, checks: CompletenessChecks) -> MessageId {
+    match (item, checks.exact_dates) {
+        (Missing::FirstNames, _) => msg::STATS_ITEM_FIRST_NAMES,
+        (Missing::LastName, _) => msg::STATS_ITEM_LAST_NAME,
+        (Missing::Sex, _) => msg::STATS_ITEM_SEX,
+        (Missing::BirthDate, false) => msg::STATS_ITEM_BIRTH_DATE,
+        (Missing::BirthDate, true) => msg::STATS_ITEM_BIRTH_DATE_EXACT,
+        (Missing::DeathDate, false) => msg::STATS_ITEM_DEATH_DATE,
+        (Missing::DeathDate, true) => msg::STATS_ITEM_DEATH_DATE_EXACT,
+        (Missing::MarriageDate, false) => msg::STATS_ITEM_MARRIAGE_DATE,
+        (Missing::MarriageDate, true) => msg::STATS_ITEM_MARRIAGE_DATE_EXACT,
     }
 }
 
@@ -981,7 +1007,11 @@ mod tests {
         let tree = generate(GeneratorConfig::default()).unwrap();
         let document = Document::new(tree, History::DEFAULT_CAPACITY);
         let mut page = StatisticsView::default();
-        page.refresh(&document, WarningChecks::default());
+        page.refresh(
+            &document,
+            WarningChecks::on(0),
+            CompletenessChecks::default(),
+        );
         let total = page.statistics().unwrap().incomplete.cards.len();
         assert!(total > 2 * INCOMPLETE_PAGE, "{total} incomplete cards");
         let l = Localizer::new(Language::English);
@@ -990,8 +1020,9 @@ mod tests {
                 .find(label)
                 .is_ok()
         };
+        assert!(shows(&page, "With a death date") && shows(&page, "Alive"));
         assert!(shows(&page, "Incomplete cards"));
-        assert!(shows(&page, "Without a death date"));
+        assert!(shows(&page, "Death not recorded"));
         let complete = page.statistics().unwrap().overview.persons - total;
         assert!(shows(&page, &complete.to_string()));
         assert!(shows(&page, "complete cards"));
@@ -1006,10 +1037,42 @@ mod tests {
         page.update(Message::ShowMoreIncomplete);
         assert!(shows(&page, &format!("100 of {total} shown")));
         // The list stays as long while the tree does not change.
-        page.refresh(&document, WarningChecks::default());
+        page.refresh(
+            &document,
+            WarningChecks::on(0),
+            CompletenessChecks::default(),
+        );
         assert_eq!(page.incomplete_shown, 2 * INCOMPLETE_PAGE);
         page.update(Message::ToggleIncomplete);
         assert!(shows(&page, "Show the list"));
+    }
+
+    #[test]
+    fn strict_completion_recomputes_and_rewords_the_incomplete_cards() {
+        let tree = generate(GeneratorConfig::default()).unwrap();
+        let document = Document::new(tree, History::DEFAULT_CAPACITY);
+        let l = Localizer::new(Language::English);
+        let shows = |page: &StatisticsView, label: &str| {
+            iced_test::simulator(view(page, document.tree(), &l))
+                .find(label)
+                .is_ok()
+        };
+        let mut page = StatisticsView::default();
+        page.refresh(
+            &document,
+            WarningChecks::on(0),
+            CompletenessChecks::default(),
+        );
+        assert!(shows(&page, "Birth not recorded"));
+        assert!(!shows(&page, "Without an exact birth date recorded"));
+
+        let strict = CompletenessChecks { exact_dates: true };
+        page.refresh(&document, WarningChecks::on(0), strict);
+        assert_eq!(page.statistics().unwrap().incomplete.checks, strict);
+        assert!(shows(&page, "Without an exact birth date recorded"));
+        assert!(shows(&page, "Without an exact death recorded"));
+        assert!(shows(&page, "With a marriage not exactly dated"));
+        assert!(!shows(&page, "Birth not recorded"));
     }
 
     #[test]
@@ -1029,7 +1092,11 @@ mod tests {
         let mut document = Document::new(tree, History::DEFAULT_CAPACITY);
         let l = Localizer::new(Language::English);
         let mut page = StatisticsView::default();
-        page.refresh(&document, WarningChecks::default());
+        page.refresh(
+            &document,
+            WarningChecks::on(0),
+            CompletenessChecks::default(),
+        );
         let shows = |page: &StatisticsView, document: &Document, label: &str| {
             iced_test::simulator(view(page, document.tree(), &l))
                 .find(label)
@@ -1049,7 +1116,11 @@ mod tests {
                 vec![Operation::InsertImportWarning(warning)],
             ))
             .unwrap();
-        page.refresh(&document, WarningChecks::default());
+        page.refresh(
+            &document,
+            WarningChecks::on(0),
+            CompletenessChecks::default(),
+        );
         assert!(shows(&page, &document, "Import warnings"));
         assert!(shows(&page, &document, "1 import warning to check"));
         page.update(Message::ToggleImportWarnings);

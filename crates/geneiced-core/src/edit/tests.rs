@@ -43,7 +43,7 @@ fn name_fields_are_parsed_and_normalised() {
     let applied = edit(
         &mut document,
         1,
-        Change::FirstNames("  Aube   Line ".into()),
+        Change::FirstNames("  Aube ,  Marie Line , ".into()),
     )
     .unwrap();
     assert_eq!(applied.kind, CommandKind::EditPerson);
@@ -54,11 +54,18 @@ fn name_fields_are_parsed_and_normalised() {
     );
     edit(&mut document, 1, Change::MarriedName("  ".into()));
     let person = document.tree().person(id(1)).unwrap();
-    assert_eq!(person.first_names, ["Aube", "Line"]);
+    assert_eq!(person.first_names, ["Aube", "Marie Line"]);
     assert_eq!(person.nicknames, ["La Petite", "Lili"]);
     assert_eq!(person.married_name, None);
     // Typing the same value again changes nothing.
-    assert!(edit(&mut document, 1, Change::FirstNames("Aube Line".into())).is_none());
+    assert!(
+        edit(
+            &mut document,
+            1,
+            Change::FirstNames("Aube, Marie Line".into())
+        )
+        .is_none()
+    );
     assert_eq!(
         document.history().next_undo().map(|c| c.kind),
         Some(CommandKind::EditPerson)
@@ -337,6 +344,100 @@ fn add_marriage(document: &mut Document, person: i64) -> Event {
         .clone()
 }
 
+#[test]
+fn copies_of_an_event_merge_into_the_one_chosen() {
+    let mut document = document();
+    let first = add_marriage(&mut document, 1);
+    let second = add_marriage(&mut document, 1);
+    let third = add_marriage(&mut document, 1);
+    let changes = [
+        (
+            first.id,
+            Change::Description(EventRef::Event(first.id), "Witnesses".into()),
+        ),
+        (
+            second.id,
+            Change::Source(EventRef::Event(second.id), "Register 12".into()),
+        ),
+        (
+            second.id,
+            Change::Ceremony(second.id, Some(Ceremony::Civil)),
+        ),
+    ];
+    for (_, change) in changes {
+        edit(&mut document, 1, change);
+    }
+    for event in [first.id, second.id, third.id] {
+        edit(
+            &mut document,
+            1,
+            Change::Date(EventRef::Event(event), date("1875-06-30")),
+        );
+    }
+
+    let applied = edit(&mut document, 1, Change::MergeDuplicates(second.id)).unwrap();
+    assert_eq!(applied.kind, CommandKind::MergeEvents);
+    let tree = document.tree();
+    assert!(tree.event(first.id).is_none() && tree.event(third.id).is_none());
+    let kept = tree.event(second.id).unwrap();
+    assert_eq!(kept.source, "Register 12");
+    assert_eq!(kept.description, "Witnesses");
+    assert_eq!(kept.ceremony, Some(Ceremony::Civil));
+    assert_eq!(kept.date, date("1875-06-30"));
+    // Nothing left to merge.
+    assert!(edit(&mut document, 1, Change::MergeDuplicates(second.id)).is_none());
+
+    document.undo().unwrap().unwrap();
+    let tree = document.tree();
+    assert!(tree.event(first.id).is_some() && tree.event(third.id).is_some());
+    assert_eq!(tree.event(second.id).unwrap().description, "");
+}
+
+#[test]
+fn a_new_person_joins_an_event_as_one_command() {
+    let mut document = document();
+    let draft = |document: &mut Document, name: &str| {
+        let mut draft = PersonDraft::new(document.new_person_id(), Sex::Male);
+        draft.set_last_name(name.into());
+        draft
+    };
+    // The birth does not exist yet: it is created with its witness.
+    let witness = draft(&mut document, "Ardal");
+    let command = document
+        .with_ids(|tree, ids| plan_add_associate(tree, ids, id(1), EventRef::Birth, &witness))
+        .unwrap();
+    assert_eq!(command.kind, CommandKind::AddOutsidePerson);
+    document.execute(command).unwrap();
+    let added = witness.record().person.id;
+    let birth = document
+        .tree()
+        .unique_event(id(1), EventKind::Birth)
+        .unwrap();
+    assert_eq!(birth.associates, [added]);
+    assert_eq!(document.tree().person(added).unwrap().last_name, "Ardal");
+
+    // An existing event keeps its other persons.
+    let second = draft(&mut document, "Corbel");
+    let command = document
+        .with_ids(|tree, ids| plan_add_associate(tree, ids, id(1), EventRef::Birth, &second))
+        .unwrap();
+    document.execute(command).unwrap();
+    let birth = document
+        .tree()
+        .unique_event(id(1), EventKind::Birth)
+        .unwrap();
+    assert_eq!(birth.associates, [added, second.record().person.id]);
+
+    // Undo removes the person with the link.
+    document.undo().unwrap().unwrap();
+    assert!(document.tree().person(second.record().person.id).is_none());
+    let birth = document
+        .tree()
+        .unique_event(id(1), EventKind::Birth)
+        .unwrap();
+    assert_eq!(birth.associates, [added]);
+}
+
 /// The document with a mother 3 (female) for the root person 1.
 fn document_with_mother() -> Document {
     let mut document = document();
@@ -558,6 +659,13 @@ fn the_draft_of_a_new_parent_is_saved_as_one_command() {
     let mut document = document();
     let sex = suggested_parent_sex(document.tree(), id(1));
     assert_eq!(sex, Sex::Female);
+    // Without a parent, or with a mother or a parent of unknown sex: a father.
+    assert_eq!(suggested_parent_sex(document.tree(), id(2)), Sex::Male);
+    edit(&mut document, 2, Change::Sex(Sex::Unknown));
+    assert_eq!(suggested_parent_sex(document.tree(), id(1)), Sex::Male);
+    edit(&mut document, 2, Change::Sex(Sex::Female));
+    assert_eq!(suggested_parent_sex(document.tree(), id(1)), Sex::Male);
+    edit(&mut document, 2, Change::Sex(Sex::Male));
     let new = document.new_person_id();
     let mut draft = PersonDraft::new(new, sex);
     let changes = [
@@ -666,6 +774,42 @@ fn an_existing_person_can_become_a_parent_again() {
             .err(),
         Some(EditError::Cycle)
     );
+}
+
+#[test]
+fn a_recorded_death_unticks_alive() {
+    let death = |text: &str| Change::Date(EventRef::Death, text.parse().unwrap());
+    let alive = |document: &Document| document.tree().person(id(1)).unwrap().alive;
+    let mut document = document();
+    assert!(!alive(&document));
+    let applied = edit(&mut document, 1, Change::Alive(true)).unwrap();
+    assert_eq!(applied.kind, CommandKind::EditPerson);
+    assert!(alive(&document));
+    // No death is recorded by an unknown date.
+    assert!(edit(&mut document, 1, death("")).is_none());
+    assert!(alive(&document));
+
+    // One action, undone as one.
+    edit(&mut document, 1, death("2001")).unwrap();
+    assert!(!alive(&document));
+    assert!(edit(&mut document, 1, Change::Alive(true)).is_none());
+    document.undo().unwrap();
+    assert!(alive(&document));
+    assert!(
+        document
+            .tree()
+            .unique_event(id(1), EventKind::Death)
+            .is_none()
+    );
+
+    // Any information about the death records it.
+    let source = Change::Source(EventRef::Death, "Civil register".into());
+    edit(&mut document, 1, source).unwrap();
+    assert!(!alive(&document));
+
+    // Without its death, the person is not marked as alive again.
+    edit(&mut document, 1, Change::RemoveEvent(EventRef::Death)).unwrap();
+    assert!(!alive(&document));
 }
 
 #[test]

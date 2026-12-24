@@ -7,6 +7,7 @@
 use crate::event::{CustomEventType, Event, Place};
 use crate::id::{FamilyId, PersonId};
 use crate::import_warning::ImportWarning;
+use crate::note::{Note, Tag};
 use crate::person::Person;
 use crate::relationship::{Family, ParentSlot};
 
@@ -124,6 +125,15 @@ pub enum Operation {
     InsertImportWarning(ImportWarning),
     /// Removes an import warning: dismissed, or its subject fixed or gone.
     RemoveImportWarning(ImportWarning),
+    InsertNote(Note),
+    RemoveNote(Note),
+    UpdateNote {
+        old: Note,
+        new: Note,
+    },
+    InsertTag(Tag),
+    /// Removes a tag no note has.
+    RemoveTag(Tag),
 }
 
 impl Operation {
@@ -192,6 +202,14 @@ impl Operation {
             Operation::RemoveImportWarning(warning) => {
                 Operation::InsertImportWarning(warning.clone())
             }
+            Operation::InsertNote(note) => Operation::RemoveNote(note.clone()),
+            Operation::RemoveNote(note) => Operation::InsertNote(note.clone()),
+            Operation::UpdateNote { old, new } => Operation::UpdateNote {
+                old: new.clone(),
+                new: old.clone(),
+            },
+            Operation::InsertTag(tag) => Operation::RemoveTag(tag.clone()),
+            Operation::RemoveTag(tag) => Operation::InsertTag(tag.clone()),
         }
     }
 }
@@ -204,7 +222,7 @@ pub fn invert_all(operations: &[Operation]) -> Vec<Operation> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::id::PersonId;
+    use crate::id::{NoteId, PersonId, TagId};
 
     #[test]
     fn inverse_is_an_involution() {
@@ -212,6 +230,12 @@ mod tests {
         let renamed = Person {
             last_name: "Martin".into(),
             ..person.clone()
+        };
+        let note = Note {
+            id: NoteId::from_raw(1),
+            created: 0,
+            text: "Text".into(),
+            tags: Vec::new(),
         };
         let operations = [
             Operation::RenameTree {
@@ -239,6 +263,18 @@ mod tests {
                 old: None,
                 new: Some(FamilyId::from_raw(1)),
             },
+            Operation::InsertNote(note.clone()),
+            Operation::UpdateNote {
+                old: note.clone(),
+                new: Note {
+                    text: "Edited".into(),
+                    ..note
+                },
+            },
+            Operation::InsertTag(Tag {
+                id: TagId::from_raw(1),
+                name: "Sources".into(),
+            }),
         ];
         for operation in &operations {
             assert_ne!(&operation.inverse(), operation);

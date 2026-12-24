@@ -11,10 +11,8 @@
 //! other children are usually missing.
 //!
 //! **Incomplete cards** miss first names, a last name, a sex, a birth or
-//! death date, or the date of one of their marriages. A person who may
-//! still be alive (born less than [`POSSIBLY_ALIVE_YEARS`] years ago, with
-//! no death recorded) is not missing a death date. Vague dates count as
-//! known.
+//! death date, or the date of one of their marriages. A person marked as
+//! alive is not missing a death date. Vague dates count as known.
 //!
 //! **Generations** are counted from the root person: generation 1 holds
 //! their parents, generation n the 2^n places of Sosa numbers 2^n to
@@ -23,7 +21,7 @@
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet, VecDeque};
 
-use crate::completeness::missing_of;
+use crate::completeness::{CompletenessChecks, missing_of};
 use crate::date::{Date, PartialDate, Qualifier, compare_chronologically};
 use crate::duplicates::DuplicateIndex;
 use crate::event::{EventKind, EventPlace};
@@ -36,7 +34,7 @@ use crate::sosa::Sosa;
 use crate::tree::FamilyTree;
 use crate::warnings::{WarningChecks, WarningIndex};
 
-pub use crate::completeness::{Missing, POSSIBLY_ALIVE_YEARS};
+pub use crate::completeness::Missing;
 
 /// Entries of each ranking.
 pub const TOP_ENTRIES: usize = 10;
@@ -61,23 +59,31 @@ pub struct Statistics {
 impl Statistics {
     /// The figures of the persons of the family tree; outside persons are
     /// only counted ([`Overview::outside`]). Data warnings are those of
-    /// `checks`; `today` (a day number) tells who may still be alive.
-    pub fn of(tree: &FamilyTree, checks: WarningChecks, today: i64) -> Self {
+    /// `warnings`, incomplete cards those of `completeness`.
+    pub fn of(
+        tree: &FamilyTree,
+        warnings: WarningChecks,
+        completeness: CompletenessChecks,
+    ) -> Self {
         let membership = Membership::new(tree);
         let outside = membership.outside_count();
         let mut statistics = match outside {
-            0 => Self::compute(tree, checks, today),
-            _ => Self::compute(&family_part(tree, &membership), checks, today),
+            0 => Self::compute(tree, warnings, completeness),
+            _ => Self::compute(&family_part(tree, &membership), warnings, completeness),
         };
         statistics.overview.outside = outside;
         statistics
     }
 
-    fn compute(tree: &FamilyTree, checks: WarningChecks, today: i64) -> Self {
+    fn compute(
+        tree: &FamilyTree,
+        warnings: WarningChecks,
+        completeness: CompletenessChecks,
+    ) -> Self {
         Self {
             overview: Overview::of(tree),
-            quality: Quality::of(tree, checks),
-            incomplete: Incomplete::of(tree, today),
+            quality: Quality::of(tree, warnings),
+            incomplete: Incomplete::of(tree, completeness),
             generations: Generations::of(tree),
             life: LifeFigures::of(tree),
             rankings: Rankings::of(tree),
@@ -209,6 +215,10 @@ impl Overview {
 pub struct Quality {
     pub with_birth_date: usize,
     pub with_death_date: usize,
+    /// Persons marked as alive, never counted in
+    /// [`with_death_date`](Self::with_death_date): both make up the whole
+    /// tree once nobody's death is left to date.
+    pub alive: usize,
     /// Persons with a place on at least one of their events.
     pub with_place: usize,
     /// Persons with a source on at least one of their events.
@@ -226,6 +236,7 @@ impl Quality {
         let mut quality = Self {
             with_birth_date: 0,
             with_death_date: 0,
+            alive: 0,
             with_place: 0,
             with_source: 0,
             with_warnings: WarningIndex::new(tree, checks).len(),
@@ -237,6 +248,7 @@ impl Quality {
             let events = tree.events_of(id);
             quality.with_birth_date += usize::from(dated(id, EventKind::Birth));
             quality.with_death_date += usize::from(dated(id, EventKind::Death));
+            quality.alive += usize::from(person.alive);
             quality.with_place += usize::from(events.iter().any(|event| event.place.is_some()));
             quality.with_source +=
                 usize::from(events.iter().any(|event| !event.source.trim().is_empty()));
@@ -263,15 +275,17 @@ pub struct Incomplete {
     pub cards: Vec<IncompleteCard>,
     /// The number of cards missing each item, in [`Missing::ALL`] order.
     pub by_missing: Vec<(Missing, usize)>,
+    /// What the cards were judged by.
+    pub checks: CompletenessChecks,
 }
 
 impl Incomplete {
-    fn of(tree: &FamilyTree, today: i64) -> Self {
+    fn of(tree: &FamilyTree, checks: CompletenessChecks) -> Self {
         let distances = distances_from_root(tree);
         let mut cards: Vec<(IncompleteCard, String, String)> = tree
             .persons()
             .filter_map(|person| {
-                let missing = missing_of(tree, person.id, today);
+                let missing = missing_of(tree, person.id, checks);
                 (!missing.is_empty()).then(|| {
                     let card = IncompleteCard {
                         person: person.id,
@@ -300,7 +314,11 @@ impl Incomplete {
                 (item, count)
             })
             .collect();
-        Self { cards, by_missing }
+        Self {
+            cards,
+            by_missing,
+            checks,
+        }
     }
 }
 

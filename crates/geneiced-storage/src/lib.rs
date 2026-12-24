@@ -7,6 +7,7 @@
 //! transaction, so a crash can never corrupt a tree.
 
 mod autosave;
+mod copy;
 mod error;
 mod import;
 mod library;
@@ -17,4 +18,6 @@ mod tree_file;
 pub use autosave::Autosaver;
 pub use error::{Result, StorageError};
 pub use import::{ImportedTree, PictureImport, TreeImport};
-pub use library::{Library, OpenedTree, TreeId, TreeState, TreeSummary, UnavailableReason};
+pub use library::{
+    Library, OpenedTree, RecentTree, TreeId, TreeState, TreeSummary, UnavailableReason,
+};

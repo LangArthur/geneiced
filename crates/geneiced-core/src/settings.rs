@@ -3,6 +3,7 @@
 
 use std::collections::BTreeSet;
 
+use crate::completeness::CompletenessChecks;
 use crate::event::EventKind;
 use crate::history::History;
 use crate::tree::FamilyTree;
@@ -54,17 +55,121 @@ impl ThemePreference {
     pub const ALL: [ThemePreference; 2] = [ThemePreference::Light, ThemePreference::Dark];
 }
 
+/// How a summary card showing every first name makes room for those too
+/// long for one line: they are never cut.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum LongNames {
+    /// The first names wrap onto as many lines as needed, and the card of
+    /// that person grows taller.
+    #[default]
+    GrowCard,
+    /// The card keeps its size, and the first names get a smaller font
+    /// until they fit on one line.
+    ShrinkText,
+}
+
+impl LongNames {
+    pub const ALL: [LongNames; 2] = [LongNames::GrowCard, LongNames::ShrinkText];
+
+    /// The value saved in the library.
+    pub fn code(self) -> &'static str {
+        match self {
+            LongNames::GrowCard => "grow_card",
+            LongNames::ShrinkText => "shrink_text",
+        }
+    }
+
+    pub fn from_code(code: &str) -> Option<LongNames> {
+        LongNames::ALL.into_iter().find(|mode| mode.code() == code)
+    }
+}
+
+/// Which of the last name and the first names comes first on a summary
+/// card, the other on the line under it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum NameOrder {
+    #[default]
+    LastNameFirst,
+    FirstNamesFirst,
+}
+
+impl NameOrder {
+    pub const ALL: [NameOrder; 2] = [NameOrder::LastNameFirst, NameOrder::FirstNamesFirst];
+
+    /// The value saved in the library.
+    pub fn code(self) -> &'static str {
+        match self {
+            NameOrder::LastNameFirst => "last_name_first",
+            NameOrder::FirstNamesFirst => "first_names_first",
+        }
+    }
+
+    pub fn from_code(code: &str) -> Option<NameOrder> {
+        NameOrder::ALL
+            .into_iter()
+            .find(|order| order.code() == code)
+    }
+}
+
+/// What the cards of the persons show.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CardDisplay {
+    /// Whether the full card and the person form show the married name
+    /// field. Hidden, a married name already recorded is kept.
+    pub married_name: bool,
+    /// Whether the summary cards (tree view and outside persons) show every
+    /// first name, separated by spaces, rather than the first one only.
+    pub all_first_names: bool,
+    /// How every first name fits on a summary card, when they are shown.
+    pub long_names: LongNames,
+    /// Which name comes first on the summary cards.
+    pub name_order: NameOrder,
+    /// Whether a person older than
+    /// [`OLDEST_ALIVE`](crate::warnings::OLDEST_ALIVE) cannot be marked as
+    /// alive on the full card and the person form. One who already is still
+    /// can be unmarked.
+    pub hide_alive_when_too_old: bool,
+}
+
+impl CardDisplay {
+    /// Whether some summary cards may be taller than the others: every first
+    /// name is shown, on as many lines as needed.
+    pub fn grows_cards(self) -> bool {
+        self.all_first_names && self.long_names == LongNames::GrowCard
+    }
+}
+
+impl Default for CardDisplay {
+    fn default() -> Self {
+        Self {
+            married_name: true,
+            all_first_names: false,
+            long_names: LongNames::default(),
+            name_order: NameOrder::default(),
+            hide_alive_when_too_old: true,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Settings {
     pub language: Language,
     /// `None` follows the operating system's theme, or light when it cannot
     /// be detected.
     pub theme: Option<ThemePreference>,
+    /// What the cards of the persons show.
+    pub card_display: CardDisplay,
+    /// Whether the navigation bar shows the pages' names beside their icons;
+    /// reduced, it shows the icons only.
+    pub navigation_expanded: bool,
     undo_history_size: usize,
     /// The kinds of data warnings turned on.
     pub warning_kinds: WarningKinds,
     /// The ages checked by the data warnings about parents.
     pub parent_ages: ParentAges,
+    /// Whether a complete card needs exact birth, death and marriage dates;
+    /// otherwise vague dates count as known.
+    pub strict_completion: bool,
     /// Whether Geneiced asks GitHub for its latest version when it starts:
     /// its only access to the network.
     pub check_for_updates: bool,
@@ -77,9 +182,12 @@ impl Settings {
         Self {
             language,
             theme: None,
+            card_display: CardDisplay::default(),
+            navigation_expanded: true,
             undo_history_size: History::DEFAULT_CAPACITY,
             warning_kinds: WarningKinds::ALL,
             parent_ages: ParentAges::default(),
+            strict_completion: false,
             check_for_updates: true,
         }
     }
@@ -88,11 +196,19 @@ impl Settings {
         self.undo_history_size
     }
 
-    /// What the data warnings check.
-    pub fn warning_checks(&self) -> WarningChecks {
+    /// What the data warnings check on `today`, a day number.
+    pub fn warning_checks(&self, today: i64) -> WarningChecks {
         WarningChecks {
             kinds: self.warning_kinds,
             ages: self.parent_ages,
+            today,
+        }
+    }
+
+    /// What a complete card needs.
+    pub fn completeness_checks(&self) -> CompletenessChecks {
+        CompletenessChecks {
+            exact_dates: self.strict_completion,
         }
     }
 
@@ -244,14 +360,67 @@ mod tests {
     }
 
     #[test]
+    fn completion_is_not_strict_by_default() {
+        let mut settings = Settings::default();
+        assert_eq!(
+            settings.completeness_checks(),
+            CompletenessChecks::default()
+        );
+        settings.strict_completion = true;
+        assert!(settings.completeness_checks().exact_dates);
+    }
+
+    #[test]
+    fn the_navigation_bar_is_expanded_by_default() {
+        assert!(Settings::default().navigation_expanded);
+    }
+
+    #[test]
+    fn cards_show_the_married_name_and_one_first_name_by_default() {
+        let display = Settings::default().card_display;
+        assert!(display.married_name);
+        assert!(!display.all_first_names);
+        assert_eq!(display.name_order, NameOrder::LastNameFirst);
+        assert_eq!(display.long_names, LongNames::GrowCard);
+        assert!(display.hide_alive_when_too_old);
+        assert!(!display.grows_cards());
+        let all = CardDisplay {
+            all_first_names: true,
+            ..display
+        };
+        assert!(all.grows_cards());
+        let shrunk = CardDisplay {
+            long_names: LongNames::ShrinkText,
+            ..all
+        };
+        assert!(!shrunk.grows_cards());
+    }
+
+    #[test]
+    fn long_names_codes_round_trip() {
+        for mode in LongNames::ALL {
+            assert_eq!(LongNames::from_code(mode.code()), Some(mode));
+        }
+        assert_eq!(LongNames::from_code("cut"), None);
+    }
+
+    #[test]
+    fn name_order_codes_round_trip() {
+        for order in NameOrder::ALL {
+            assert_eq!(NameOrder::from_code(order.code()), Some(order));
+        }
+        assert_eq!(NameOrder::from_code("first_name_first"), None);
+    }
+
+    #[test]
     fn every_warning_is_checked_by_default() {
         let mut settings = Settings::default();
-        assert_eq!(settings.warning_checks(), WarningChecks::default());
+        assert_eq!(settings.warning_checks(20_810), WarningChecks::on(20_810));
         settings
             .warning_kinds
             .set(crate::WarningKind::ParentTooOld, false);
         settings.parent_ages = ParentAges::new(16, 60).unwrap();
-        let checks = settings.warning_checks();
+        let checks = settings.warning_checks(20_810);
         assert!(!checks.kinds.contains(crate::WarningKind::ParentTooOld));
         assert_eq!(checks.ages, settings.parent_ages);
     }

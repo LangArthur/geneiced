@@ -3,7 +3,7 @@
 //! Layout on disk, in the operating system's per-user data directory:
 //!
 //! ```text
-//! library.sqlite              settings and last opened tree
+//! library.sqlite              settings and the trees opened last
 //! trees/<id>/tree.sqlite      one database per tree
 //! trees/<id>/pictures/        pictures copied into the tree
 //! trees/<id>/import/          the imported file and the import report
@@ -16,8 +16,8 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 
 use geneiced_core::{
-    FamilyTree, Language, ParentAges, Person, Settings, ThemePreference, TreeSettings, WarningKind,
-    WarningKinds,
+    FamilyTree, Language, LongNames, NameOrder, ParentAges, Person, Settings, ThemePreference,
+    TreeSettings, WarningKind, WarningKinds,
 };
 use rusqlite::{Connection, OptionalExtension, params};
 use uuid::Uuid;
@@ -42,10 +42,28 @@ const KEY_UNDO_HISTORY_SIZE: &str = "undo_history_size";
 const KEY_PARENT_AGE_YOUNGEST: &str = "parent_age_youngest";
 const KEY_PARENT_AGE_OLDEST: &str = "parent_age_oldest";
 const KEY_CHECK_FOR_UPDATES: &str = "check_for_updates";
+/// Whether a complete card needs exact dates (`true`) or vague ones count.
+const KEY_STRICT_COMPLETION: &str = "strict_completion";
+const KEY_SHOW_MARRIED_NAME: &str = "show_married_name";
+const KEY_SHOW_ALL_FIRST_NAMES: &str = "show_all_first_names";
+/// How every first name fits on a summary card: [`LongNames::code`].
+const KEY_LONG_FIRST_NAMES: &str = "long_first_names";
+/// Which name comes first on a summary card: [`NameOrder::code`].
+const KEY_CARD_NAME_ORDER: &str = "card_name_order";
+/// Whether a person too old to be alive cannot be marked as alive.
+const KEY_HIDE_ALIVE_WHEN_TOO_OLD: &str = "hide_alive_when_too_old";
+/// Whether the navigation bar shows the pages' names (`true`) or only their
+/// icons (`false`).
+const KEY_NAVIGATION_EXPANDED: &str = "navigation_expanded";
 /// The kinds of data warnings turned off, separated by commas: kinds added
 /// by later versions are on.
 const KEY_DISABLED_WARNINGS: &str = "disabled_warnings";
 const KEY_LAST_TREE: &str = "last_tree";
+/// The trees opened most recently, most recent first, separated by commas.
+const KEY_RECENT_TREES: &str = "recent_trees";
+/// How many recently opened trees are remembered: more than are shown, so
+/// that trees removed since leave others to show.
+const RECENT_TREES_KEPT: usize = 20;
 /// The version the user chose not to be told about again.
 const KEY_SKIPPED_VERSION: &str = "skipped_version";
 
@@ -104,6 +122,13 @@ pub enum TreeState {
 pub struct TreeSummary {
     pub id: TreeId,
     pub state: TreeState,
+}
+
+/// A tree opened recently that can still be opened.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecentTree {
+    pub id: TreeId,
+    pub name: String,
 }
 
 /// A tree loaded in memory, with the worker that saves its changes.
@@ -183,24 +208,10 @@ impl Library {
                 }
                 continue;
             };
-            let path = entry.path().join(TREE_FILE);
-            if !path.is_file() {
+            let Some(state) = self.tree_state(&id) else {
                 tracing::warn!(%id, "tree folder without database");
                 continue;
-            }
-            let state =
-                match tree_file::open_read_only(&path).and_then(|c| tree_file::read_name(&c)) {
-                    Ok(name) => TreeState::Available { name },
-                    Err(error) => {
-                        tracing::warn!(%id, %error, "tree cannot be read");
-                        let reason = match error {
-                            StorageError::NewerFormat { .. } => UnavailableReason::NewerFormat,
-                            StorageError::WrongFileType(_) => UnavailableReason::WrongFileType,
-                            _ => UnavailableReason::Unreadable,
-                        };
-                        TreeState::Unavailable { reason }
-                    }
-                };
+            };
             trees.push(TreeSummary { id, state });
         }
         trees.sort_by_cached_key(|summary| {
@@ -211,6 +222,28 @@ impl Library {
             (name, summary.id.clone())
         });
         Ok(trees)
+    }
+
+    /// Whether a tree can be opened, with its name; `None` when it has no
+    /// database file.
+    fn tree_state(&self, id: &TreeId) -> Option<TreeState> {
+        let path = self.tree_dir(id).join(TREE_FILE);
+        if !path.is_file() {
+            return None;
+        }
+        let state = match tree_file::open_read_only(&path).and_then(|c| tree_file::read_name(&c)) {
+            Ok(name) => TreeState::Available { name },
+            Err(error) => {
+                tracing::warn!(%id, %error, "tree cannot be read");
+                let reason = match error {
+                    StorageError::NewerFormat { .. } => UnavailableReason::NewerFormat,
+                    StorageError::WrongFileType(_) => UnavailableReason::WrongFileType,
+                    _ => UnavailableReason::Unreadable,
+                };
+                TreeState::Unavailable { reason }
+            }
+        };
+        Some(state)
     }
 
     /// Creates a tree holding only its root person, and opens it.
@@ -244,7 +277,7 @@ impl Library {
     }
 
     /// Loads a tree, migrating it if needed, and remembers it as the last
-    /// opened tree.
+    /// opened tree, first of the trees opened recently.
     pub fn open_tree(&self, id: &TreeId) -> Result<OpenedTree> {
         let dir = self.tree_dir(id);
         let path = dir.join(TREE_FILE);
@@ -259,7 +292,7 @@ impl Library {
             .map_err(|source| StorageError::io(&pictures_dir, source))?;
         pictures::tidy(&pictures_dir, &tree);
         let autosaver = Autosaver::spawn(connection, path)?;
-        if let Err(error) = self.set_last_tree(Some(id)) {
+        if let Err(error) = self.remember_opened(id) {
             tracing::warn!(%error, "cannot remember the last opened tree");
         }
         tracing::info!(%id, persons = tree.person_count(), "tree opened");
@@ -297,6 +330,45 @@ impl Library {
                 Ok(())
             }
         }
+    }
+
+    /// Records `id` as the last opened tree, first of the trees opened
+    /// recently.
+    fn remember_opened(&self, id: &TreeId) -> Result<()> {
+        let mut connection = self.connect()?;
+        let transaction = connection.transaction()?;
+        let mut recent = recent_ids(get_setting(&transaction, KEY_RECENT_TREES)?.as_deref());
+        recent.retain(|other| other != id);
+        recent.insert(0, id.clone());
+        recent.truncate(RECENT_TREES_KEPT);
+        let recent: Vec<&str> = recent.iter().map(TreeId::as_str).collect();
+        set_setting(&transaction, KEY_LAST_TREE, id.as_str())?;
+        set_setting(&transaction, KEY_RECENT_TREES, &recent.join(","))?;
+        transaction.commit()?;
+        Ok(())
+    }
+
+    /// The trees opened most recently that can still be opened, most
+    /// recent first, with their names: trees removed since or unreadable
+    /// are left out.
+    pub fn recent_trees(&self) -> Result<Vec<RecentTree>> {
+        let connection = self.connect()?;
+        let mut recent = recent_ids(get_setting(&connection, KEY_RECENT_TREES)?.as_deref());
+        // A library written before the list was kept knows its last tree.
+        if recent.is_empty()
+            && let Some(last) = get_setting(&connection, KEY_LAST_TREE)?
+            && let Ok(id) = TreeId::parse(&last)
+        {
+            recent.push(id);
+        }
+        drop(connection);
+        Ok(recent
+            .into_iter()
+            .filter_map(|id| match self.tree_state(&id)? {
+                TreeState::Available { name } => Some(RecentTree { id, name }),
+                TreeState::Unavailable { .. } => None,
+            })
+            .collect())
     }
 
     /// Stored settings. Missing or invalid values fall back to `defaults`.
@@ -346,6 +418,48 @@ impl Library {
                 Err(_) => tracing::warn!(value, "ignoring invalid update check option"),
             }
         }
+        if let Some(value) = get_setting(&connection, KEY_STRICT_COMPLETION)? {
+            match value.parse() {
+                Ok(strict) => settings.strict_completion = strict,
+                Err(_) => tracing::warn!(value, "ignoring invalid strict completion option"),
+            }
+        }
+        if let Some(value) = get_setting(&connection, KEY_SHOW_MARRIED_NAME)? {
+            match value.parse() {
+                Ok(shown) => settings.card_display.married_name = shown,
+                Err(_) => tracing::warn!(value, "ignoring invalid married name option"),
+            }
+        }
+        if let Some(value) = get_setting(&connection, KEY_SHOW_ALL_FIRST_NAMES)? {
+            match value.parse() {
+                Ok(shown) => settings.card_display.all_first_names = shown,
+                Err(_) => tracing::warn!(value, "ignoring invalid first names option"),
+            }
+        }
+        if let Some(code) = get_setting(&connection, KEY_LONG_FIRST_NAMES)? {
+            match LongNames::from_code(&code) {
+                Some(mode) => settings.card_display.long_names = mode,
+                None => tracing::warn!(code, "ignoring unknown long first names option"),
+            }
+        }
+        if let Some(code) = get_setting(&connection, KEY_CARD_NAME_ORDER)? {
+            match NameOrder::from_code(&code) {
+                Some(order) => settings.card_display.name_order = order,
+                None => tracing::warn!(code, "ignoring unknown card name order"),
+            }
+        }
+        if let Some(value) = get_setting(&connection, KEY_HIDE_ALIVE_WHEN_TOO_OLD)? {
+            match value.parse() {
+                Ok(hidden) => settings.card_display.hide_alive_when_too_old = hidden,
+                Err(_) => tracing::warn!(value, "ignoring invalid alive option"),
+            }
+        }
+        if let Some(value) = get_setting(&connection, KEY_NAVIGATION_EXPANDED)? {
+            match value.parse() {
+                Ok(expanded) => settings.navigation_expanded = expanded,
+                Err(_) => tracing::warn!(value, "ignoring invalid navigation bar option"),
+            }
+        }
         if let Some(value) = get_setting(&connection, KEY_DISABLED_WARNINGS)? {
             settings.warning_kinds = WarningKinds::ALL;
             for code in value
@@ -392,6 +506,41 @@ impl Library {
             KEY_CHECK_FOR_UPDATES,
             &settings.check_for_updates.to_string(),
         )?;
+        set_setting(
+            &transaction,
+            KEY_STRICT_COMPLETION,
+            &settings.strict_completion.to_string(),
+        )?;
+        set_setting(
+            &transaction,
+            KEY_SHOW_MARRIED_NAME,
+            &settings.card_display.married_name.to_string(),
+        )?;
+        set_setting(
+            &transaction,
+            KEY_SHOW_ALL_FIRST_NAMES,
+            &settings.card_display.all_first_names.to_string(),
+        )?;
+        set_setting(
+            &transaction,
+            KEY_LONG_FIRST_NAMES,
+            settings.card_display.long_names.code(),
+        )?;
+        set_setting(
+            &transaction,
+            KEY_CARD_NAME_ORDER,
+            settings.card_display.name_order.code(),
+        )?;
+        set_setting(
+            &transaction,
+            KEY_HIDE_ALIVE_WHEN_TOO_OLD,
+            &settings.card_display.hide_alive_when_too_old.to_string(),
+        )?;
+        set_setting(
+            &transaction,
+            KEY_NAVIGATION_EXPANDED,
+            &settings.navigation_expanded.to_string(),
+        )?;
         let disabled: Vec<&str> = settings
             .warning_kinds
             .disabled()
@@ -430,6 +579,22 @@ fn user_data_dir(var: impl Fn(&str) -> Option<std::ffi::OsString>) -> Option<Pat
                 .map(|home| home.join(".local").join("share"))
         })
     }
+}
+
+/// The trees of the recently opened list, invalid entries left out.
+fn recent_ids(value: Option<&str>) -> Vec<TreeId> {
+    value
+        .into_iter()
+        .flat_map(|value| value.split(','))
+        .filter(|id| !id.is_empty())
+        .filter_map(|id| match TreeId::parse(id) {
+            Ok(id) => Some(id),
+            Err(error) => {
+                tracing::warn!(%error, "ignoring an invalid recently opened tree");
+                None
+            }
+        })
+        .collect()
 }
 
 fn get_setting(connection: &Connection, key: &str) -> Result<Option<String>> {

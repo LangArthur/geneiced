@@ -14,9 +14,9 @@ use geneiced_core::generator::{GeneratorConfig, generate};
 use geneiced_core::merge::{plan_mark_distinct, plan_merge};
 use geneiced_core::{
     Ceremony, Change, Date, Document, Event, EventKind, EventPlace, EventRef, EventTypeId, Family,
-    FamilyTree, History, KindInput, Language, Operation, ParentAges, ParentSlot, Participants,
-    Person, PersonDraft, PersonId, Place, PlaceInput, Settings, Sex, ThemePreference, TreeSettings,
-    WarningKind, WarningKinds,
+    FamilyTree, History, KindInput, Language, LongNames, NameOrder, Operation, ParentAges,
+    ParentSlot, Participants, Person, PersonDraft, PersonId, Place, PlaceInput, Settings, Sex,
+    ThemePreference, TreeSettings, WarningKind, WarningKinds,
 };
 use geneiced_storage::{Library, StorageError, TreeState, UnavailableReason, pictures};
 
@@ -46,6 +46,8 @@ fn assert_same_tree(a: &FamilyTree, b: &FamilyTree) {
     assert_eq!(a.event_types, b.event_types);
     assert_eq!(a.distinct_pairs, b.distinct_pairs);
     assert_eq!(a.import_warnings, b.import_warnings);
+    assert_eq!(a.notes, b.notes);
+    assert_eq!(a.tags, b.tags);
 }
 
 /// The operations giving `child`, who has no family yet, a new family with
@@ -103,6 +105,7 @@ fn a_created_tree_reopens_identically() {
         sex: Sex::Female,
         professions: vec!["Weaver".into(), " Miller ".into()],
         noble_title: Some("Comtesse de Brumeval".into()),
+        alive: true,
         ..Person::new(PersonId::from_raw(0))
     };
     let opened = library.create_tree(" Valbrume family ", root).unwrap();
@@ -110,7 +113,8 @@ fn a_created_tree_reopens_identically() {
     let root = opened.tree.person(opened.tree.root()).unwrap().clone();
     assert_eq!(root.first_names, ["Zéphyrine", "Aube"]);
     assert_eq!(root.title(), Some("Comtesse de Brumeval"));
-    assert_eq!(root.professions, ["Weaver", "Miller"]);
+    assert!(root.alive);
+    assert_eq!(root.professions, ["weaver", "miller"]);
     assert!(opened.pictures_dir.is_dir());
     let id = opened.id.clone();
     let tree = opened.tree.clone();
@@ -470,8 +474,15 @@ fn settings_round_trip_and_default() {
     assert_eq!(library.load_settings(defaults).unwrap(), settings);
 
     settings.theme = None;
-    settings.parent_ages = ParentAges::new(14, 70).unwrap();
+    settings.parent_ages = ParentAges::new(0, 150).unwrap();
     settings.check_for_updates = false;
+    settings.strict_completion = true;
+    settings.card_display.married_name = false;
+    settings.card_display.all_first_names = true;
+    settings.card_display.long_names = LongNames::ShrinkText;
+    settings.card_display.name_order = NameOrder::FirstNamesFirst;
+    settings.card_display.hide_alive_when_too_old = false;
+    settings.navigation_expanded = false;
     settings
         .warning_kinds
         .set(WarningKind::EventAfterDeath, false);
@@ -481,6 +492,13 @@ fn settings_round_trip_and_default() {
     assert_eq!(loaded.theme, None);
     assert_eq!(loaded.parent_ages, settings.parent_ages);
     assert!(!loaded.check_for_updates);
+    assert!(loaded.strict_completion);
+    assert!(!loaded.card_display.married_name);
+    assert!(loaded.card_display.all_first_names);
+    assert_eq!(loaded.card_display.long_names, LongNames::ShrinkText);
+    assert_eq!(loaded.card_display.name_order, NameOrder::FirstNamesFirst);
+    assert!(!loaded.card_display.hide_alive_when_too_old);
+    assert!(!loaded.navigation_expanded);
     assert_eq!(
         loaded.warning_kinds.disabled().collect::<Vec<_>>(),
         [WarningKind::EventAfterDeath, WarningKind::ParentTooOld]
@@ -936,4 +954,146 @@ fn a_failed_import_leaves_nothing_behind() {
     if trees_dir.is_dir() {
         assert_eq!(std::fs::read_dir(trees_dir).unwrap().count(), 0);
     }
+}
+
+fn create(library: &Library, name: &str) -> geneiced_storage::TreeId {
+    let opened = library
+        .create_tree(
+            name,
+            person(PersonId::from_raw(0), "Ilda", "Corbel", Sex::Female),
+        )
+        .unwrap();
+    opened.id.clone()
+}
+
+fn recent_names(library: &Library) -> Vec<String> {
+    library
+        .recent_trees()
+        .unwrap()
+        .into_iter()
+        .map(|tree| tree.name)
+        .collect()
+}
+
+#[test]
+fn recently_opened_trees_come_first() {
+    let dir = tempfile::tempdir().unwrap();
+    let library = library(dir.path());
+    assert!(library.recent_trees().unwrap().is_empty());
+    let first = create(&library, "First");
+    let second = create(&library, "Second");
+    create(&library, "Third");
+    assert_eq!(recent_names(&library), ["Third", "Second", "First"]);
+
+    drop(library.open_tree(&first).unwrap());
+    assert_eq!(recent_names(&library), ["First", "Third", "Second"]);
+    assert_eq!(library.last_tree().unwrap(), Some(first));
+
+    // A tree removed since is left out.
+    std::fs::remove_dir_all(library.root().join("trees").join(second.as_str())).unwrap();
+    assert_eq!(recent_names(&library), ["First", "Third"]);
+}
+
+#[test]
+fn only_the_latest_recent_trees_are_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    let library = library(dir.path());
+    for number in 0..22 {
+        create(&library, &format!("Tree {number}"));
+    }
+    let names = recent_names(&library);
+    assert_eq!(names.len(), 20);
+    assert_eq!(names.first().map(String::as_str), Some("Tree 21"));
+    assert_eq!(names.last().map(String::as_str), Some("Tree 2"));
+}
+
+#[test]
+fn a_library_without_the_list_offers_its_last_tree() {
+    let dir = tempfile::tempdir().unwrap();
+    let library = library(dir.path());
+    create(&library, "Kept");
+    // As written by a version that did not keep the list.
+    let connection = rusqlite::Connection::open(library.root().join("library.sqlite")).unwrap();
+    connection
+        .execute("DELETE FROM setting WHERE key = 'recent_trees'", [])
+        .unwrap();
+    drop(connection);
+    assert_eq!(recent_names(&library), ["Kept"]);
+}
+
+#[test]
+fn a_copy_holds_the_tree_its_pictures_and_its_import_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    let library = library(dir.path());
+    let mut opened = library
+        .create_tree(
+            "Corbel",
+            person(PersonId::from_raw(0), "Ilda", "Corbel", Sex::Female),
+        )
+        .unwrap();
+    let source = dir.path().join("portrait.png");
+    std::fs::write(&source, image_bytes(image::ImageFormat::Png)).unwrap();
+    let picture = pictures::import_picture(&opened.pictures_dir, &source).unwrap();
+    let root = opened.tree.person(opened.tree.root()).unwrap().clone();
+    let batch = vec![Operation::UpdatePerson {
+        old: root.clone(),
+        new: Person {
+            picture: Some(picture.clone()),
+            ..root
+        },
+    }];
+    opened.tree.apply_all(&batch).unwrap();
+    block_on(opened.autosaver.persist(batch)).unwrap();
+    block_on(opened.autosaver.flush()).unwrap();
+    let import_dir = library
+        .root()
+        .join("trees")
+        .join(opened.id.as_str())
+        .join("import");
+    std::fs::create_dir_all(&import_dir).unwrap();
+    std::fs::write(import_dir.join("import-report.txt"), "a report").unwrap();
+
+    // Copied while the tree is open, its writer running.
+    let copy = library.copy_tree(&opened.id, " Corbel (copy) ").unwrap();
+    assert_ne!(copy, opened.id);
+    let copy_dir = library.root().join("trees").join(copy.as_str());
+    assert_eq!(
+        std::fs::read_to_string(copy_dir.join("import").join("import-report.txt")).unwrap(),
+        "a report"
+    );
+    let copied = library.open_tree(&copy).unwrap();
+    assert_eq!(copied.tree.name(), "Corbel (copy)");
+    let copied_root = copied.tree.person(copied.tree.root()).unwrap();
+    assert_eq!(copied_root.picture.as_ref(), Some(&picture));
+    assert!(pictures::picture_path(&copied.pictures_dir, &picture).is_file());
+    assert!(pictures::thumbnail_path(&copied.pictures_dir, &picture).is_file());
+    let mut expected = opened.tree.clone();
+    expected
+        .apply_all(&[Operation::RenameTree {
+            old: "Corbel".into(),
+            new: "Corbel (copy)".into(),
+        }])
+        .unwrap();
+    assert_same_tree(&copied.tree, &expected);
+    drop(copied);
+
+    // The original is unchanged, and both trees are listed.
+    let original = opened.id.clone();
+    drop(opened);
+    assert_eq!(library.open_tree(&original).unwrap().tree.name(), "Corbel");
+    assert_eq!(library.trees().unwrap().len(), 2);
+}
+
+#[test]
+fn copying_a_missing_tree_leaves_nothing_behind() {
+    let dir = tempfile::tempdir().unwrap();
+    let library = library(dir.path());
+    let id = create(&library, "Gone");
+    std::fs::remove_dir_all(library.root().join("trees").join(id.as_str())).unwrap();
+    assert!(matches!(
+        library.copy_tree(&id, "Copy"),
+        Err(StorageError::TreeNotFound(_))
+    ));
+    let trees_dir = library.root().join("trees");
+    assert_eq!(std::fs::read_dir(trees_dir).unwrap().count(), 0);
 }

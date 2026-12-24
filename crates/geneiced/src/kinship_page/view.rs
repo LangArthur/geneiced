@@ -7,11 +7,13 @@ use geneiced_i18n::{Localizer, msg};
 use geneiced_layout::ChainLayout;
 use iced::widget::canvas::{Frame, Geometry, Path, Program, Stroke};
 use iced::widget::{
-    Column, button, canvas, column, container, pin, row, scrollable, space, stack, text, text_input,
+    Column, Text, button, canvas, column, container, pin, row, scrollable, space, stack, text,
+    text_input,
 };
-use iced::{Element, Length, Point, Rectangle, Renderer, Theme, mouse};
+use iced::{Alignment, Element, Length, Pixels, Point, Rectangle, Renderer, Theme, mouse};
 
 use super::{CardLabel, KinshipView, Message, Side, chain_config, metrics, peak, valley};
+use crate::drop_down::drop_down;
 use crate::person_search;
 use crate::selectable::selectable;
 use crate::theme;
@@ -19,9 +21,15 @@ use crate::tree_page::labels::BOLD;
 
 pub const FIRST_INPUT: &str = "kinship-first";
 pub const SECOND_INPUT: &str = "kinship-second";
+/// The chain diagram.
+pub const DIAGRAM: &str = "kinship-diagram";
 const PAGE_MAX_WIDTH: f32 = 1100.0;
+/// Size of the dates under the field of a person.
+const YEARS_SIZE: f32 = 12.0;
 const LINE_WIDTH: f32 = 2.0;
 
+/// The title on the left, then the persons, the result and the chain
+/// centred under it.
 pub fn view<'a>(
     page: &'a KinshipView,
     tree: &'a FamilyTree,
@@ -32,7 +40,7 @@ pub fn view<'a>(
         container(
             button(text(l.text(msg::KINSHIP_SWAP)).size(14))
                 .padding([6, 12])
-                .style(button::secondary)
+                .style(theme::secondary)
                 .on_press(Message::Swap)
         )
         .padding(iced::Padding {
@@ -42,14 +50,17 @@ pub fn view<'a>(
         picker(page, Side::Second, tree, l),
     ]
     .spacing(16);
-    let content = column![
+    let content = column![pickers, result(page, tree, l)]
+        .spacing(24)
+        .max_width(PAGE_MAX_WIDTH)
+        .align_x(Alignment::Center);
+    let body = column![
         text(l.text(msg::NAV_RELATIONSHIP)).size(28),
-        pickers,
-        result(page, tree, l),
+        container(content).center_x(Length::Fill),
     ]
-    .spacing(24)
-    .max_width(PAGE_MAX_WIDTH);
-    scrollable(container(content).padding(32).width(Length::Fill))
+    .spacing(24);
+    scrollable(container(body).padding(32).width(Length::Fill))
+        .style(theme::scrolling)
         .width(Length::Fill)
         .height(Length::Fill)
         .into()
@@ -74,20 +85,28 @@ fn picker<'a>(
         .on_submit(Message::Submit(side))
         .padding([6, 10])
         .width(Length::Fixed(person_search::RESULTS_WIDTH));
-    let mut picker = column![text(label).size(13).style(theme::muted), input].spacing(4);
-    if search.open {
-        picker = picker.push(person_search::results(search, tree, l, move |person| {
-            Message::Choose(side, person)
-        }));
-    } else if let Some(label) = page
-        .person(side)
-        .and_then(|person| page.labels.get(&person))
-    {
-        picker = picker.push(text(label.years.clone()).size(12).style(theme::muted));
-    } else if let Some(person) = page.person(side) {
-        picker = picker.push(text(years(tree, person, l)).size(12).style(theme::muted));
-    }
-    picker.into()
+    let results = search.open.then(|| {
+        person_search::results(search, tree, l, move |person| Message::Choose(side, person))
+    });
+    let dates = page.person(side).map(|person| {
+        page.labels
+            .get(&person)
+            .map_or_else(|| years(tree, person, l), |label| label.years.clone())
+    });
+    // A line of dates, empty until a person is chosen.
+    let line = text::LineHeight::default().to_absolute(Pixels(YEARS_SIZE));
+    column![
+        text(label).size(13).style(theme::muted),
+        drop_down(input, results),
+        container(
+            text(dates.unwrap_or_default())
+                .size(YEARS_SIZE)
+                .style(theme::muted)
+        )
+        .height(Length::Fixed(line.0)),
+    ]
+    .spacing(4)
+    .into()
 }
 
 fn years(tree: &FamilyTree, person: PersonId, l: &Localizer) -> String {
@@ -104,6 +123,11 @@ fn years(tree: &FamilyTree, person: PersonId, l: &Localizer) -> String {
             ("death", year(EventKind::Death).into()),
         ],
     )
+}
+
+/// A text of the result, centred in its width.
+fn centred<'a>(content: String) -> Text<'a> {
+    text(content).width(Length::Fill).align_x(Alignment::Center)
 }
 
 fn name(tree: &FamilyTree, person: PersonId, l: &Localizer) -> String {
@@ -140,7 +164,11 @@ fn result<'a>(
 ) -> Element<'a, Message> {
     let (Some(first), Some(second), Some(kinship)) = (page.first, page.second, &page.kinship)
     else {
-        return card(text(l.text(msg::KINSHIP_CHOOSE)).style(theme::muted).into());
+        return card(
+            centred(l.text(msg::KINSHIP_CHOOSE))
+                .style(theme::muted)
+                .into(),
+        );
     };
     let (first_name, second_name) = (name(tree, first, l), name(tree, second, l));
     let statements = |tie: &Tie| -> Column<'a, Message> {
@@ -153,7 +181,8 @@ fn result<'a>(
             ))
             .size(18)
             .font(BOLD)
-            .width(Length::Fill),
+            .width(Length::Fill)
+            .align_x(Alignment::Center),
             selectable(l.relation_sentence(
                 &second_name,
                 &first_name,
@@ -161,16 +190,17 @@ fn result<'a>(
                 sex(tree, first)
             ))
             .size(14)
-            .width(Length::Fill),
+            .width(Length::Fill)
+            .align_x(Alignment::Center),
         ]
         .spacing(4)
     };
     let mut content = match kinship {
-        Kinship::SamePerson => column![text(l.text(msg::KINSHIP_SAME_PERSON)).size(18)],
+        Kinship::SamePerson => column![centred(l.text(msg::KINSHIP_SAME_PERSON)).size(18)],
         Kinship::Blood { ties, omitted } => {
             let mut content = column![].spacing(12);
             if ties.len() > 1 {
-                content = content.push(text(l.format(
+                content = content.push(centred(l.format(
                     msg::KINSHIP_TIES,
                     &[("count", (ties.len() + omitted).into())],
                 )));
@@ -178,7 +208,7 @@ fn result<'a>(
             }
             if *omitted > 0 {
                 content = content.push(
-                    text(l.format(msg::KINSHIP_OMITTED, &[("count", (*omitted).into())]))
+                    centred(l.format(msg::KINSHIP_OMITTED, &[("count", (*omitted).into())]))
                         .size(13)
                         .style(theme::muted),
                 );
@@ -194,14 +224,15 @@ fn result<'a>(
                         ))
                         .size(14)
                         .style(theme::muted)
-                        .width(Length::Fill),
+                        .width(Length::Fill)
+                        .align_x(Alignment::Center),
                     );
                 }
             }
             content
         }
         Kinship::Affinity(tie) => statements(tie).push(
-            text(l.text(msg::KINSHIP_NO_BLOOD))
+            centred(l.text(msg::KINSHIP_NO_BLOOD))
                 .size(14)
                 .style(theme::muted),
         ),
@@ -223,6 +254,7 @@ fn result<'a>(
                 .size(18)
                 .font(BOLD)
                 .width(Length::Fill)
+                .align_x(Alignment::Center)
             ]
             .spacing(4);
             if let Some(ChainNode::Person(descendant)) = chain.as_ref().and_then(valley) {
@@ -233,7 +265,8 @@ fn result<'a>(
                     ))
                     .size(14)
                     .style(theme::muted)
-                    .width(Length::Fill),
+                    .width(Length::Fill)
+                    .align_x(Alignment::Center),
                 );
             }
             content
@@ -243,7 +276,7 @@ fn result<'a>(
     if let (Some(chain), Some(layout)) = (page.chain(), &page.layout) {
         content = content.push(
             column![
-                text(l.text(msg::KINSHIP_CHAIN_HELP))
+                centred(l.text(msg::KINSHIP_CHAIN_HELP))
                     .size(13)
                     .style(theme::muted),
                 diagram(page, chain, layout, tree, (first, second)),
@@ -254,7 +287,8 @@ fn result<'a>(
     card(content.into())
 }
 
-/// The ties between two blood relatives, the chosen one highlighted.
+/// The ties between two blood relatives, the chosen one highlighted, their
+/// texts centred.
 fn tie_list<'a>(
     page: &'a KinshipView,
     ties: &[Tie],
@@ -266,11 +300,11 @@ fn tie_list<'a>(
         .enumerate()
         .fold(Column::new().spacing(2), |list, (index, tie)| {
             let mut entry =
-                column![text(capitalized(&l.relation(tie.relation, second_sex))).size(14)];
+                column![centred(capitalized(&l.relation(tie.relation, second_sex))).size(14)];
             if let Some(node) = peak(&tie.chain) {
                 let (count, names) = node_names(tree, node, l);
                 entry = entry.push(
-                    text(l.format(
+                    centred(l.format(
                         msg::KINSHIP_COMMON_ANCESTORS,
                         &[("count", count.into()), ("names", names.into())],
                     ))
@@ -304,8 +338,8 @@ fn card<'a>(content: Element<'a, Message>) -> Element<'a, Message> {
         .into()
 }
 
-/// The chain as cards linked by lines, older generations above; it scrolls
-/// sideways when wider than the page.
+/// The chain as cards linked by lines, older generations above, centred in
+/// the result; it scrolls sideways when wider than the page.
 fn diagram<'a>(
     page: &'a KinshipView,
     chain: &'a Chain,
@@ -340,13 +374,17 @@ fn diagram<'a>(
             );
         }
     }
-    let diagram = stack(layers).width(width).height(height);
-    scrollable(container(diagram).padding([4, 0]))
+    let diagram = container(stack(layers).width(width).height(height))
+        .padding([4, 0])
+        .id(DIAGRAM);
+    // As wide as the diagram, at most the width of the result.
+    let scrolled = scrollable(diagram)
+        .style(theme::scrolling)
         .direction(scrollable::Direction::Horizontal(
             scrollable::Scrollbar::default(),
         ))
-        .width(Length::Fill)
-        .into()
+        .width(Length::Shrink);
+    container(scrolled).center_x(Length::Fill).into()
 }
 
 fn person_card<'a>(

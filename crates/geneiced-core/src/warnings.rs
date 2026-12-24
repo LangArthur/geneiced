@@ -2,12 +2,15 @@
 //!
 //! The checks are:
 //! - death before birth;
+//! - a person marked as alive but older than [`OLDEST_ALIVE`];
 //! - an event dated before birth, or more than a month after death (a
 //!   burial or a will may follow the death closely);
 //! - a parent born after their child;
 //! - a parent younger or older than [`ParentAges`] at the birth of their
 //!   child;
-//! - a parent who died more than a year before the birth of their child.
+//! - a parent who died more than a year before the birth of their child;
+//! - an event entered more than once: each copy is flagged (see
+//!   [`Event::is_duplicate_of`]).
 //!
 //! The checks between a parent and a child flag both of them. Each kind of
 //! check can be turned off in the settings ([`WarningChecks`]); the import
@@ -20,7 +23,6 @@
 //! likely wrong) is flagged.
 
 use std::collections::HashSet;
-use std::ops::RangeInclusive;
 
 use crate::date::{Date, Qualifier, add_months, add_years};
 use crate::event::{Event, EventKind};
@@ -33,11 +35,15 @@ use crate::tree::FamilyTree;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Warning {
     DeathBeforeBirth,
+    /// The person is marked as alive but older than [`OLDEST_ALIVE`].
+    AliveTooOld,
     /// The event is dated before the person's birth.
     EventBeforeBirth(EventId),
     /// The event is dated more than [`MONTHS_AFTER_DEATH`] months after the
     /// person's death.
     EventAfterDeath(EventId),
+    /// The event is one of several copies of the same event.
+    DuplicateEvent(EventId),
     /// The person was born after their child.
     BornAfterChild(PersonId),
     /// The person's parent was born after them.
@@ -86,18 +92,24 @@ pub enum WarningKind {
     ParentTooOld,
     /// A parent dead more than a year before a birth.
     ParentDiedBeforeBirth,
+    /// An event entered more than once.
+    DuplicateEvent,
+    /// A person marked as alive but older than [`OLDEST_ALIVE`].
+    AliveTooOld,
 }
 
 impl WarningKind {
     /// Every kind, in the order of the settings page.
-    pub const ALL: [WarningKind; 7] = [
+    pub const ALL: [WarningKind; 9] = [
         WarningKind::DeathBeforeBirth,
+        WarningKind::AliveTooOld,
         WarningKind::EventBeforeBirth,
         WarningKind::EventAfterDeath,
         WarningKind::ParentBornAfterChild,
         WarningKind::ParentTooYoung,
         WarningKind::ParentTooOld,
         WarningKind::ParentDiedBeforeBirth,
+        WarningKind::DuplicateEvent,
     ];
 
     /// The name of the kind in the saved settings.
@@ -110,6 +122,8 @@ impl WarningKind {
             WarningKind::ParentTooYoung => "parent_too_young",
             WarningKind::ParentTooOld => "parent_too_old",
             WarningKind::ParentDiedBeforeBirth => "parent_died_before_birth",
+            WarningKind::DuplicateEvent => "duplicate_event",
+            WarningKind::AliveTooOld => "alive_too_old",
         }
     }
 
@@ -117,8 +131,8 @@ impl WarningKind {
         Self::ALL.into_iter().find(|kind| kind.code() == code)
     }
 
-    fn bit(self) -> u8 {
-        1 << (self as u8)
+    fn bit(self) -> u16 {
+        1 << (self as u16)
     }
 }
 
@@ -128,8 +142,10 @@ impl Warning {
     pub fn kind(self) -> Option<WarningKind> {
         Some(match self {
             Warning::DeathBeforeBirth => WarningKind::DeathBeforeBirth,
+            Warning::AliveTooOld => WarningKind::AliveTooOld,
             Warning::EventBeforeBirth(_) => WarningKind::EventBeforeBirth,
             Warning::EventAfterDeath(_) => WarningKind::EventAfterDeath,
+            Warning::DuplicateEvent(_) => WarningKind::DuplicateEvent,
             Warning::BornAfterChild(_) | Warning::ParentBornAfter(_) => {
                 WarningKind::ParentBornAfterChild
             }
@@ -149,7 +165,7 @@ impl Warning {
 
 /// The kinds of data warnings turned on: all of them by default.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct WarningKinds(u8);
+pub struct WarningKinds(u16);
 
 impl WarningKinds {
     pub const ALL: Self = Self((1 << WarningKind::ALL.len()) - 1);
@@ -182,17 +198,33 @@ impl Default for WarningKinds {
     }
 }
 
-/// What the data warnings check: the kinds turned on, and the ages a parent
-/// is expected to have at a birth.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+/// What the data warnings check: the kinds turned on, the ages a parent is
+/// expected to have at a birth, and the day it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct WarningChecks {
     pub kinds: WarningKinds,
     pub ages: ParentAges,
+    /// The day number that gives the age of the persons alive.
+    pub today: i64,
+}
+
+impl WarningChecks {
+    /// Every kind, with the default ages, on `today`.
+    pub fn on(today: i64) -> Self {
+        Self {
+            kinds: WarningKinds::default(),
+            ages: ParentAges::default(),
+            today,
+        }
+    }
 }
 
 /// How long after a death the person's events are expected (a burial, a
 /// will...) and not flagged, in months.
 pub const MONTHS_AFTER_DEATH: u32 = 1;
+
+/// The oldest age a person is expected to be alive at, in years.
+pub const OLDEST_ALIVE: u32 = 120;
 
 /// The ages a parent is expected to have at the birth of their child: a
 /// parent certainly younger than [`youngest`](Self::youngest) or older than
@@ -204,16 +236,9 @@ pub struct ParentAges {
 }
 
 impl ParentAges {
-    pub const YOUNGEST_RANGE: RangeInclusive<u32> = 1..=40;
-    pub const OLDEST_RANGE: RangeInclusive<u32> = 20..=120;
-
-    /// The ages, or `None` when one of them is outside its range or when the
-    /// youngest is not below the oldest.
+    /// The ages, or `None` when the youngest is not below the oldest.
     pub fn new(youngest: u32, oldest: u32) -> Option<Self> {
-        (Self::YOUNGEST_RANGE.contains(&youngest)
-            && Self::OLDEST_RANGE.contains(&oldest)
-            && youngest < oldest)
-            .then_some(Self { youngest, oldest })
+        (youngest < oldest).then_some(Self { youngest, oldest })
     }
 
     pub fn youngest(self) -> u32 {
@@ -228,8 +253,8 @@ impl ParentAges {
 impl Default for ParentAges {
     fn default() -> Self {
         Self {
-            youngest: 10,
-            oldest: 80,
+            youngest: 14,
+            oldest: 75,
         }
     }
 }
@@ -273,6 +298,15 @@ fn older_than(birth: &Date, later: &Date, age: u32) -> bool {
         (Some((_, Some(born))), Some((Some(start), _))) => {
             start >= add_years(born, age.saturating_add(1))
         }
+        _ => false,
+    }
+}
+
+/// Whether a person born on `birth` is certainly older than [`OLDEST_ALIVE`]
+/// on `today`, a day number.
+pub fn too_old_to_be_alive(birth: &Date, today: i64) -> bool {
+    match period(birth) {
+        Some((_, Some(born))) => today >= add_years(born, OLDEST_ALIVE + 1),
         _ => false,
     }
 }
@@ -334,14 +368,27 @@ fn parent_problems(
     problems
 }
 
+/// How many times the event `id` is entered, itself included: 1 for an
+/// event without copies or missing from `tree`.
+pub fn copies_of(tree: &FamilyTree, id: EventId) -> usize {
+    tree.event(id).map_or(1, |event| {
+        let others = tree
+            .events_of(event.participants.first())
+            .into_iter()
+            .filter(|other| other.is_duplicate_of(event))
+            .count();
+        others + 1
+    })
+}
+
 /// The warnings of a person, in a stable order: those of the kinds `checks`
 /// turns on, then the import warnings.
 pub fn warnings_of(tree: &FamilyTree, person: PersonId, checks: WarningChecks) -> Vec<Warning> {
     let ages = checks.ages;
     let mut warnings = Vec::new();
-    if tree.person(person).is_none() {
+    let Some(record) = tree.person(person) else {
         return warnings;
-    }
+    };
     let birth = tree.unique_event(person, EventKind::Birth);
     let death = tree.unique_event(person, EventKind::Death);
     if let (Some(birth), Some(death)) = (birth, death)
@@ -349,10 +396,17 @@ pub fn warnings_of(tree: &FamilyTree, person: PersonId, checks: WarningChecks) -
     {
         warnings.push(Warning::DeathBeforeBirth);
     }
+    if record.alive && birth.is_some_and(|birth| too_old_to_be_alive(&birth.date, checks.today)) {
+        warnings.push(Warning::AliveTooOld);
+    }
     let own = |event: &Event| {
         Some(event.id) == birth.map(|e| e.id) || Some(event.id) == death.map(|e| e.id)
     };
-    for event in tree.events_of(person) {
+    let events = tree.events_of(person);
+    for event in &events {
+        if events.iter().any(|other| other.is_duplicate_of(event)) {
+            warnings.push(Warning::DuplicateEvent(event.id));
+        }
         if own(event) {
             continue;
         }
@@ -422,7 +476,7 @@ pub fn warnings_of(tree: &FamilyTree, person: PersonId, checks: WarningChecks) -
 
 /// The persons of a tree that have warnings, kept up to date as the tree
 /// changes.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct WarningIndex {
     flagged: HashSet<PersonId>,
     checks: WarningChecks,
@@ -443,8 +497,8 @@ impl WarningIndex {
         self.checks
     }
 
-    /// Checks every person again with other kinds turned on or other parent
-    /// ages.
+    /// Checks every person again with other kinds turned on, other parent
+    /// ages or on another day.
     pub fn set_checks(&mut self, tree: &FamilyTree, checks: WarningChecks) {
         if checks != self.checks {
             *self = Self::new(tree, checks);
@@ -504,6 +558,8 @@ mod tests {
     use crate::person::Person;
     use crate::relationship::ParentSlot;
 
+    const TODAY: i64 = 20_810;
+
     fn id(raw: i64) -> PersonId {
         PersonId::from_raw(raw)
     }
@@ -551,13 +607,13 @@ mod tests {
         let operations = [birth, death, baptism.clone(), father_birth]
             .map(Operation::InsertEvent)
             .to_vec();
-        let mut index = WarningIndex::new(&tree, WarningChecks::default());
+        let mut index = WarningIndex::new(&tree, WarningChecks::on(TODAY));
         assert!(index.is_empty());
         tree.apply_all(&operations).unwrap();
         index.apply(&tree, &operations);
 
         assert_eq!(
-            warnings_of(&tree, id(1), WarningChecks::default()),
+            warnings_of(&tree, id(1), WarningChecks::on(TODAY)),
             [
                 Warning::DeathBeforeBirth,
                 Warning::EventBeforeBirth(baptism.id),
@@ -565,7 +621,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            warnings_of(&tree, id(2), WarningChecks::default()),
+            warnings_of(&tree, id(2), WarningChecks::on(TODAY)),
             [Warning::BornAfterChild(id(1))]
         );
         assert!(index.has_warnings(id(1)));
@@ -583,9 +639,9 @@ mod tests {
             Operation::InsertEvent(marriage.clone()),
         ];
         tree.apply_all(&insert).unwrap();
-        let mut index = WarningIndex::new(&tree, WarningChecks::default());
+        let mut index = WarningIndex::new(&tree, WarningChecks::on(TODAY));
         assert_eq!(
-            warnings_of(&tree, id(2), WarningChecks::default()),
+            warnings_of(&tree, id(2), WarningChecks::on(TODAY)),
             [Warning::EventAfterDeath(marriage.id)]
         );
         assert!(index.has_warnings(id(2)));
@@ -603,6 +659,40 @@ mod tests {
         assert!(!index.has_warnings(id(2)));
     }
 
+    #[test]
+    fn each_copy_of_an_event_is_flagged_until_one_goes() {
+        let mut tree = tree();
+        let first = event(&mut tree, EventKind::Baptism, 2, "1850-03-14");
+        let copy = event(&mut tree, EventKind::Baptism, 2, "1850-03-14");
+        let other_date = event(&mut tree, EventKind::Baptism, 2, "1851");
+        let insert = vec![
+            Operation::InsertEvent(first.clone()),
+            Operation::InsertEvent(copy.clone()),
+            Operation::InsertEvent(other_date),
+        ];
+        tree.apply_all(&insert).unwrap();
+        let mut index = WarningIndex::new(&tree, WarningChecks::on(TODAY));
+        assert_eq!(
+            warnings_of(&tree, id(2), WarningChecks::on(TODAY)),
+            [
+                Warning::DuplicateEvent(first.id),
+                Warning::DuplicateEvent(copy.id)
+            ]
+        );
+        assert!(index.has_warnings(id(2)));
+        assert_eq!(copies_of(&tree, first.id), 2);
+        assert_eq!(copies_of(&tree, EventId::from_raw(99)), 1);
+        let mut off = WarningChecks::on(TODAY);
+        off.kinds.set(WarningKind::DuplicateEvent, false);
+        assert!(warnings_of(&tree, id(2), off).is_empty());
+
+        let remove = vec![Operation::RemoveEvent(copy)];
+        tree.apply_all(&remove).unwrap();
+        index.apply(&tree, &remove);
+        assert!(!index.has_warnings(id(2)));
+        assert_eq!(copies_of(&tree, first.id), 1);
+    }
+
     /// Whether an event of 2 on `when` is flagged as after their death on
     /// `death`.
     fn after_death(death: &str, when: &str) -> bool {
@@ -611,7 +701,7 @@ mod tests {
         let later = event(&mut tree, EventKind::Baptism, 2, when);
         let operations = [death, later.clone()].map(Operation::InsertEvent).to_vec();
         tree.apply_all(&operations).unwrap();
-        let warnings = warnings_of(&tree, id(2), WarningChecks::default());
+        let warnings = warnings_of(&tree, id(2), WarningChecks::on(TODAY));
         assert!(warnings.len() <= 1, "{warnings:?}");
         warnings == [Warning::EventAfterDeath(later.id)]
     }
@@ -657,7 +747,7 @@ mod tests {
         tree.apply_all(&operations).unwrap();
         let checks = WarningChecks {
             ages,
-            ..WarningChecks::default()
+            ..WarningChecks::on(TODAY)
         };
         (
             warnings_of(&tree, id(1), checks),
@@ -670,27 +760,27 @@ mod tests {
         let ages = ParentAges::default();
         let young = Warning::ParentTooYoung {
             parent: id(2),
-            youngest: 10,
+            youngest: 14,
         };
         let young_parent = Warning::TooYoungAtBirthOf {
             child: id(1),
-            youngest: 10,
+            youngest: 14,
         };
-        // Nine years and a day short of ten, then exactly ten.
+        // A day short of fourteen, then exactly fourteen.
         assert_eq!(
-            parent_and_child("1800-03-10", "", "1810-03-09", ages),
+            parent_and_child("1800-03-10", "", "1814-03-09", ages),
             (vec![young], vec![young_parent])
         );
         assert_eq!(
-            parent_and_child("1800-03-10", "", "1810-03-10", ages),
+            parent_and_child("1800-03-10", "", "1814-03-10", ages),
             (vec![], vec![])
         );
         // Vague dates: flagged only when certain.
         assert_eq!(
-            parent_and_child("1800", "", "1808", ages),
+            parent_and_child("1800", "", "1812", ages),
             (vec![young], vec![young_parent])
         );
-        assert!(parent_and_child("1800", "", "1810", ages).0.is_empty());
+        assert!(parent_and_child("1800", "", "1814", ages).0.is_empty());
         assert!(parent_and_child("BEF 1800", "", "1805", ages).0.is_empty());
         // Born after the child: that warning only.
         assert_eq!(
@@ -700,27 +790,28 @@ mod tests {
 
         let old = Warning::ParentTooOld {
             parent: id(2),
-            oldest: 80,
+            oldest: 75,
         };
         let old_parent = Warning::TooOldAtBirthOf {
             child: id(1),
-            oldest: 80,
+            oldest: 75,
         };
-        // Eighty years and a day, then eighty-one.
+        // A day short of seventy-six, then exactly seventy-six.
         assert!(
-            parent_and_child("1800-03-10", "", "1881-03-09", ages)
+            parent_and_child("1800-03-10", "", "1876-03-09", ages)
                 .0
                 .is_empty()
         );
         assert_eq!(
-            parent_and_child("1800-03-10", "", "1881-03-10", ages),
+            parent_and_child("1800-03-10", "", "1876-03-10", ages),
             (vec![old], vec![old_parent])
         );
         assert_eq!(parent_and_child("BEF 1800", "", "1890", ages).0, [old]);
-        assert!(parent_and_child("1800", "", "1881", ages).0.is_empty());
-        // A born on 29 February has their birthday on 28 February.
+        assert!(parent_and_child("1800", "", "1876", ages).0.is_empty());
+        // Born on 29 February, their birthday is on 28 February in 1900, which
+        // is not a leap year.
         assert_eq!(
-            parent_and_child("1804-02-29", "", "1885-02-28", ages).0,
+            parent_and_child("1824-02-29", "", "1900-02-28", ages).0,
             [old]
         );
 
@@ -777,13 +868,81 @@ mod tests {
     }
 
     #[test]
-    fn parent_ages_stay_in_their_ranges() {
-        assert_eq!(ParentAges::default(), ParentAges::new(10, 80).unwrap());
-        assert!(ParentAges::new(0, 80).is_none());
-        assert!(ParentAges::new(10, 121).is_none());
+    fn a_person_alive_past_the_oldest_age_is_flagged() {
+        let day = |text: &str| date(text).bounds().0.unwrap();
+        let old = |birth: &str, today: &str| too_old_to_be_alive(&date(birth), day(today));
+        // A day short of a hundred and twenty-one, then exactly.
+        assert!(!old("1900-05-10", "2021-05-09"));
+        assert!(old("1900-05-10", "2021-05-10"));
+        // Vague dates: only when certain.
+        assert!(!old("1900", "2021-12-30"));
+        assert!(old("1900", "2021-12-31"));
+        assert!(old("ABT 1900", "2021-12-31"));
+        assert!(old("BEF 1900", "2021-12-31"));
+        assert!(!old("AFT 1900", "2021-12-31"));
+        assert!(!too_old_to_be_alive(&Date::Unknown, TODAY));
+
+        let mut tree = tree();
+        let birth = event(&mut tree, EventKind::Birth, 1, "1900");
+        let insert = vec![Operation::InsertEvent(birth)];
+        tree.apply_all(&insert).unwrap();
+        let checks = WarningChecks::on(TODAY);
+        let mut index = WarningIndex::new(&tree, checks);
+        assert!(!index.has_warnings(id(1)), "not marked as alive");
+
+        let person = tree.person(id(1)).unwrap().clone();
+        let update = vec![Operation::UpdatePerson {
+            new: Person {
+                alive: true,
+                ..person.clone()
+            },
+            old: person,
+        }];
+        tree.apply_all(&update).unwrap();
+        index.apply(&tree, &update);
+        assert_eq!(warnings_of(&tree, id(1), checks), [Warning::AliveTooOld]);
+        assert!(index.has_warnings(id(1)));
+        assert_eq!(index.len(), 1);
+
+        // Checked again on another day, or without this kind.
+        index.set_checks(&tree, WarningChecks::on(day("2021-12-30")));
+        assert!(index.is_empty());
+        index.set_checks(&tree, checks);
+        assert_eq!(index.len(), 1);
+        let mut off = checks;
+        off.kinds.set(WarningKind::AliveTooOld, false);
+        index.set_checks(&tree, off);
+        assert!(index.is_empty());
+    }
+
+    #[test]
+    fn the_youngest_parent_age_is_below_the_oldest() {
+        assert_eq!(ParentAges::default(), ParentAges::new(14, 75).unwrap());
         assert!(ParentAges::new(30, 30).is_none());
-        let ages = ParentAges::new(40, 120).unwrap();
-        assert_eq!((ages.youngest(), ages.oldest()), (40, 120));
+        assert!(ParentAges::new(31, 30).is_none());
+        for (youngest, oldest) in [(0, 1), (45, 150), (0, u32::MAX)] {
+            let ages = ParentAges::new(youngest, oldest).unwrap();
+            assert_eq!((ages.youngest(), ages.oldest()), (youngest, oldest));
+        }
+    }
+
+    #[test]
+    fn extreme_parent_ages_are_compared() {
+        let widest = ParentAges::new(0, u32::MAX).unwrap();
+        for child in ["1800-03-10", "1800-03-11", "9999"] {
+            assert_eq!(
+                parent_and_child("1800-03-10", "", child, widest),
+                (Vec::new(), Vec::new())
+            );
+        }
+        let highest = ParentAges::new(u32::MAX - 1, u32::MAX).unwrap();
+        assert_eq!(
+            parent_and_child("1800", "", "9999", highest).0,
+            [Warning::ParentTooYoung {
+                parent: id(2),
+                youngest: u32::MAX - 1
+            }]
+        );
     }
 
     #[test]
@@ -796,11 +955,11 @@ mod tests {
         .map(Operation::InsertEvent)
         .to_vec();
         tree.apply_all(&operations).unwrap();
-        let mut index = WarningIndex::new(&tree, WarningChecks::default());
+        let mut index = WarningIndex::new(&tree, WarningChecks::on(TODAY));
         assert!(index.is_empty());
         let strict = WarningChecks {
             ages: ParentAges::new(16, 60).unwrap(),
-            ..WarningChecks::default()
+            ..WarningChecks::on(TODAY)
         };
         index.set_checks(&tree, strict);
         assert_eq!(index.checks(), strict);
@@ -827,7 +986,7 @@ mod tests {
         };
         tree.apply(&Operation::InsertImportWarning(picture))
             .unwrap();
-        let all = WarningChecks::default();
+        let all = WarningChecks::on(TODAY);
         assert_eq!(
             warnings_of(&tree, id(2), all),
             [
@@ -907,7 +1066,7 @@ mod tests {
         let mut tree = tree();
         let father_birth = event(&mut tree, EventKind::Birth, 2, "1900");
         tree.apply(&Operation::InsertEvent(father_birth)).unwrap();
-        let mut index = WarningIndex::new(&tree, WarningChecks::default());
+        let mut index = WarningIndex::new(&tree, WarningChecks::on(TODAY));
         let child_birth = vec![Operation::InsertEvent(event(
             &mut tree,
             EventKind::Birth,

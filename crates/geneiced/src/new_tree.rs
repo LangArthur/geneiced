@@ -2,10 +2,12 @@
 
 use geneiced_core::{Person, PersonId, Sex};
 use geneiced_i18n::{Localizer, msg};
-use iced::widget::{Id, button, column, container, radio, row, space, text, text_input};
-use iced::{Alignment, Element, Length};
+use iced::Element;
+use iced::widget::{Id, button, column, radio, row, text, text_input};
 
-use crate::theme;
+use crate::modal::{self, Height};
+
+const WIDTH: f32 = 480.0;
 
 pub const NAME_INPUT: Id = Id::new("new-tree-name");
 
@@ -72,15 +74,11 @@ impl Form {
         !self.name.trim().is_empty()
     }
 
-    /// First names are typed in one field, separated by spaces. The identifier
-    /// is assigned when the tree is created.
+    /// First names are typed in one field, separated by commas. The
+    /// identifier is assigned when the tree is created.
     fn root_person(&self) -> Person {
         Person {
-            first_names: self
-                .first_names
-                .split_whitespace()
-                .map(str::to_owned)
-                .collect(),
+            first_names: self.first_names.split(',').map(str::to_owned).collect(),
             last_name: self.last_name.clone(),
             sex: self.sex,
             ..Person::new(PersonId::from_raw(1))
@@ -133,13 +131,7 @@ impl Form {
             .style(button::primary)
             .padding([8, 16])
             .on_press_maybe((!self.submitting).then_some(Message::Submit));
-        let cancel = button(text(localizer.text(msg::DIALOG_CANCEL)))
-            .style(button::secondary)
-            .padding([8, 16])
-            .on_press(Message::Cancel);
-
-        let content = column![
-            text(localizer.text(msg::NEW_TREE_TITLE)).size(22),
+        let body = column![
             name_field,
             column![
                 text(localizer.text(msg::NEW_TREE_ROOT_SECTION)).size(17),
@@ -149,17 +141,17 @@ impl Form {
             field(localizer.text(msg::PERSON_FIRST_NAMES), first_names.into()),
             field(localizer.text(msg::PERSON_LAST_NAME), last_name.into()),
             field(localizer.text(msg::PERSON_SEX), sexes.into()),
-            row![space::horizontal(), cancel, create]
-                .spacing(8)
-                .align_y(Alignment::Center),
         ]
         .spacing(16);
-
-        container(content)
-            .padding(24)
-            .width(Length::Fixed(480.0))
-            .style(theme::panel)
-            .into()
+        modal::frame(
+            localizer,
+            localizer.text(msg::NEW_TREE_TITLE),
+            body,
+            vec![create.into()],
+            WIDTH,
+            Height::Contents,
+            Some(Message::Cancel),
+        )
     }
 }
 
@@ -170,7 +162,7 @@ mod tests {
     fn filled() -> Form {
         let mut form = Form::default();
         form.update(Message::Name("  Valbrume  ".into()));
-        form.update(Message::FirstNames(" Aube   Line ".into()));
+        form.update(Message::FirstNames(" Aube ,  Marie Line , ".into()));
         form.update(Message::LastName(" Valbrume ".into()));
         form.update(Message::Sex(Sex::Female));
         form
@@ -183,7 +175,7 @@ mod tests {
             panic!("the form should submit");
         };
         assert_eq!(name, "Valbrume");
-        assert_eq!(root.first_names, ["Aube", "Line"]);
+        assert_eq!(root.first_names, ["Aube", "Marie Line"]);
         assert_eq!(root.last_name, "Valbrume");
         assert_eq!(root.sex, Sex::Female);
     }

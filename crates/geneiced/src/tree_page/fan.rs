@@ -50,6 +50,11 @@ mod metrics {
     pub const NAME_SIZE: f32 = 15.0;
     pub const FIRST_NAMES_SIZE: f32 = 14.0;
     pub const YEARS_SIZE: f32 = 12.0;
+    /// The title of nobility, between the first names and the years.
+    pub const TITLE_SIZE: f32 = 11.0;
+    /// Thickness of the texts of a person with a title of nobility.
+    pub const TITLED_THICKNESS: f32 =
+        (NAME_SIZE + FIRST_NAMES_SIZE + TITLE_SIZE + YEARS_SIZE) * LINE_HEIGHT;
     /// The last name alone, in narrow cells: at most this size.
     pub const SMALL_NAME_MAX: f32 = 12.0;
     /// Below this size, a narrow cell gets no text.
@@ -108,10 +113,20 @@ impl FanScene<'_> {
     /// How the texts of a node are laid out, when they can be read at the
     /// current zoom.
     fn readable_plan(&self, node: &FanNode) -> Option<LabelPlan> {
-        let label = node.cell.label(self.layout.config());
+        let config = self.layout.config();
+        let mut label = node.cell.label(config);
         let tier = Tier::for_thickness(label.thickness)?;
         if tier.main_size() * self.camera.zoom() < MIN_TEXT_PIXELS {
             return None;
+        }
+        // A title of nobility is a line more: a taller box where the ring
+        // allows it.
+        let titled = self
+            .tree
+            .person(node.person)
+            .is_some_and(|person| person.title().is_some());
+        if tier == Tier::Full && titled {
+            label = node.cell.label_at_least(config, metrics::TITLED_THICKNESS);
         }
         let marks = Marks::place(
             &label,
@@ -172,7 +187,8 @@ fn ring_drawn(layout: &FanLayout, generation: u32, zoom: f32) -> bool {
 /// How much text a cell can hold.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Tier {
-    /// Last name, first names and years.
+    /// Last name, first names and years, with the title of nobility
+    /// when the cell is thick enough.
     Full,
     /// Last name and first names.
     Names,
@@ -600,7 +616,7 @@ fn label_lines(scene: &FanScene<'_>, node: &FanNode, plan: &LabelPlan) -> Option
     let l = scene.localizer;
     let unknown = || l.text(msg::UNKNOWN);
     let last_name = person.surname().map_or_else(unknown, str::to_owned);
-    let mut texts: Vec<(String, f32, Font)> = Vec::with_capacity(3);
+    let mut texts: Vec<(String, f32, Font)> = Vec::with_capacity(4);
     match plan.tier {
         Tier::Name(size) => texts.push((last_name, size, BOLD)),
         Tier::Full | Tier::Names => {
@@ -611,10 +627,26 @@ fn label_lines(scene: &FanScene<'_>, node: &FanNode, plan: &LabelPlan) -> Option
                 metrics::FIRST_NAMES_SIZE,
                 Font::DEFAULT,
             ));
-            if plan.tier == Tier::Full
-                && let Some(years) = years(scene.tree, l, node.person)
-            {
-                texts.push((years, metrics::YEARS_SIZE, Font::DEFAULT));
+            if plan.tier == Tier::Full {
+                let years = years(scene.tree, l, node.person);
+                // Like the summary cards, the title of nobility between the
+                // first name and the years, smaller, in cells thick enough
+                // for it. Not muted: that colour lacks contrast on some
+                // cell tints.
+                let needed = if years.is_some() {
+                    metrics::TITLED_THICKNESS
+                } else {
+                    (metrics::NAME_SIZE + metrics::FIRST_NAMES_SIZE + metrics::TITLE_SIZE)
+                        * metrics::LINE_HEIGHT
+                };
+                if let Some(title) = person.title()
+                    && plan.label.thickness >= needed
+                {
+                    texts.push((title.to_owned(), metrics::TITLE_SIZE, Font::DEFAULT));
+                }
+                if let Some(years) = years {
+                    texts.push((years, metrics::YEARS_SIZE, Font::DEFAULT));
+                }
             }
         }
     }
@@ -643,6 +675,17 @@ fn label_lines(scene: &FanScene<'_>, node: &FanNode, plan: &LabelPlan) -> Option
             })
             .collect(),
     )
+}
+
+#[cfg(test)]
+impl FanScene<'_> {
+    /// The lines of the cell of `id` at the current zoom.
+    pub(super) fn label_texts(&self, id: NodeId) -> Option<Vec<String>> {
+        let node = self.layout.node(id)?;
+        let plan = self.readable_plan(node)?;
+        let lines = label_lines(self, node, &plan)?;
+        Some(lines.into_iter().map(|line| line.content).collect())
+    }
 }
 
 /// Birth and death years, `None` when both are unknown.
@@ -743,11 +786,12 @@ pub struct FanCanvas<'a> {
     /// Changes whenever the layout is rebuilt, so that node identifiers kept
     /// by the canvas are forgotten.
     pub revision: u64,
+    /// The size of the view the page knows; another one is reported to it.
+    pub viewport: Option<Size>,
 }
 
 #[derive(Debug, Default)]
 pub struct FanCanvasState {
-    size: Option<Size>,
     revision: u64,
     /// The cell under the pointer.
     hovered: Option<FanHit>,
@@ -831,8 +875,7 @@ impl Program<Message> for FanCanvas<'_> {
             state.click = None;
         }
         // Checked on window events only, so that no pointer event is lost.
-        if matches!(event, Event::Window(_)) && state.size != Some(bounds.size()) {
-            state.size = Some(bounds.size());
+        if matches!(event, Event::Window(_)) && self.viewport != Some(bounds.size()) {
             return Some(Action::publish(Message::Viewport(bounds.size())));
         }
         match event {

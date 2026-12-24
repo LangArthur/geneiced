@@ -1,5 +1,6 @@
-use geneiced_core::{ImportIssue, ImportSubject, PersonId};
+use geneiced_core::{ImportIssue, ImportSubject, ParentSlot, Person, PictureFile};
 use geneiced_heredis::fixture::heredis_file;
+use iced_test::simulator;
 
 use super::*;
 
@@ -75,7 +76,7 @@ fn a_file_is_chosen_checked_then_imported_under_its_name() {
     let (_, notices, _) = page.update(
         Message::Checked {
             path: PathBuf::from("other.heredis"),
-            result: Ok(()),
+            result: Ok(CheckedFile::Heredis),
         },
         &l,
     );
@@ -83,7 +84,7 @@ fn a_file_is_chosen_checked_then_imported_under_its_name() {
     let _ = page.update(
         Message::Checked {
             path: file.clone(),
-            result: Ok(()),
+            result: Ok(CheckedFile::Heredis),
         },
         &l,
     );
@@ -92,16 +93,13 @@ fn a_file_is_chosen_checked_then_imported_under_its_name() {
 
     let _ = page.update(Message::NameChanged("   ".into()), &l);
     let (_, _, request) = page.update(Message::Import, &l);
-    assert_eq!(request, None);
+    assert!(request.is_none());
     let _ = page.update(Message::NameChanged(" Corbel ".into()), &l);
     let (_, _, request) = page.update(Message::Import, &l);
-    assert_eq!(
-        request,
-        Some(ImportRequest {
-            file,
-            name: "Corbel".into(),
-        })
-    );
+    let request = request.unwrap();
+    assert_eq!(request.file, file);
+    assert_eq!(request.name, "Corbel");
+    assert!(matches!(request.source, Source::Heredis));
     assert!(page.is_busy());
     // The name cannot change while the import runs.
     let _ = page.update(Message::NameChanged("Other".into()), &l);
@@ -150,6 +148,7 @@ fn an_import_creates_and_opens_the_tree_with_its_report() {
     let request = ImportRequest {
         file: file.clone(),
         name: "Corbel".into(),
+        source: Source::Heredis,
     };
     let outcome =
         iced::futures::executor::block_on(run(library.clone(), request, Language::English))
@@ -208,6 +207,7 @@ fn an_import_of_another_file_fails_without_a_tree() {
     let request = ImportRequest {
         file,
         name: "Notes".into(),
+        source: Source::Heredis,
     };
     let result =
         iced::futures::executor::block_on(run(library.clone(), request, Language::English));
@@ -218,4 +218,186 @@ fn an_import_of_another_file_fails_without_a_tree() {
     ));
     assert!(errors::import(&localizer(), &error).ends_with("is not a Heredis file"));
     assert!(library.trees().unwrap().is_empty());
+}
+
+const GEDCOM: &str = "0 HEAD
+1 GEDC
+2 VERS 5.5.1
+1 CHAR UTF-8
+0 @I1@ INDI
+1 NAME Aubin /Corbel/
+1 SEX M
+1 OBJE
+2 FILE aubin.jpg
+1 _ODD Thing
+0 @I2@ INDI
+1 NAME Ilda /Corbel/
+1 SEX F
+1 BIRT
+2 DATE 1850
+1 OBJE
+2 FILE gone.jpg
+0 @F1@ FAM
+1 HUSB @I1@
+1 CHIL @I2@
+0 TRLR
+";
+
+fn id(raw: i64) -> PersonId {
+    PersonId::from_raw(raw)
+}
+
+/// The dialog once `path` was chosen and checked.
+fn checked(path: &Path, l: &Localizer) -> ImportView {
+    let mut page = ImportView::default();
+    let _ = page.update(Message::Choose, l);
+    let _ = page.update(Message::Chosen(Some(path.to_owned())), l);
+    let result = check(path, Language::English).map_err(Arc::new);
+    let (_, notices, _) = page.update(
+        Message::Checked {
+            path: path.to_owned(),
+            result,
+        },
+        l,
+    );
+    assert_eq!(notices, []);
+    page
+}
+
+fn chosen_root(page: &ImportView) -> Option<PersonId> {
+    match page.request()?.source {
+        Source::Gedcom { root, .. } => Some(root),
+        Source::Heredis => None,
+    }
+}
+
+fn imported(page: &mut ImportView, library: &Library) -> ImportOutcome {
+    let (_, _, request) = page.update(Message::Import, &localizer());
+    let import = run(library.clone(), request.unwrap(), Language::English);
+    iced::futures::executor::block_on(import).unwrap()
+}
+
+#[test]
+fn the_root_person_of_a_gedcom_file_is_chosen_in_the_dialog() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("Corbel family.GED");
+    std::fs::write(&path, GEDCOM).unwrap();
+    let l = localizer();
+    let mut page = checked(&path, &l);
+    assert_eq!(page.name(), "Corbel family");
+    assert_eq!(chosen_root(&page), Some(id(1)));
+
+    let _ = page.update(Message::SearchRoot("corbel".into()), &l);
+    assert!(page.request().is_none(), "no root person is chosen");
+    page.move_highlight(Direction::Down);
+    page.move_highlight(Direction::Up);
+    assert!(page.escape());
+    assert!(!page.escape());
+
+    let _ = page.update(Message::SearchRoot("ilda".into()), &l);
+    let messages: Vec<Message> = {
+        let mut ui = simulator(view(&page, &l, |message| message, Message::CloseSummary));
+        ui.click("Ilda Corbel").unwrap();
+        ui.into_messages().collect()
+    };
+    assert!(matches!(messages[..], [Message::ChooseRoot(person)] if person == id(2)));
+    let _ = page.update(Message::SubmitRoot, &l);
+    assert_eq!(chosen_root(&page), Some(id(2)));
+    {
+        let mut ui = simulator(view(&page, &l, |message| message, Message::CloseSummary));
+        assert!(ui.find("Birth: 1850").is_ok());
+    }
+
+    // Nothing changes while the import runs.
+    let _ = page.update(Message::Import, &l);
+    let _ = page.update(Message::ChooseRoot(id(1)), &l);
+    page.finished(false);
+    assert_eq!(chosen_root(&page), Some(id(2)));
+}
+
+#[test]
+fn a_gedcom_file_is_imported_with_its_pictures_and_report() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("Corbel.ged");
+    std::fs::write(&path, GEDCOM).unwrap();
+    std::fs::write(dir.path().join("aubin.jpg"), jpeg()).unwrap();
+    let library = Library::open(dir.path().join("library")).unwrap();
+    let mut page = checked(&path, &localizer());
+    let _ = page.update(Message::ChooseRoot(id(2)), &localizer());
+
+    let outcome = imported(&mut page, &library);
+    let tree = &outcome.imported.opened.tree;
+    assert_eq!(tree.name(), "Corbel");
+    assert_eq!(tree.root(), id(2));
+    assert_eq!(tree.parents(id(2)).get(ParentSlot::First), Some(id(1)));
+    assert!(tree.person(id(1)).unwrap().picture.is_some());
+    assert_eq!(outcome.imported.pictures, 1);
+    assert_eq!(outcome.left_out, 1);
+    let warnings: Vec<_> = tree.import_warnings().collect();
+    assert_eq!(warnings.len(), 1);
+    assert_eq!(warnings[0].subject, ImportSubject::Picture(id(2)));
+    assert_eq!(warnings[0].issue, ImportIssue::PictureNotImported);
+    assert_eq!(warnings[0].original, "gone.jpg");
+
+    let report = std::fs::read_to_string(&outcome.imported.report).unwrap();
+    assert!(report.starts_with("GEDCOM import report\n"), "{report}");
+    assert!(report.contains("File: Corbel.ged (GEDCOM 5.5.1)"));
+    assert!(report.contains("Not imported: _ODD Thing"));
+    let copy = outcome.imported.report.with_file_name("Corbel.ged");
+    assert_eq!(std::fs::read_to_string(copy).unwrap(), GEDCOM);
+}
+
+#[test]
+fn an_exported_archive_is_imported_with_its_name_and_pictures() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("a.jpg"), jpeg()).unwrap();
+    let tree = FamilyTree::new(
+        "Corbel of Brumeval",
+        Person {
+            first_names: vec!["Ilda".into()],
+            picture: Some(PictureFile::new("a.jpg").unwrap()),
+            ..Person::new(id(1))
+        },
+    );
+    let path = dir.path().join("export.gdz");
+    geneiced_gedcom::export(
+        &tree,
+        &geneiced_gedcom::ExportRequest {
+            format: geneiced_gedcom::Format::Gedzip,
+            destination: path.clone(),
+            pictures_dir: dir.path().to_owned(),
+            created: None,
+        },
+    )
+    .unwrap();
+
+    let library = Library::open(dir.path().join("library")).unwrap();
+    let mut page = checked(&path, &localizer());
+    assert_eq!(page.name(), "Corbel of Brumeval");
+    let outcome = imported(&mut page, &library);
+    let tree = &outcome.imported.opened.tree;
+    assert_eq!(outcome.imported.pictures, 1);
+    assert_eq!(tree.import_warning_count(), 0);
+    assert_eq!(outcome.left_out, 0);
+}
+
+#[test]
+fn files_that_are_not_gedcom_are_refused_with_the_reason() {
+    let dir = tempfile::tempdir().unwrap();
+    let l = localizer();
+    let refused = |name: &str, content: &str| {
+        let path = dir.path().join(name);
+        std::fs::write(&path, content).unwrap();
+        errors::import(&l, &check(&path, Language::English).unwrap_err())
+    };
+    assert!(refused("notes.txt", "some notes").ends_with("is not a GEDCOM file"));
+    assert!(refused("a.gdz", "PK\x03\x04 broken").ends_with("is not a GEDCOM file"));
+    assert!(refused("old.ged", "0 HEAD\n1 GEDC\n2 VERS 4.0\n0 TRLR").contains("version 4.0"));
+    assert_eq!(
+        refused("empty.ged", "0 HEAD\n0 TRLR"),
+        "the GEDCOM file has no person"
+    );
+    assert!(refused("notes.HEREDIS", "some notes").ends_with("is not a Heredis file"));
+    let missing = check(&dir.path().join("missing.ged"), Language::English).unwrap_err();
+    assert!(errors::import(&l, &missing).ends_with("missing.ged cannot be read"));
 }

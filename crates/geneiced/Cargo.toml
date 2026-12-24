@@ -30,6 +30,8 @@ iced = { workspace = true, features = [
     # dependency, so that unused formats are not built.
     "image-without-codecs",
     "canvas",
+    # Notes are Markdown (pulldown-cmark, MIT).
+    "markdown",
     "advanced",
     "linux-theme-detection",
     "x11",
@@ -37,6 +39,7 @@ iced = { workspace = true, features = [
 ] }
 rfd.workspace = true
 sys-locale.workspace = true
+tempfile.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 tracing-appender.workspace = true
@@ -50,7 +53,6 @@ embed-resource.workspace = true
 geneiced-core = { workspace = true, features = ["test-support"] }
 geneiced-heredis = { workspace = true, features = ["test-support"] }
 iced_test.workspace = true
-tempfile.workspace = true
 
 [lints]
 workspace = true

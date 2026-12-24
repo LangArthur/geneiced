@@ -10,14 +10,11 @@ use zip::result::ZipError;
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipWriter};
 
-use crate::dataset;
 use crate::date::Timestamp;
 use crate::error::ExportError;
-use crate::media;
 use crate::plan::Plan;
+use crate::{GEDZIP_DATASET, dataset, media};
 
-/// Name of the data stream in a GEDZIP archive.
-const GEDZIP_DATASET: &str = "gedcom.ged";
 /// Suffix of the file written before it replaces the destination.
 const PARTIAL_SUFFIX: &str = ".partial";
 /// Base of the suggested file name of a tree without a usable name.

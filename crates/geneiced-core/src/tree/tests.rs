@@ -66,6 +66,11 @@ fn new_tree_holds_its_root_person() {
     assert_eq!(tree.families_as_parent(id(3)), [family(1)]);
     assert!(tree.is_ancestor(id(3), id(1)));
     assert!(!tree.is_ancestor(id(1), id(3)));
+    assert_eq!(
+        tree.descendants_and_self(id(3)),
+        HashSet::from([id(3), id(1)])
+    );
+    assert_eq!(tree.descendants_and_self(id(1)), HashSet::from([id(1)]));
 }
 
 #[test]

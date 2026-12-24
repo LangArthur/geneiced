@@ -166,6 +166,27 @@ fn republican_dates_are_converted() {
 }
 
 #[test]
+fn calendars_are_read_as_gedcom_7_names_them() {
+    check("GREGORIAN 2 JAN 1900", "1900-01-02", &[]);
+    check("JULIAN 1 MAR 1500", "1500-03-11", &[JulianDateConverted]);
+    check("ABT JULIAN 1520", "ABT 1520", &[JulianDateKept]);
+    check(
+        "BET JULIAN 1 JAN 1500 AND GREGORIAN 1510",
+        "BET 1500-01-10 AND 1510",
+        &[JulianDateConverted],
+    );
+    check(
+        "FRENCH_R 18 BRUM 8",
+        "1799-11-09",
+        &[RepublicanDateConverted],
+    );
+    not_understood("HEBREW 1 TSH 5600");
+    not_understood("JULIAN 44 BCE");
+    not_understood("JULIAN 15 MAR 44 BCE");
+    not_understood("JULIAN");
+}
+
+#[test]
 fn other_dates_are_not_understood() {
     not_understood("(the year of the great frost)");
     not_understood("@#DHEBREW@ 1 TSH 5600");

@@ -6,9 +6,6 @@ use crate::operation::Operation;
 use crate::person::Person;
 use crate::tree::TreeParts;
 
-/// 28 November 2026, the day the statistics are computed in the tests.
-const TODAY: i64 = 20_785;
-
 fn id(raw: i64) -> PersonId {
     PersonId::from_raw(raw)
 }
@@ -34,9 +31,17 @@ fn person(raw: i64, first: &[&str], last: &str, sex: Sex, profession: &str) -> P
     }
 }
 
+fn alive(person: Person) -> Person {
+    Person {
+        alive: true,
+        ..person
+    }
+}
+
 /// A fictional family. 1 (root) is the daughter of 2 and 3, who are
 /// half-siblings through 4 (pedigree collapse); 5 is 2's mother. 6 has the
-/// same names and birth as 1 (a suspected duplicate) and is in no line.
+/// same names and birth as 1 (a suspected duplicate) and is in no line. 1, 3
+/// and 6 are alive.
 fn family() -> FamilyTree {
     let mut next_event = 0;
     let mut event = |kind: EventKind, who: Participants, when: &str| {
@@ -91,7 +96,7 @@ fn family() -> FamilyTree {
         name: "Fictional".into(),
         root: Some(id(1)),
         persons: vec![
-            person(1, &["Aube"], "Valbrume", Sex::Female, ""),
+            alive(person(1, &["Aube"], "Valbrume", Sex::Female, "")),
             person(
                 2,
                 &["Odon", "Jorel"],
@@ -99,10 +104,10 @@ fn family() -> FamilyTree {
                 Sex::Male,
                 "Boulanger, Meunier, boulanger",
             ),
-            person(3, &["Léa"], "Corbel", Sex::Female, "boulanger"),
+            alive(person(3, &["Léa"], "Corbel", Sex::Female, "boulanger")),
             person(4, &["Jorel"], "Valbrume", Sex::Male, " Boulanger "),
             person(5, &["Rosalie"], "", Sex::Female, ""),
-            person(6, &["Aube"], "Valbrume", Sex::Unknown, ""),
+            alive(person(6, &["Aube"], "Valbrume", Sex::Unknown, "")),
         ],
         events,
         places: vec![
@@ -137,7 +142,7 @@ fn family() -> FamilyTree {
 
 #[test]
 fn the_overview_counts_persons_events_and_places() {
-    let overview = Statistics::of(&family(), WarningChecks::default(), TODAY).overview;
+    let overview = statistics(&family()).overview;
     assert_eq!(overview.persons, 6);
     assert_eq!(
         (overview.men, overview.women, overview.unknown_sex),
@@ -162,12 +167,13 @@ fn the_overview_counts_persons_events_and_places() {
 
 #[test]
 fn data_quality_counts_persons() {
-    let quality = Statistics::of(&family(), WarningChecks::default(), TODAY).quality;
+    let quality = statistics(&family()).quality;
     assert_eq!(
         quality,
         Quality {
             with_birth_date: 6,
             with_death_date: 3,
+            alive: 3,
             with_place: 3,
             with_source: 1,
             with_warnings: 1,
@@ -177,9 +183,36 @@ fn data_quality_counts_persons() {
 }
 
 #[test]
+fn deaths_dated_and_persons_alive_make_up_a_finished_tree() {
+    let shares = |tree: &FamilyTree| {
+        let Statistics {
+            overview, quality, ..
+        } = statistics(tree);
+        (quality.with_death_date + quality.alive, overview.persons)
+    };
+    let mut tree = family();
+    assert_eq!(shares(&tree), (6, 6));
+
+    // Neither alive nor dead, then dead without a date: still to complete.
+    let old = tree.person(id(1)).unwrap().clone();
+    let new = Person {
+        alive: false,
+        ..old.clone()
+    };
+    tree.apply(&Operation::UpdatePerson { old, new }).unwrap();
+    assert_eq!(shares(&tree), (5, 6));
+    let death = Event::new(
+        tree.new_event_id(),
+        EventKind::Death,
+        Participants::single(id(1)),
+    );
+    tree.apply(&Operation::InsertEvent(death)).unwrap();
+    assert_eq!(shares(&tree), (5, 6));
+}
+
+#[test]
 fn incomplete_cards_say_what_they_miss_closest_first() {
-    let incomplete = Statistics::of(&family(), WarningChecks::default(), TODAY).incomplete;
-    // 1 and 6, born in 1990, and 3, born about 1962, may still be alive;
+    let incomplete = statistics(&family()).incomplete;
     // 5 has no last name, 6 no sex.
     assert_eq!(
         incomplete.cards,
@@ -206,6 +239,20 @@ fn incomplete_cards_say_what_they_miss_closest_first() {
     assert_eq!(incomplete.by_missing.len(), Missing::ALL.len());
     assert_eq!(count(Missing::LastName), Some(1));
     assert_eq!(count(Missing::BirthDate), Some(0));
+}
+
+/// The figures of `tree` with the default checks.
+fn statistics(tree: &FamilyTree) -> Statistics {
+    Statistics::of(tree, WarningChecks::on(0), CompletenessChecks::default())
+}
+
+#[test]
+fn strict_incomplete_cards_need_exact_dates() {
+    let strict = CompletenessChecks { exact_dates: true };
+    let incomplete = Statistics::of(&family(), WarningChecks::on(0), strict).incomplete;
+    // 3 is born about 1962.
+    let card = incomplete.cards.iter().find(|card| card.person == id(3));
+    assert!(card.is_some_and(|card| card.missing.contains(&Missing::BirthDate)));
 }
 
 #[test]
@@ -245,7 +292,7 @@ fn every_missing_item_is_found() {
         )),
     ];
     tree.apply_all(&operations).unwrap();
-    let incomplete = Statistics::of(&tree, WarningChecks::default(), TODAY).incomplete;
+    let incomplete = statistics(&tree).incomplete;
     let missing = |person| {
         incomplete
             .cards
@@ -277,11 +324,11 @@ fn every_missing_item_is_found() {
 }
 
 #[test]
-fn a_person_born_less_than_a_century_ago_may_be_alive() {
-    let born_on = |when: &str| {
-        let mut tree = FamilyTree::new("Alive", person(1, &["Aube"], "Valbrume", Sex::Female, ""));
+fn only_a_person_marked_as_alive_may_have_no_death() {
+    let missing = |person: Person| {
+        let mut tree = FamilyTree::new("Alive", person);
         let birth = Event {
-            date: date(when),
+            date: date("1990-05-02"),
             ..Event::new(
                 EventId::from_raw(1),
                 EventKind::Birth,
@@ -289,23 +336,18 @@ fn a_person_born_less_than_a_century_ago_may_be_alive() {
             )
         };
         tree.apply(&Operation::InsertEvent(birth)).unwrap();
-        Statistics::of(&tree, WarningChecks::default(), TODAY)
-            .incomplete
-            .cards
-            .is_empty()
+        let cards = statistics(&tree).incomplete.cards;
+        cards.into_iter().flat_map(|card| card.missing).collect()
     };
-    // A century ago tomorrow, today, and the day before.
-    assert!(born_on("1926-11-29"));
-    assert!(!born_on("1926-11-28"));
-    assert!(born_on("ABT 1926"));
-    assert!(!born_on("BEF 1926"));
-    assert!(!born_on("AFT 1920"));
-    assert!(born_on("AFT 1930"));
+    let aube = person(1, &["Aube"], "Valbrume", Sex::Female, "");
+    let of_aube: Vec<Missing> = missing(aube.clone());
+    assert_eq!(of_aube, [Missing::DeathDate]);
+    assert!(missing(alive(aube)).is_empty());
 }
 
 #[test]
 fn generations_count_the_places_of_repeated_ancestors() {
-    let generations = Statistics::of(&family(), WarningChecks::default(), TODAY).generations;
+    let generations = statistics(&family()).generations;
     assert_eq!(
         generations.rows,
         [
@@ -359,7 +401,7 @@ fn deep_lines_are_listed_up_to_the_limit() {
 #[test]
 fn a_root_without_parents_has_no_generation() {
     let tree = FamilyTree::new("Alone", Person::new(id(1)));
-    let statistics = Statistics::of(&tree, WarningChecks::default(), TODAY);
+    let statistics = statistics(&tree);
     assert!(statistics.generations.rows.is_empty());
     assert_eq!(statistics.generations.deepest, 0);
     assert_eq!(statistics.generations.collapse(), 0.0);
@@ -403,7 +445,7 @@ fn only_dates_known_to_the_year_give_ages() {
 
 #[test]
 fn life_figures_by_sex_and_century() {
-    let life = Statistics::of(&family(), WarningChecks::default(), TODAY).life;
+    let life = statistics(&family()).life;
     let average = |total, count| Average { total, count };
     // Lifespans: 2 lived 59 years, 4 lived 85 years; 5's birth is too
     // vague. First children: 2 at 30, 3 at 28, 4 at 61 (2 is born before
@@ -446,7 +488,7 @@ fn life_figures_by_sex_and_century() {
 
 #[test]
 fn rankings_group_spellings_and_count_persons() {
-    let rankings = Statistics::of(&family(), WarningChecks::default(), TODAY).rankings;
+    let rankings = statistics(&family()).rankings;
     let owned = |entries: &[(&str, usize)]| -> Vec<(String, usize)> {
         entries
             .iter()
@@ -505,44 +547,56 @@ fn rankings_keep_the_most_frequent_entries() {
 /// on the same machine keeps the test independent of its speed, unlike a
 /// time limit (CI runners are several times slower than a development
 /// computer, and debug builds than release builds).
+///
+/// The sizes are timed in turn, and more often when the ratio is too high:
+/// other programs starting or stopping would otherwise slow only one of them.
 #[test]
 fn statistics_grow_linearly_with_the_tree() {
-    /// The best of a few computations on a complete tree of `generations`,
-    /// so that a pause of a busy machine does not count.
-    fn best_time(generations: u32) -> std::time::Duration {
-        let tree = generate(GeneratorConfig {
+    const MIN_ROUNDS: usize = 3;
+    const MAX_ROUNDS: usize = 12;
+    const MAX_RATIO: f64 = 3.0;
+
+    fn complete_tree(generations: u32) -> FamilyTree {
+        generate(GeneratorConfig {
             generations,
             parent_probability: 100,
             ..GeneratorConfig::default()
         })
-        .unwrap();
-        let persons = (1 << generations) - 1;
-        (0..3)
-            .map(|_| {
-                let start = std::time::Instant::now();
-                let statistics = Statistics::of(&tree, WarningChecks::default(), TODAY);
-                let elapsed = start.elapsed();
-                assert_eq!(statistics.overview.persons, persons);
-                assert_eq!(statistics.quality.with_birth_date, persons);
-                assert_eq!(statistics.generations.rows.len(), generations as usize - 1);
-                assert!(
-                    statistics
-                        .generations
-                        .rows
-                        .iter()
-                        .all(|row| row.completeness() == 1.0 && row.collapse() == 0.0)
-                );
-                elapsed
-            })
-            .min()
-            .unwrap()
+        .unwrap()
     }
 
-    let small = best_time(13);
-    let large = best_time(14);
-    let ratio = large.as_secs_f64() / small.as_secs_f64();
+    fn time(tree: &FamilyTree, generations: u32) -> std::time::Duration {
+        let persons = (1 << generations) - 1;
+        let start = std::time::Instant::now();
+        let statistics = statistics(tree);
+        let elapsed = start.elapsed();
+        assert_eq!(statistics.overview.persons, persons);
+        assert_eq!(statistics.quality.with_birth_date, persons);
+        assert_eq!(statistics.generations.rows.len(), generations as usize - 1);
+        assert!(
+            statistics
+                .generations
+                .rows
+                .iter()
+                .all(|row| row.completeness() == 1.0 && row.collapse() == 0.0)
+        );
+        elapsed
+    }
+
+    let (small_tree, large_tree) = (complete_tree(13), complete_tree(14));
+    let mut small = std::time::Duration::MAX;
+    let mut large = std::time::Duration::MAX;
+    let mut ratio = f64::INFINITY;
+    for round in 1..=MAX_ROUNDS {
+        small = small.min(time(&small_tree, 13));
+        large = large.min(time(&large_tree, 14));
+        ratio = large.as_secs_f64() / small.as_secs_f64();
+        if round >= MIN_ROUNDS && ratio < MAX_RATIO {
+            break;
+        }
+    }
     assert!(
-        ratio < 3.0,
+        ratio < MAX_RATIO,
         "{small:?} for 8,191 persons, {large:?} for 16,383 persons ({ratio:.2} times)"
     );
 }
@@ -550,7 +604,7 @@ fn statistics_grow_linearly_with_the_tree() {
 #[test]
 fn outside_persons_are_only_counted() {
     let mut tree = family();
-    let before = Statistics::of(&tree, WarningChecks::default(), TODAY);
+    let before = statistics(&tree);
     assert_eq!(before.overview.outside, 0);
     // An outside man born in a new place, present at the root person's
     // census; the root person is present at his.
@@ -599,7 +653,7 @@ fn outside_persons_are_only_counted() {
         Operation::InsertEvent(his_census),
     ])
     .unwrap();
-    let after = Statistics::of(&tree, WarningChecks::default(), TODAY);
+    let after = statistics(&tree);
     assert_eq!(after.overview.outside, 1);
     assert_eq!(after.overview.persons, before.overview.persons);
     assert_eq!(after.overview.men, before.overview.men);

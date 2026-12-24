@@ -5,6 +5,7 @@
 
 use std::path::Path;
 
+use geneiced_core::warnings::copies_of;
 use geneiced_core::{
     EventId, FamilyTree, NameIndex, Person, PersonId, PersonRecord, Sex, Sosa, Warning,
 };
@@ -125,6 +126,7 @@ pub fn warning_text(l: &Localizer, tree: &FamilyTree, warning: Warning) -> Strin
     };
     match warning {
         Warning::DeathBeforeBirth => l.text(msg::WARNING_DEATH_BEFORE_BIRTH),
+        Warning::AliveTooOld => l.text(msg::WARNING_ALIVE_TOO_OLD),
         Warning::EventBeforeBirth(id) => l.format(
             msg::WARNING_EVENT_BEFORE_BIRTH,
             &[("event", event_name(id).into())],
@@ -132,6 +134,13 @@ pub fn warning_text(l: &Localizer, tree: &FamilyTree, warning: Warning) -> Strin
         Warning::EventAfterDeath(id) => l.format(
             msg::WARNING_EVENT_AFTER_DEATH,
             &[("event", event_name(id).into())],
+        ),
+        Warning::DuplicateEvent(id) => l.format(
+            msg::WARNING_DUPLICATE_EVENT,
+            &[
+                ("event", event_name(id).into()),
+                ("count", copies_of(tree, id).into()),
+            ],
         ),
         Warning::BornAfterChild(id) => l.format(
             msg::WARNING_BORN_AFTER_CHILD,
@@ -184,12 +193,17 @@ pub fn warning_text(l: &Localizer, tree: &FamilyTree, warning: Warning) -> Strin
     }
 }
 
-/// What the full card shows besides the editable fields.
+/// What the full card shows besides the editable fields, and which of
+/// them it shows.
 #[derive(Debug)]
 pub struct CardInfo<'a> {
     pub sosa: Option<&'a Sosa>,
     pub warnings: Vec<Warning>,
     pub suspects: Vec<PersonId>,
+    /// Whether the married name field is shown.
+    pub married_name: bool,
+    /// Whether the tick "Is alive" is shown.
+    pub alive: bool,
 }
 
 /// The content of the full card of a person of the tree.
@@ -216,7 +230,23 @@ pub fn view<'a>(
             names,
         },
         l,
+        married_name: info.married_name,
+        alive: info.alive,
+        duplicated: info
+            .warnings
+            .iter()
+            .filter_map(|warning| match warning {
+                Warning::DuplicateEvent(id) => Some(*id),
+                _ => None,
+            })
+            .collect(),
     };
+    // A copy of an event is flagged beside it, in the life section.
+    let warnings: Vec<Warning> = info
+        .warnings
+        .into_iter()
+        .filter(|warning| !matches!(warning, Warning::DuplicateEvent(_)))
+        .collect();
 
     let mut subtitle = l.sex_long(person.sex);
     if let Some(sosa) = info.sosa {
@@ -244,8 +274,8 @@ pub fn view<'a>(
     .align_y(Alignment::Center);
 
     let mut sections: Vec<Element<'a, Message>> = vec![header.into()];
-    if !info.warnings.is_empty() {
-        let list = info.warnings.iter().fold(
+    if !warnings.is_empty() {
+        let list = warnings.iter().fold(
             column![text(l.text(msg::FULL_CARD_WARNINGS)).size(13).font(BOLD)].spacing(4),
             |list, warning| {
                 let line = selectable(warning_text(l, tree, *warning))
@@ -258,7 +288,7 @@ pub fn view<'a>(
                             line,
                             button(text(l.text(msg::FULL_CARD_DISMISS)).size(12))
                                 .padding([2, 8])
-                                .style(button::secondary)
+                                .style(theme::secondary)
                                 .on_press(Message::DismissImportWarning(*id)),
                         ]
                         .spacing(8)
@@ -280,9 +310,9 @@ pub fn view<'a>(
         sections.push(duplicates(l, tree, person.id, &info.suspects));
     }
     sections.push(fields.names().map(Message::Editor));
-    sections.push(rule::horizontal(1).into());
+    sections.push(rule::horizontal(1).style(theme::separator).into());
     sections.push(fields.life().map(Message::Editor));
-    sections.push(rule::horizontal(1).into());
+    sections.push(rule::horizontal(1).style(theme::separator).into());
     sections.push(fields.notes().map(Message::Editor));
 
     let parents: Vec<PersonId> = tree.parents(person.id).iter().map(|(_, id)| id).collect();
@@ -295,7 +325,6 @@ pub fn view<'a>(
     let full: Vec<PersonId> = full.into_iter().map(|sibling| sibling.person).collect();
     let half: Vec<PersonId> = half.into_iter().map(|sibling| sibling.person).collect();
     let groups = [
-        (l.text(msg::FULL_CARD_PARENTS), parents),
         (
             l.format(msg::FULL_CARD_SIBLINGS, &[("count", full.len().into())]),
             full,
@@ -319,23 +348,31 @@ pub fn view<'a>(
             children,
         ),
     ];
-    let mut relationships = Vec::new();
+    let mut relationships: Vec<Element<'a, Message>> = fields
+        .parents(&parents)
+        .map(|section| section.map(Message::Editor))
+        .into_iter()
+        .collect();
     for (title, persons) in groups {
         if let Some(section) = relatives(l, tree, title, &persons) {
             relationships.push(section);
         }
     }
     if !relationships.is_empty() {
-        sections.push(rule::horizontal(1).into());
+        sections.push(rule::horizontal(1).style(theme::separator).into());
         sections.push(Column::with_children(relationships).spacing(10).into());
     }
 
     let content = Column::with_children(sections).spacing(14).padding(16);
-    container(iced::widget::scrollable(content).height(Length::Shrink))
-        .width(Length::Fixed(WIDTH))
-        .max_height(max_height)
-        .style(theme::panel)
-        .into()
+    container(
+        iced::widget::scrollable(content)
+            .style(theme::scrolling)
+            .height(Length::Shrink),
+    )
+    .width(Length::Fixed(WIDTH))
+    .max_height(max_height)
+    .style(theme::panel)
+    .into()
 }
 
 /// The suspected duplicates of a person, with the actions on them.
@@ -351,14 +388,14 @@ fn duplicates<'a>(
             let actions = row![
                 button(text(l.text(msg::DUPLICATE_MERGE)).size(12))
                     .padding([4, 8])
-                    .style(button::secondary)
+                    .style(theme::secondary)
                     .on_press(Message::Merge {
                         kept: person,
                         other: *other,
                     }),
                 button(text(l.text(msg::DUPLICATE_DISTINCT)).size(12))
                     .padding([4, 8])
-                    .style(button::secondary)
+                    .style(theme::secondary)
                     .on_press(Message::Distinct(person, *other)),
             ]
             .spacing(6);

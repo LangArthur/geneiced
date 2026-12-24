@@ -201,6 +201,14 @@ impl Cell {
 
     /// Where the texts of the cell go.
     pub fn label(&self, config: &FanChartConfig) -> LabelBox {
+        self.label_at_least(config, 0.0)
+    }
+
+    /// Where the texts of the cell go, at least `thickness` thick when the
+    /// ring is wide enough, for a line more than usual: texts running along
+    /// the ring then get a shorter box, which stays inside the cell. The
+    /// centre disc and texts across the ring keep their usual box.
+    pub fn label_at_least(&self, config: &FanChartConfig, thickness: f32) -> LabelBox {
         let padding = config.padding;
         if self.is_disc() {
             let radius = self.outer_radius;
@@ -219,7 +227,8 @@ impl Cell {
         let angle = (middle * TAU) as f32;
         let center = polar(mid_radius, middle);
         if self.generation < config.first_radial_generation {
-            let thickness = ((width - 2.0 * padding) * TANGENTIAL_FILL).max(0.0);
+            let room = (width - 2.0 * padding).max(0.0);
+            let thickness = (room * TANGENTIAL_FILL).max(thickness.min(room));
             // Half the length that stays inside the outer circle, then
             // inside the sides of the sector.
             let top = mid_radius + thickness / 2.0;

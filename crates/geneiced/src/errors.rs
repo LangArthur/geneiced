@@ -5,6 +5,7 @@
 
 use geneiced_core::{EditError, ModelError};
 use geneiced_gedcom::ExportError;
+use geneiced_gedcom::import::GedcomError;
 use geneiced_heredis::HeredisError;
 use geneiced_i18n::{Localizer, msg};
 use geneiced_storage::{StorageError, UnavailableReason};
@@ -46,11 +47,28 @@ pub fn heredis(l: &Localizer, error: &HeredisError) -> String {
     }
 }
 
+/// Why a GEDCOM file or a GEDZIP archive cannot be imported.
+pub fn gedcom(l: &Localizer, error: &GedcomError) -> String {
+    let path = |path: &std::path::Path| [("path", path.display().to_string().into())];
+    match error {
+        GedcomError::Read(p, _) => l.format(msg::ERROR_GEDCOM_READ, &path(p)),
+        GedcomError::TooLarge(p) => l.format(msg::ERROR_GEDCOM_TOO_LARGE, &path(p)),
+        GedcomError::NotGedcom(p) => l.format(msg::ERROR_GEDCOM_NOT_GEDCOM, &path(p)),
+        GedcomError::UnsupportedVersion(version) => l.format(
+            msg::ERROR_GEDCOM_VERSION,
+            &[("version", version.as_str().into())],
+        ),
+        GedcomError::NoPerson => l.text(msg::ERROR_GEDCOM_EMPTY),
+        GedcomError::Inconsistent(_) => l.text(msg::ERROR_GEDCOM_INCONSISTENT),
+    }
+}
+
 /// Why an import failed.
-pub fn import(l: &Localizer, error: &crate::import_page::ImportError) -> String {
-    use crate::import_page::ImportError;
+pub fn import(l: &Localizer, error: &crate::import_dialog::ImportError) -> String {
+    use crate::import_dialog::ImportError;
     match error {
         ImportError::Heredis(error) => heredis(l, error),
+        ImportError::Gedcom(error) => gedcom(l, error),
         ImportError::Storage(error) => describe(l, error),
         ImportError::Interrupted => l.text(msg::ERROR_INTERRUPTED),
     }
@@ -72,6 +90,7 @@ pub fn edit(l: &Localizer, error: &EditError) -> String {
     match error {
         EditError::BothParentsKnown => l.text(msg::EDIT_ERROR_BOTH_PARENTS),
         EditError::AlreadyParent => l.text(msg::EDIT_ERROR_ALREADY_PARENT),
+        EditError::NotParent => l.text(msg::EDIT_ERROR_NOT_PARENT),
         EditError::SameParent => l.text(msg::EDIT_ERROR_SAME_PARENT),
         EditError::Cycle | EditError::Model(ModelError::Cycle { .. }) => {
             l.text(msg::EDIT_ERROR_CYCLE)

@@ -19,6 +19,9 @@ type Theme = iced::Theme;
 /// Space between the checkbox and its focus ring.
 const RING_GAP: f32 = 2.0;
 const RING_WIDTH: f32 = 2.0;
+/// How far the focus ring goes past the checkbox and its label: an area that
+/// clips its contents needs this much room around them.
+pub const RING_OUTSET: f32 = RING_GAP + RING_WIDTH;
 
 /// Creates a [`Check`] with a label.
 pub fn check<'a, Message>(
@@ -143,10 +146,10 @@ where
         if tree.state.downcast_ref::<State>().focused {
             let bounds = layout.bounds();
             let ring = Rectangle {
-                x: bounds.x - RING_GAP,
-                y: bounds.y - RING_GAP,
-                width: bounds.width + 2.0 * RING_GAP,
-                height: bounds.height + 2.0 * RING_GAP,
+                x: bounds.x - RING_OUTSET,
+                y: bounds.y - RING_OUTSET,
+                width: bounds.width + 2.0 * RING_OUTSET,
+                height: bounds.height + 2.0 * RING_OUTSET,
             };
             renderer::Renderer::fill_quad(
                 renderer,

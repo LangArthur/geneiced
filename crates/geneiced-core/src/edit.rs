@@ -38,6 +38,8 @@ pub enum EditError {
     BothParentsKnown,
     #[error("this person is already a parent of the child")]
     AlreadyParent,
+    #[error("this person is not a parent of the child")]
+    NotParent,
     #[error("the two parents are the same person")]
     SameParent,
     #[error("a person can never be their own ancestor")]
@@ -102,7 +104,7 @@ pub enum KindInput {
 /// One change made by the user. Text fields hold the text as typed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Change {
-    /// First names, separated by spaces.
+    /// First names, separated by commas: one of them may hold a space.
     FirstNames(String),
     LastName(String),
     MarriedName(String),
@@ -115,6 +117,8 @@ pub enum Change {
     Noble(bool),
     /// The title of nobility; it makes the person noble.
     Title(String),
+    /// Whether the person is alive; ignored when their death is recorded.
+    Alive(bool),
     Notes(String),
     Picture(Option<PictureFile>),
     Date(EventRef, Date),
@@ -148,6 +152,10 @@ pub enum Change {
     /// partner, if they have one.
     AddEvent(KindInput),
     RemoveEvent(EventRef),
+    /// Merges the other copies of an event into it
+    /// ([`Event::is_duplicate_of`]): it takes in their details
+    /// ([`Event::absorb`]), and they are removed.
+    MergeDuplicates(EventId),
     /// Renames a place record, for every event that takes place there.
     RenamePlace(PlaceId, String),
 }
@@ -331,10 +339,12 @@ fn command_kind(change: &Change) -> CommandKind {
         | Change::Professions(_)
         | Change::Noble(_)
         | Change::Title(_)
+        | Change::Alive(_)
         | Change::Notes(_)
         | Change::Picture(_) => CommandKind::EditPerson,
         Change::AddEvent(_) => CommandKind::AddEvent,
         Change::RemoveEvent(_) => CommandKind::DeleteEvent,
+        Change::MergeDuplicates(_) => CommandKind::MergeEvents,
         Change::RenamePlace(..) => CommandKind::EditPlace,
         Change::Date(..)
         | Change::Place(..)
@@ -728,6 +738,34 @@ pub fn plan_add_outside_person(
     Ok(Command::new(CommandKind::AddOutsidePerson, operations))
 }
 
+/// Plans adding the person of `draft` to the other persons of `person`'s
+/// event `target`, the birth or death being created when it does not exist
+/// yet. The event links the new person to nobody: without other links to
+/// the family tree, they are an outside person.
+pub fn plan_add_associate(
+    tree: &FamilyTree,
+    ids: &mut Ids<'_>,
+    person: PersonId,
+    target: EventRef,
+    draft: &PersonDraft,
+) -> Result<Command, EditError> {
+    let added = draft.record.person.id;
+    let mut record = PersonRecord::of(tree, person).ok_or(ModelError::PersonNotFound(person))?;
+    let event = event_mut(ids, &mut record, target, true)?.ok_or(EditError::NotInEvent)?;
+    event.associates.push(added);
+    let event = event.clone();
+    let mut operations = draft_person_operations(tree, draft)?;
+    operations.push(match tree.event(event.id) {
+        Some(old) => Operation::UpdateEvent {
+            old: old.clone(),
+            new: event,
+        },
+        None => Operation::InsertEvent(event),
+    });
+    operations.extend(draft_event_operations(draft));
+    Ok(Command::new(CommandKind::AddOutsidePerson, operations))
+}
+
 /// Plans adding the person of `draft` as the partner of `person` in their
 /// marriage `marriage`, in place of its partner if it has one. The marriage
 /// links the new spouse to nobody else: without other links to the family
@@ -856,15 +894,17 @@ fn join_parents(
     Ok(operations)
 }
 
-/// The sex suggested for a new parent of `child`: the opposite of the
-/// existing parent's, if any.
+/// The sex suggested for a new parent of `child`: female when their only
+/// parent is a man, male otherwise.
 pub fn suggested_parent_sex(tree: &FamilyTree, child: PersonId) -> Sex {
     let parents = tree.parents(child);
-    match (parents.first, parents.second) {
-        (Some(only), None) | (None, Some(only)) => tree
-            .person(only)
-            .map_or(Sex::Unknown, |parent| parent.sex.opposite()),
-        _ => Sex::Unknown,
+    let only = match (parents.first, parents.second) {
+        (Some(only), None) | (None, Some(only)) => tree.person(only).map(|parent| parent.sex),
+        _ => None,
+    };
+    match only {
+        Some(Sex::Male) => Sex::Female,
+        _ => Sex::Male,
     }
 }
 
@@ -900,7 +940,7 @@ fn apply_change(
     let mut effect = ChangeEffect::default();
     match change {
         Change::FirstNames(text) => {
-            person.first_names = text.split_whitespace().map(str::to_owned).collect();
+            person.first_names = text.split(',').map(str::to_owned).collect();
         }
         Change::LastName(text) => person.last_name = text,
         Change::MarriedName(text) => person.married_name = Some(text),
@@ -918,6 +958,7 @@ fn apply_change(
             };
         }
         Change::Title(text) => person.noble_title = Some(text),
+        Change::Alive(alive) => person.alive = alive,
         Change::Notes(text) => person.notes = text,
         Change::Picture(picture) => person.picture = picture,
         Change::Date(target, date) => {
@@ -1085,9 +1126,31 @@ fn apply_change(
                 record.events.remove(index);
             }
         }
+        Change::MergeDuplicates(id) => {
+            let kept = record
+                .index(EventRef::Event(id))
+                .ok_or(ModelError::EventNotFound(id))?;
+            let mut merged = record.events[kept].clone();
+            let copies: Vec<Event> = record
+                .events
+                .iter()
+                .filter(|event| event.is_duplicate_of(&merged))
+                .cloned()
+                .collect();
+            for copy in &copies {
+                merged.absorb(copy);
+            }
+            record.events[kept] = merged;
+            record
+                .events
+                .retain(|event| !copies.iter().any(|copy| copy.id == event.id));
+        }
         Change::RenamePlace(..) => {}
     }
     record.person = record.person.clone().normalized();
+    if record.unique_event(EventKind::Death).is_some() {
+        record.person.alive = false;
+    }
     Ok(effect)
 }
 

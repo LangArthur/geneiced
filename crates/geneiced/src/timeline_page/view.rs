@@ -1,5 +1,6 @@
-//! Layout of the timeline page: toolbar, timeline, event card, the list of
-//! event types and the person filter.
+//! Layout of the timeline page: the timeline, the filters floating at its
+//! top right (the list of event types and the person filter), the button
+//! fitting it to the screen and the event card.
 
 use geneiced_core::{Event, EventPlace, FamilyTree, PersonId};
 use geneiced_i18n::{Localizer, MessageId, msg};
@@ -7,109 +8,93 @@ use iced::widget::{
     Column, button, canvas, center, checkbox, column, container, mouse_area, opaque, pin, row,
     rule, scrollable, space, stack, text, text_input, tooltip,
 };
-use iced::{Alignment, Element, Length, Padding};
+use iced::{Alignment, Element, Font, Length};
 
 use super::canvas::TimelineCanvas;
 use super::{
     Message, PERSON_SEARCH_INPUT, Panel, TimelineView, event_kind_name, event_name, event_types,
 };
-use crate::person_search;
+use crate::band::Band;
 use crate::selectable::selectable;
-use crate::theme;
+use crate::{floating, icons, measure, person_search, theme};
 
-const TOOLBAR_HEIGHT: f32 = 52.0;
+/// The button fitting the timeline to the screen, which has an icon and no
+/// text.
+pub const FIT_BUTTON: &str = "timeline-fit-button";
+
 const CARD_WIDTH: f32 = 320.0;
 /// Space between an event and its card, and around the view.
 const CARD_MARGIN: f32 = 12.0;
 /// Height kept available for a card near the bottom of the view.
 const CARD_MIN_HEIGHT: f32 = 260.0;
+/// Width of the list of event types, and least width of the box of the
+/// filters above it.
 const FILTER_WIDTH: f32 = 280.0;
+/// Least space between a filter's label and its value.
+const FILTER_LABEL_GAP: f32 = 16.0;
+/// Space on each side of the contents of a filter's value.
+const VALUE_PADDING: f32 = 8.0;
+/// Space between a filter's value and its arrow.
+const VALUE_ICON_GAP: f32 = 4.0;
+/// Space between the button fitting the timeline to the screen and the box
+/// of the filters on its right.
+const FIT_GAP: f32 = 8.0;
 /// Event types listed before the list scrolls.
 const FILTER_VISIBLE: usize = 10;
 const FILTER_LIST_HEIGHT: f32 = 340.0;
 
-pub fn view<'a>(
+/// The timeline page, with `band` at its top; `wrap` turns its messages
+/// into the application's.
+pub fn view<'a, M: 'a>(
+    page: &'a TimelineView,
+    tree: &'a FamilyTree,
+    l: &'a Localizer,
+    band: Option<Band<'a, M>>,
+    wrap: fn(Message) -> M,
+) -> Element<'a, M> {
+    let mut content = column![];
+    if let Some(band) = band {
+        content = content.push(band.content);
+    }
+    content
+        .push(body(page, tree, l).map(wrap))
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .into()
+}
+
+/// The timeline with its controls floating over it at the top right (see
+/// [`filters`]). The card of an event is drawn over them (it is closed while
+/// a list is open).
+fn body<'a>(
     page: &'a TimelineView,
     tree: &'a FamilyTree,
     l: &'a Localizer,
 ) -> Element<'a, Message> {
-    let content = column![toolbar(page, l), body(page, tree, l)];
-    let mut layers: Vec<Element<'a, Message>> = vec![content.into()];
-    match page.panel {
-        Some(Panel::Types) => layers.push(filter_panel(page, tree, l)),
-        Some(Panel::Persons) => layers.push(persons_panel(page, tree, l)),
-        None => {}
+    let mut layers = vec![timeline(page, tree, l)];
+    if page.panel.is_some() {
+        // A click anywhere outside the filters and their list closes it.
+        layers.push(
+            mouse_area(container(space()).width(Length::Fill).height(Length::Fill))
+                .on_press(Message::CloseFilter)
+                .into(),
+        );
     }
+    layers.push(filters(page, tree, l));
+    layers.extend(event_card(page, tree, l));
     stack(layers)
         .width(Length::Fill)
         .height(Length::Fill)
         .into()
 }
 
-fn toolbar<'a>(page: &'a TimelineView, l: &'a Localizer) -> Element<'a, Message> {
-    let mut bar = row![
-        text(l.format(msg::TIMELINE_COUNT, &[("count", page.layout.len().into())])).size(14),
-        text(l.text(msg::TIMELINE_EXACT_ONLY))
-            .size(13)
-            .style(theme::muted),
-        space::horizontal(),
-    ]
-    .spacing(12)
-    .align_y(Alignment::Center);
-    let hidden = page.settings.hidden().count();
-    if hidden > 0 {
-        bar = bar.push(
-            text(l.format(msg::TIMELINE_TYPES_HIDDEN, &[("count", hidden.into())]))
-                .size(13)
-                .style(theme::muted),
-        );
-    }
-    if !page.persons.is_empty() {
-        bar = bar.push(
-            text(l.format(
-                msg::TIMELINE_PERSONS_COUNT,
-                &[("count", page.persons.len().into())],
-            ))
-            .size(13)
-            .style(theme::muted),
-        );
-    }
-    let style = |panel: Panel| {
-        if page.panel == Some(panel) {
-            button::primary
-        } else {
-            button::secondary
-        }
-    };
-    bar = bar
-        .push(
-            button(text(l.text(msg::TIMELINE_TYPES)).size(14))
-                .padding([6, 12])
-                .style(style(Panel::Types))
-                .on_press(Message::ToggleFilter),
-        )
-        .push(
-            button(text(l.text(msg::TIMELINE_PERSONS)).size(14))
-                .padding([6, 12])
-                .style(style(Panel::Persons))
-                .on_press(Message::TogglePersons),
-        )
-        .push(
-            button(text(l.text(msg::TIMELINE_FIT)).size(14))
-                .padding([6, 12])
-                .style(button::secondary)
-                .on_press_maybe((!page.layout.is_empty()).then_some(Message::Fit)),
-        );
-    container(bar)
-        .padding([0, 12])
-        .height(Length::Fixed(TOOLBAR_HEIGHT))
-        .width(Length::Fill)
-        .align_y(Alignment::Center)
-        .style(theme::bar)
-        .into()
+/// Whether there are events to draw.
+fn shows_timeline(page: &TimelineView) -> bool {
+    page.stack.is_some() && !page.layout.is_empty()
 }
 
-fn body<'a>(
+/// The events on their axis, or a text saying why there is none.
+fn timeline<'a>(
     page: &'a TimelineView,
     tree: &'a FamilyTree,
     l: &'a Localizer,
@@ -127,7 +112,7 @@ fn body<'a>(
             return center(text(l.text(message)).style(theme::muted)).into();
         }
     };
-    let timeline = canvas(TimelineCanvas {
+    canvas(TimelineCanvas {
         layout: &page.layout,
         stacking: &stack_state.stacking,
         detail: stack_state.detail,
@@ -139,15 +124,138 @@ fn body<'a>(
         revision: page.revision,
     })
     .width(Length::Fill)
-    .height(Length::Fill);
+    .height(Length::Fill)
+    .into()
+}
 
-    let mut layers: Vec<Element<'a, Message>> = vec![timeline.into()];
-    if let Some(card) = event_card(page, tree, l) {
-        layers.push(card);
+/// The filters, floating at the top right in a box: each its label on the
+/// left and its value on the right, which opens its list under the box,
+/// then the note saying which events are placed. On the left of the box,
+/// the button fitting the timeline to the screen, when there are events.
+fn filters<'a>(
+    page: &'a TimelineView,
+    tree: &'a FamilyTree,
+    l: &'a Localizer,
+) -> Element<'a, Message> {
+    let hidden = page.settings.hidden().count();
+    let chosen = page.persons.len();
+    let types = l.text(msg::TIMELINE_TYPES);
+    let types_value = l.format(msg::TIMELINE_TYPES_VALUE, &[("count", hidden.into())]);
+    let persons = l.text(msg::TIMELINE_PERSONS);
+    let persons_value = l.format(msg::TIMELINE_PERSONS_VALUE, &[("count", chosen.into())]);
+    let width = filters_width(
+        [(&types, &types_value), (&persons, &persons_value)],
+        |content| measure::text_width(content, floating::TEXT_SIZE, Font::DEFAULT),
+    );
+
+    let heading = row![
+        icons::filter(theme::muted_text),
+        text(l.text(msg::TIMELINE_FILTERS))
+            .size(13)
+            .style(theme::muted),
+    ]
+    .spacing(6)
+    .align_y(Alignment::Center);
+    let content = column![
+        heading,
+        floating::setting(
+            types,
+            filter_value(
+                types_value,
+                hidden > 0,
+                page.panel == Some(Panel::Types),
+                Message::ToggleFilter,
+            ),
+        ),
+        floating::setting(
+            persons,
+            filter_value(
+                persons_value,
+                chosen > 0,
+                page.panel == Some(Panel::Persons),
+                Message::TogglePersons,
+            ),
+        ),
+        container(rule::horizontal(1).style(theme::separator)).padding([2, 0]),
+        // The whole sentence, on as many lines as the box needs.
+        text(l.text(msg::TIMELINE_EXACT_ONLY))
+            .size(13)
+            .style(theme::muted),
+    ]
+    .spacing(6);
+    // The button stays beside the box, whatever the width of the list under
+    // them.
+    let mut top = row![].spacing(FIT_GAP);
+    if shows_timeline(page) {
+        top = top.push(
+            container(floating::icon_button(
+                icons::fit_to_screen,
+                l.text(msg::TIMELINE_FIT),
+                theme::floating_button,
+                Message::Fit,
+            ))
+            .id(FIT_BUTTON),
+        );
     }
-    stack(layers)
-        .width(Length::Fill)
-        .height(Length::Fill)
+    let top = top.push(
+        container(content)
+            .width(Length::Fixed(width))
+            .padding(floating::BOX_PADDING)
+            .style(theme::floating),
+    );
+    let mut controls = column![top].spacing(4).align_x(Alignment::End);
+    match page.panel {
+        Some(Panel::Types) => controls = controls.push(filter_panel(page, tree, l)),
+        Some(Panel::Persons) => controls = controls.push(persons_panel(page, tree, l)),
+        None => {}
+    }
+    floating::placed(
+        controls,
+        Alignment::End,
+        Alignment::Start,
+        floating::BOX_MARGIN,
+    )
+}
+
+/// Width of the box of the filters: as wide as the list of event types
+/// under it, or as its widest row of a label and a value when that is wider,
+/// `width` measuring a text on one line.
+fn filters_width(rows: [(&str, &str); 2], width: impl Fn(&str) -> f32) -> f32 {
+    let widest = rows
+        .into_iter()
+        .map(|(label, value)| {
+            width(label).ceil()
+                + FILTER_LABEL_GAP
+                + width(value).ceil()
+                + VALUE_ICON_GAP
+                + icons::CHEVRON_SIZE
+                + 2.0 * VALUE_PADDING
+        })
+        .fold(0.0, f32::max);
+    (widest + 2.0 * floating::BOX_PADDING).max(FILTER_WIDTH)
+}
+
+/// The value of a filter, which opens its list: highlighted while the
+/// filter is `active`, filled while its list is `open`.
+fn filter_value<'a>(
+    value: String,
+    active: bool,
+    open: bool,
+    message: Message,
+) -> Element<'a, Message> {
+    let color = if active {
+        theme::link_text
+    } else {
+        theme::panel_text
+    };
+    let content = row![floating::row_text(value), icons::chevron_down(color)]
+        .spacing(VALUE_ICON_GAP)
+        .align_y(Alignment::Center);
+    button(container(content).center_y(Length::Fill))
+        .height(Length::Fixed(floating::ROW_HEIGHT))
+        .padding([0.0, VALUE_PADDING])
+        .style(theme::filter_value(active, open))
+        .on_press(message)
         .into()
 }
 
@@ -324,8 +432,10 @@ fn filter_panel<'a>(
     let panel = container(
         column![
             actions,
-            scrollable(container(list).padding([4, 8])).height(height),
-            rule::horizontal(1),
+            scrollable(container(list).padding([4, 8]))
+                .style(theme::scrolling)
+                .height(height),
+            rule::horizontal(1).style(theme::separator),
             container(outside).padding([4, 8]),
         ]
         .spacing(6),
@@ -333,7 +443,7 @@ fn filter_panel<'a>(
     .padding(8)
     .width(Length::Fixed(FILTER_WIDTH))
     .style(theme::panel);
-    under_toolbar(panel.into())
+    panel.into()
 }
 
 /// The person filter: the chosen persons, each removable, the link opening
@@ -406,7 +516,9 @@ fn persons_panel<'a>(
             .style(theme::muted),
     ]
     .spacing(4);
-    content = content.push(rule::horizontal(1)).push(related);
+    content = content
+        .push(rule::horizontal(1).style(theme::separator))
+        .push(related);
     if !page.persons.is_empty() {
         content = content.push(
             button(text(l.text(msg::TIMELINE_SHOW_EVERYONE)).size(13))
@@ -419,21 +531,28 @@ fn persons_panel<'a>(
         .padding(12)
         .width(Length::Fixed(person_search::RESULTS_WIDTH + 24.0))
         .style(theme::panel);
-    under_toolbar(panel.into())
+    panel.into()
 }
 
-/// A list under the toolbar on the right; a click anywhere outside it
-/// closes it.
-fn under_toolbar(panel: Element<'_, Message>) -> Element<'_, Message> {
-    let dismiss = mouse_area(container(space()).width(Length::Fill).height(Length::Fill))
-        .on_press(Message::CloseFilter);
-    let positioned = container(opaque(panel))
-        .width(Length::Fill)
-        .align_x(Alignment::End)
-        .padding(Padding {
-            top: TOOLBAR_HEIGHT,
-            right: CARD_MARGIN,
-            ..Padding::ZERO
-        });
-    stack![dismiss, positioned].into()
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_filters_are_as_wide_as_their_list_or_their_widest_row() {
+        // Seven units a letter.
+        let width = |text: &str| 7.0 * text.chars().count() as f32;
+        let short = filters_width([("Event types", "All"), ("Persons", "Everyone")], width);
+        assert_eq!(short, FILTER_WIDTH);
+        let label = "A very long label of a filter";
+        let long = filters_width([(label, "12 hidden"), ("Persons", "Everyone")], width);
+        let row = width(label)
+            + FILTER_LABEL_GAP
+            + width("12 hidden")
+            + VALUE_ICON_GAP
+            + icons::CHEVRON_SIZE
+            + 2.0 * VALUE_PADDING;
+        assert_eq!(long, row + 2.0 * floating::BOX_PADDING);
+        assert!(long > FILTER_WIDTH);
+    }
 }

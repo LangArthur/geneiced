@@ -8,11 +8,12 @@ use std::borrow::Cow;
 
 use fluent_bundle::concurrent::FluentBundle;
 use fluent_bundle::{FluentArgs, FluentResource, FluentValue};
+use geneiced_core::calendar::roman_numeral;
 use geneiced_core::kinship::Relation;
 use geneiced_core::search::fold;
 use geneiced_core::{
     Ceremony, CommandKind, Date, Event, EventKind, FamilyTree, ImportIssue, ImportSubject,
-    ImportWarning, Language, PartialDate, Person, Qualifier, Sex,
+    ImportWarning, Language, PartialDate, Person, Qualifier, RepublicanDate, Sex,
 };
 use unic_langid::{LanguageIdentifier, langid};
 
@@ -184,17 +185,64 @@ impl Localizer {
         }
     }
 
+    /// A day written out like the dates of a tree, "14 November 1850", from
+    /// its numbers in any calendar with the Gregorian months (such as the
+    /// Julian 29 February 1700).
+    pub fn day_month_year(&self, year: i32, month: u8, day: u8) -> String {
+        self.format(
+            msg::DATE_DAY_MONTH_YEAR,
+            &[
+                ("day", i64::from(day).into()),
+                ("month", self.month(month).into()),
+                ("year", year.to_string().into()),
+            ],
+        )
+    }
+
+    /// A day of the republican calendar: "9 Thermidor, Year II", or
+    /// "9 thermidor an II" in French.
+    pub fn republican_date(&self, date: &RepublicanDate) -> String {
+        let year = roman_numeral(date.year());
+        if date.month() == RepublicanDate::COMPLEMENTARY {
+            return self.format(
+                msg::REPUBLICAN_COMPLEMENTARY_DATE,
+                &[("day", i64::from(date.day()).into()), ("year", year.into())],
+            );
+        }
+        self.format(
+            msg::REPUBLICAN_DATE,
+            &[
+                ("day", i64::from(date.day()).into()),
+                ("month", self.republican_month(date.month()).into()),
+                ("year", year.into()),
+            ],
+        )
+    }
+
+    /// The name of a month of the republican calendar, or of its
+    /// complementary days ([`RepublicanDate::COMPLEMENTARY`]).
+    pub fn republican_month(&self, month: u8) -> String {
+        if month == RepublicanDate::COMPLEMENTARY {
+            return self.text(msg::REPUBLICAN_COMPLEMENTARY_DAYS);
+        }
+        usize::from(month)
+            .checked_sub(1)
+            .and_then(|index| msg::REPUBLICAN_MONTHS.get(index))
+            .map_or_else(|| month.to_string(), |id| self.text(*id))
+    }
+
+    /// A republican year: "Year II", or "an II" in French.
+    pub fn republican_year(&self, year: u16) -> String {
+        self.format(
+            msg::REPUBLICAN_YEAR,
+            &[("year", roman_numeral(year).into())],
+        )
+    }
+
     fn partial_date(&self, date: &PartialDate) -> String {
         let year = date.year().to_string();
         match (date.month(), date.day()) {
-            (Some(month), Some(day)) => self.format(
-                msg::DATE_DAY_MONTH_YEAR,
-                &[
-                    ("day", i64::from(day).into()),
-                    ("month", self.month(month).into()),
-                    ("year", year.into()),
-                ],
-            ),
+            (Some(month), Some(day)) => self.day_month_year(date.year(), month, day),
             (Some(month), None) => self.format(
                 msg::DATE_MONTH_YEAR,
                 &[("month", self.month(month).into()), ("year", year.into())],
@@ -241,6 +289,8 @@ impl Localizer {
         self.text(match kind {
             CommandKind::RenameTree => msg::COMMAND_RENAME_TREE,
             CommandKind::AddParent => msg::COMMAND_ADD_PARENT,
+            CommandKind::RemoveParent => msg::COMMAND_REMOVE_PARENT,
+            CommandKind::ReplaceParent => msg::COMMAND_REPLACE_PARENT,
             CommandKind::AddChild => msg::COMMAND_ADD_CHILD,
             CommandKind::AddOutsidePerson => msg::COMMAND_ADD_OUTSIDE_PERSON,
             CommandKind::AddSpouse => msg::COMMAND_ADD_SPOUSE,
@@ -252,9 +302,14 @@ impl Localizer {
             CommandKind::EditPlace => msg::COMMAND_EDIT_PLACE,
             CommandKind::EditEventType => msg::COMMAND_EDIT_EVENT_TYPE,
             CommandKind::MergePersons => msg::COMMAND_MERGE_PERSONS,
+            CommandKind::MergeEvents => msg::COMMAND_MERGE_EVENTS,
             CommandKind::MarkDistinct => msg::COMMAND_MARK_DISTINCT,
             CommandKind::DismissImportWarning => msg::COMMAND_DISMISS_IMPORT_WARNING,
             CommandKind::ChangeRoot => msg::COMMAND_CHANGE_ROOT,
+            CommandKind::AddNote => msg::COMMAND_ADD_NOTE,
+            CommandKind::EditNote => msg::COMMAND_EDIT_NOTE,
+            CommandKind::DeleteNote => msg::COMMAND_DELETE_NOTE,
+            CommandKind::DeleteTag => msg::COMMAND_DELETE_TAG,
         })
     }
 
@@ -667,6 +722,8 @@ mod tests {
             "title",
             "code",
             "dates",
+            "text",
+            "kind",
         ]
         .into_iter()
         .map(|name| (name, FluentValue::from("x")))
@@ -682,10 +739,8 @@ mod tests {
             ("degree", FluentValue::from(12)),
             ("removed", FluentValue::from(3)),
             ("age", FluentValue::from(80)),
-            ("youngest_min", FluentValue::from(1)),
-            ("youngest_max", FluentValue::from(40)),
-            ("oldest_min", FluentValue::from(20)),
-            ("oldest_max", FluentValue::from(120)),
+            ("youngest", FluentValue::from(10)),
+            ("oldest", FluentValue::from(80)),
             ("items", FluentValue::from("x")),
             ("shown", FluentValue::from("x")),
             ("total", FluentValue::from("x")),
@@ -707,6 +762,35 @@ mod tests {
                 assert!(!text.trim().is_empty(), "{language:?} {id:?} is empty");
             }
         }
+    }
+
+    #[test]
+    fn days_of_other_calendars_are_written_out() {
+        let en = Localizer::new(Language::English);
+        let fr = Localizer::new(Language::French);
+        assert_eq!(en.day_month_year(1700, 2, 29), "29 February 1700");
+        assert_eq!(fr.day_month_year(1700, 2, 1), "1er février 1700");
+        let thermidor = RepublicanDate::new(2, 11, 9).unwrap();
+        assert_eq!(en.republican_date(&thermidor), "9 Thermidor, Year II");
+        assert_eq!(fr.republican_date(&thermidor), "9 thermidor an II");
+        let first = RepublicanDate::new(14, 1, 1).unwrap();
+        assert_eq!(fr.republican_date(&first), "1er vendémiaire an XIV");
+        let complementary = RepublicanDate::new(3, RepublicanDate::COMPLEMENTARY, 6).unwrap();
+        assert_eq!(
+            en.republican_date(&complementary),
+            "Complementary day 6, Year III"
+        );
+        assert_eq!(
+            fr.republican_date(&complementary),
+            "6e jour complémentaire an III"
+        );
+        let first_complementary = RepublicanDate::new(3, RepublicanDate::COMPLEMENTARY, 1).unwrap();
+        assert_eq!(
+            fr.republican_date(&first_complementary),
+            "1er jour complémentaire an III"
+        );
+        assert_eq!(en.republican_year(8), "Year VIII");
+        assert_eq!(fr.republican_year(8), "an VIII");
     }
 
     #[test]
@@ -770,16 +854,20 @@ mod tests {
     }
 
     #[test]
-    fn timeline_counts_follow_each_language() {
+    fn timeline_filter_values_follow_each_language() {
         let en = Localizer::new(Language::English);
         let fr = Localizer::new(Language::French);
-        let count = |localizer: &Localizer, n: usize| {
-            localizer.format(msg::TIMELINE_COUNT, &[("count", n.into())])
+        let value = |localizer: &Localizer, id: MessageId, n: usize| {
+            localizer.format(id, &[("count", n.into())])
         };
-        assert_eq!(count(&en, 1), "1 event");
-        assert_eq!(count(&en, 0), "0 events");
-        assert_eq!(count(&fr, 0), "0 événement");
-        assert_eq!(count(&fr, 2), "2 événements");
+        assert_eq!(value(&en, msg::TIMELINE_TYPES_VALUE, 0), "All");
+        assert_eq!(value(&en, msg::TIMELINE_TYPES_VALUE, 3), "3 hidden");
+        assert_eq!(value(&fr, msg::TIMELINE_TYPES_VALUE, 1), "1 masqué");
+        assert_eq!(value(&fr, msg::TIMELINE_TYPES_VALUE, 3), "3 masqués");
+        assert_eq!(value(&en, msg::TIMELINE_PERSONS_VALUE, 0), "Everyone");
+        assert_eq!(value(&en, msg::TIMELINE_PERSONS_VALUE, 1), "1 person");
+        assert_eq!(value(&fr, msg::TIMELINE_PERSONS_VALUE, 0), "Tout le monde");
+        assert_eq!(value(&fr, msg::TIMELINE_PERSONS_VALUE, 2), "2 personnes");
     }
 
     #[test]

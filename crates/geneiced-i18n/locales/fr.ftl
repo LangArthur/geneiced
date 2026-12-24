@@ -10,12 +10,32 @@ unknown = Inconnu
 
 menu-file = Fichier
 menu-file-new-tree = Nouvel arbre…
-menu-file-open-tree = Ouvrir un arbre…
-menu-toggle-navigation = Afficher ou masquer la navigation
-menu-tree = Arbre
-menu-tree-change-root = Changer la personne racine…
+menu-file-open = Ouvrir…
+menu-file-open-recent = Ouvrir un arbre récent
+menu-file-save = Enregistrer
+menu-file-save-as = Enregistrer sous…
+menu-file-export = Exporter…
+menu-file-import = Importer…
+menu-file-settings = Paramètres…
+menu-file-quit = Quitter
+menu-edit = Édition
+menu-edit-undo = Annuler
+menu-edit-redo = Rétablir
+menu-undo-hint = Annuler (Ctrl+Z)
+menu-redo-hint = Rétablir (Ctrl+Y)
+menu-edit-cut = Couper
+menu-edit-copy = Copier
+menu-edit-paste = Coller
+menu-edit-find = Rechercher
+menu-edit-change-root = Changer la personne racine…
+menu-tools = Outils
+menu-tools-republican = Convertisseur du calendrier républicain
+menu-tools-julian = Convertisseur du calendrier julien
 menu-help = Aide
+menu-help-check-updates = Rechercher des mises à jour
 menu-help-about = À propos de Geneiced…
+menu-reduce-navigation = Réduire la barre de navigation
+menu-expand-navigation = Développer la barre de navigation
 
 ## Navigation bar
 
@@ -24,9 +44,7 @@ nav-outside-persons = Personnes extérieures
 nav-timeline = Frise chronologique
 nav-statistics = Statistiques
 nav-relationship = Calcul de parenté
-nav-export = Export
-nav-import = Importer
-nav-settings = Paramètres
+nav-notes = Notes
 
 ## Start-up
 
@@ -39,7 +57,6 @@ library-error-help = Geneiced enregistre vos arbres dans { $path }. Vérifiez qu
 
 ## Dialogs
 
-dialog-cancel = Annuler
 dialog-create = Créer
 dialog-open = Ouvrir
 dialog-close = Fermer
@@ -77,13 +94,14 @@ open-tree-unavailable = Impossible à ouvrir : { $reason }
 ## Persons
 
 person-first-names = Prénoms
-person-first-names-placeholder = Séparés par des espaces
+person-first-names-placeholder = Séparés par des virgules
 person-last-name = Nom (nom de naissance)
 person-sex = Sexe
 person-married-name = Nom d’usage
 person-nicknames = Surnoms
 person-nicknames-placeholder = Séparés par des virgules
 person-noble = Noble
+person-alive = En vie
 person-title = Titre de noblesse
 sex-male = H
 sex-female = F
@@ -92,9 +110,51 @@ sex-male-long = Homme
 sex-female-long = Femme
 sex-unknown-long = Inconnu
 
-## Export page
+## Save as
 
-export-intro = Tout l’arbre est exporté en GEDCOM 7, le format standard lu par la plupart des logiciels de généalogie. Rien n’est filtré : les personnes vivantes sont incluses.
+save-as-title = Enregistrer sous
+save-as-help = Une copie de l’arbre, avec ses photos, est enregistrée dans la bibliothèque sous un nouveau nom, puis s’ouvre. L’arbre tel qu’il est maintenant reste inchangé.
+save-as-name = Nom de la copie
+save-as-default-name = { $name } (copie)
+save-as-name-required = Saisissez un nom pour la copie.
+save-as-save = Enregistrer
+save-as-busy = Enregistrement…
+
+## Calendar converters
+
+converter-republican = Calendrier républicain
+converter-julian = Calendrier julien
+converter-gregorian = Calendrier grégorien
+converter-close = Fermer le convertisseur
+converter-full-date = Saisissez une date complète : JJ/MM/AAAA.
+converter-no-equivalent = Cette date n’a pas d’équivalent dans l’autre calendrier.
+converter-outside-republican = Seules les années I à XIV (du { $start } au { $end }) peuvent être converties.
+republican-month-1 = vendémiaire
+republican-month-2 = brumaire
+republican-month-3 = frimaire
+republican-month-4 = nivôse
+republican-month-5 = pluviôse
+republican-month-6 = ventôse
+republican-month-7 = germinal
+republican-month-8 = floréal
+republican-month-9 = prairial
+republican-month-10 = messidor
+republican-month-11 = thermidor
+republican-month-12 = fructidor
+republican-complementary-days = jours complémentaires
+republican-year = an { $year }
+republican-date = { $day ->
+    [1] 1er
+   *[other] { $day }
+} { $month } an { $year }
+republican-complementary-date = { $day ->
+    [1] 1er
+   *[other] { $day }e
+} jour complémentaire an { $year }
+
+## Export dialog
+
+export-title = Exporter l’arbre
 export-contents = Contenu de l’export
 export-persons = Personnes
 export-families = Familles
@@ -102,8 +162,8 @@ export-events = Événements
 export-sources = Sources
 export-pictures = Photos
 export-format = Format
-export-format-gedcom = Fichier GEDCOM 7 (.ged)
-export-format-gedcom-help = L’arbre dans un fichier texte, sans les photos.
+export-format-gedcom = GEDCOM 7 (.ged)
+export-format-gedcom-help = Format standard lu par la plupart des logiciels de généalogie. Les photos ne sont pas exportées, seulement le texte.
 export-format-gedzip = Archive GEDZIP (.gdz)
 export-format-gedzip-help = Le fichier GEDCOM 7 et les photos de profil dans un seul fichier zip. Tous les logiciels de généalogie ne savent pas encore le lire.
 export-button = Exporter…
@@ -135,15 +195,18 @@ tree-unavailable = L’arbre ne peut pas être affiché.
 
 ## Timeline page
 
-timeline-count = { $count ->
-    [one] { $count } événement
-   *[other] { $count } événements
-}
 timeline-exact-only = Seuls les événements à date exacte (jour, mois et année) sont affichés.
 timeline-types = Types d’événements
-timeline-types-hidden = { $count ->
-    [one] { $count } type masqué
-   *[other] { $count } types masqués
+timeline-filters = Filtres
+timeline-types-value = { $count ->
+    [0] Tous
+    [one] { $count } masqué
+   *[other] { $count } masqués
+}
+timeline-persons-value = { $count ->
+    [0] Tout le monde
+    [one] { $count } personne
+   *[other] { $count } personnes
 }
 timeline-types-all = Tout afficher
 timeline-types-none = Tout masquer
@@ -158,10 +221,6 @@ timeline-card-help = Cliquez sur un nom pour afficher la personne dans l’arbre
 timeline-persons = Personnes
 timeline-persons-help = N’afficher que les événements de certaines personnes.
 timeline-persons-chosen = Seuls les événements de ces personnes sont affichés.
-timeline-persons-count = { $count ->
-    [one] Événements d’une personne
-   *[other] Événements de { $count } personnes
-}
 timeline-remove-person = Retirer du filtre
 timeline-related-events = Tous les événements liés
 timeline-related-events-help = Aussi les événements où elles figurent parmi les autres personnes (témoins, parrains…).
@@ -209,19 +268,24 @@ stats-latest-date = Date la plus récente
 stats-quality = Qualité des données
 stats-with-birth-date = Avec une date de naissance
 stats-with-death-date = Avec une date de décès
+stats-alive = En vie
 stats-with-place = Avec un lieu
 stats-with-source = Avec une source
 stats-with-warnings = Avec des alertes sur les données
 stats-suspected-duplicates = Doublons possibles
 stats-incomplete = Fiches incomplètes
-stats-incomplete-help = Une fiche est incomplète sans prénoms, nom, sexe, date de naissance, date de décès (sauf si la personne est peut-être encore en vie : née il y a moins de 100 ans, sans décès enregistré) ou date de l’un de ses mariages.
+stats-incomplete-help = Une fiche est incomplète sans prénoms, nom, sexe, date de naissance, date de décès (sauf si la case « En vie » de la personne est cochée) ou date de l’un de ses mariages.
+stats-incomplete-help-strict = La complétion stricte est activée : une fiche est incomplète sans prénoms, nom, sexe, date de naissance exacte, date de décès exacte (sauf si la case « En vie » de la personne est cochée) ou date exacte de l’un de ses mariages. Une date exacte a un jour, un mois et une année.
 stats-incomplete-total = Fiches incomplètes
 stats-missing-first-names = Sans prénoms
 stats-missing-last-name = Sans nom
 stats-missing-sex = Sexe inconnu
-stats-missing-birth-date = Sans date de naissance
-stats-missing-death-date = Sans date de décès
+stats-missing-birth-date = Naissance non renseignée
+stats-missing-death-date = Décès non renseigné
 stats-missing-marriage-date = Avec un mariage non daté
+stats-missing-birth-date-exact = Sans date de naissance exacte renseigné
+stats-missing-death-date-exact = Sans date de décès exacte renseigné
+stats-missing-marriage-date-exact = Avec un mariage sans date exacte
 stats-incomplete-list = Fiches à compléter
 stats-incomplete-list-help = Les plus proches de la personne racine d’abord. Cliquez sur un nom pour afficher la personne dans l’arbre.
 stats-incomplete-none = Toutes les fiches sont complètes.
@@ -238,6 +302,9 @@ stats-item-sex = sexe
 stats-item-birth-date = date de naissance
 stats-item-death-date = date de décès
 stats-item-marriage-date = date de mariage
+stats-item-birth-date-exact = date de naissance exacte
+stats-item-death-date-exact = date de décès exacte
+stats-item-marriage-date-exact = date de mariage exacte
 stats-incomplete-shown = { $shown } sur { $total } affichées
 stats-incomplete-more = { $count ->
     [one] En afficher 1 de plus
@@ -540,14 +607,41 @@ kin-step-child = { $generations ->
    *[other] { $descendant } par alliance
 }
 
+## Notes page
+
+notes-new = Nouvelle note
+notes-empty = Aucune note pour l’instant. Notez ici vos pistes, les actes à chercher et ce qu’il reste à faire.
+notes-none-tagged = Aucune note n’a les étiquettes choisies.
+notes-tags = Étiquettes
+notes-no-tags = Aucune étiquette : donnez sa première à une note.
+notes-created = Créée le { $date }
+notes-empty-note = Note vide
+notes-delete = Supprimer la note
+# $name is the name of the tag.
+notes-delete-tag = Supprimer l’étiquette « { $name } » de toutes les notes
+notes-filter-placeholder = Filtrer par étiquette
+notes-no-matching-tag = Aucune étiquette ne correspond.
+notes-unselect-tag = Retirer du filtre
+note-title = Note
+note-placeholder = Écrivez en Markdown : # titre, **gras**, *italique*, - liste, `code`, [lien](adresse)
+note-add-tag = Ajouter une étiquette
+note-create-tag = Créer l’étiquette « { $name } »
+note-remove-tag = Retirer l’étiquette
+notify-note-deleted = La note a été supprimée.
+notify-tag-deleted = L’étiquette « { $name } » a été supprimée.
+
 ## Summary and full cards
 
 card-sosa = Sosa { $number }
 card-birth = ° { $date }
 card-death = † { $date }
+card-alive = en vie
 full-card-professions = Professions
 full-card-professions-placeholder = Séparées par des virgules
 full-card-parents = Parents
+full-card-replace = Remplacer
+full-card-replace-parent = Remplacer ce parent, pour cette personne seulement
+full-card-remove-parent = Retirer ce parent, pour cette personne seulement
 full-card-partners = { $count ->
     [one] Conjoint
    *[other] Conjoints
@@ -569,8 +663,13 @@ full-card-notes-placeholder = Notes sur cette personne
 full-card-warnings = Alertes sur les données
 full-card-duplicates = Doublons possibles
 warning-death-before-birth = Le décès est daté avant la naissance.
+warning-alive-too-old = La case « En vie » est cochée, mais la personne a plus de 120 ans.
 warning-event-before-birth = L’événement « { $event } » est daté avant la naissance.
 warning-event-after-death = L’événement « { $event } » est daté de plus d’un mois après le décès.
+warning-duplicate-event = L’événement « { $event } » est saisi { $count ->
+        [2] deux fois
+       *[other] { $count } fois
+    }.
 warning-born-after-child = Né(e) après son enfant { $name }.
 warning-parent-born-after = Son parent { $name } est né(e) après cette personne.
 warning-too-young-at-birth = Avait moins de { $age } ans à la naissance de son enfant { $name }.
@@ -628,12 +727,20 @@ event-source-placeholder = D’où vient cette information
 event-type-other = Autre…
 event-type-name-placeholder = Nom du nouveau type, puis Entrée
 event-remove = Supprimer
+event-duplicate = Saisi { $count ->
+        [2] deux fois
+       *[other] { $count } fois
+    }, avec le même type, la même date et les mêmes personnes.
+event-duplicate-delete = Supprimer
+event-duplicate-delete-help = Supprime cette copie.
+event-duplicate-merge = Fusionner
+event-duplicate-merge-help = Garde cette copie et y ajoute les informations des autres.
 event-field-ceremony = Cérémonie
 ceremony-unknown = Non précisée
 ceremony-civil = Civile
 ceremony-religious = Religieuse
 event-choose-partner = + Choisir le conjoint
-event-partner-new = Nouvelle personne…
+event-new-person = Nouvelle personne…
 event-remove-partner = Retirer le conjoint
 event-add = Ajouter un événement…
 place-placeholder = Ville, village, paroisse…
@@ -651,22 +758,20 @@ child-form-title = Nouvel enfant de { $name }
 child-form-other-parent = Autre parent
 child-form-copy-help = Choisissez une personne : elle devient cet enfant. Une personne sans parents rejoint la famille des deux parents, une personne avec un seul parent reçoit l’autre.
 child-form-save = Ajouter l’enfant
-outside-form-title = Nouvelle personne extérieure
+outside-form-title = Nouvelle personne
 outside-form-save = Ajouter la personne
 spouse-form-title = Nouveau conjoint de { $name }
 spouse-form-note = Partage ce mariage avec { $name }. Sans enfant dans l’arbre, c’est une personne extérieure.
+associate-form-note = Fait partie des autres personnes d’un événement de { $name }. Sans lien avec l’arbre, c’est une personne extérieure.
 spouse-form-save = Ajouter le conjoint
-outside-search-placeholder = Rechercher une personne extérieure…
-outside-count = { $count ->
-    [one] { $count } personne extérieure
-   *[other] { $count } personnes extérieures
+outside-search-placeholder = { $count ->
+    [0] Rechercher une personne extérieure…
+    [one] Rechercher parmi { $count } personne…
+   *[other] Rechercher parmi { $count } personnes…
 }
 outside-new = Nouvelle personne extérieure
 outside-empty = Aucune personne extérieure pour l’instant. Les personnes extérieures sont liées à la famille, sans que l’on sache encore comment : ajoutez-en une, décrivez-la dans ses notes, et donnez-lui un parent ou un enfant de l’arbre une fois le lien trouvé.
 outside-no-match = Aucune personne extérieure ne correspond à cette recherche.
-outside-help = Cliquez sur une personne pour afficher sa fiche complète.
-outside-link-help = Donner à cette personne un parent ou un enfant de l’arbre la fait rejoindre l’arbre.
-outside-close = Fermer
 parent-form-copy = Copier une personne existante
 parent-form-copy-help = Choisissez une personne de l’arbre : elle devient ce parent et apparaît aux deux endroits de l’arbre.
 parent-form-copy-placeholder = Rechercher une personne…
@@ -685,6 +790,7 @@ delete-kept = Les personnes encore reliées autrement à la personne racine sont
 delete-confirm = Supprimer
 edit-error-both-parents = Cette personne a déjà deux parents.
 edit-error-already-parent = Cette personne est déjà un parent de l’enfant.
+edit-error-not-parent = Cette personne n’est plus un parent de l’enfant.
 edit-error-same-parent = Les deux parents doivent être des personnes différentes.
 edit-error-cycle = Une personne ne peut jamais être son propre ancêtre.
 edit-error-unique-event = Cette personne a déjà un événement « { $event } ».
@@ -707,26 +813,44 @@ settings-language = Langue
 settings-theme = Thème
 settings-theme-light = Clair
 settings-theme-dark = Sombre
+settings-cards = Fiches
+settings-show-married-name = Afficher le nom d’usage
+settings-show-married-name-help = Masqué, un nom d’usage déjà saisi est conservé, toujours trouvé par la recherche et exporté.
+settings-hide-alive = Masquer « En vie » pour les personnes de plus de 120 ans
+settings-hide-alive-help = La case reste visible si elle est déjà cochée, pour pouvoir la décocher.
+settings-name-order = Ordre des noms sur les fiches :
+settings-name-order-last-name = Nom en premier
+settings-name-order-first-names = Prénoms en premier
+settings-show-all-first-names = Afficher tous les prénoms sur les fiches
+settings-long-names = Quand les prénoms ne tiennent pas sur une ligne :
+settings-long-names-grow = Agrandir la fiche
+settings-long-names-shrink = Réduire la taille du texte
+settings-completion = Fiches complètes
+settings-strict-completion = Règles de complétion stricte
+settings-strict-completion-help = Une fiche n’est marquée complète que si ses dates de naissance, de décès et de mariage sont exactes : un jour, un mois et une année. Sinon, les dates vagues comme « vers 1850 » comptent. Les statistiques suivent également ce choix.
 settings-undo-history = Taille de l’historique d’annulation
 settings-undo-history-help = Nombre d’actions pouvant être annulées, de { $min } à { $max }.
 settings-warnings = Avertissements
-settings-warnings-help = Les avertissements signalent des dates impossibles ou peu vraisemblables, par une pastille orange sur les fiches, et sont comptés dans les statistiques. Décochez ceux dont vous ne voulez pas. Les avertissements d’import ne sont pas concernés : ignorez-les un par un.
+settings-warnings-help = Les avertissements signalent des dates impossibles ou peu vraisemblables par une pastille orange. Décochez ceux dont vous ne voulez pas.
 settings-warnings-tick-all = Tout cocher
 settings-warnings-untick-all = Tout décocher
 settings-warning-death-before-birth = Décès avant la naissance
+settings-warning-alive-too-old = Case « En vie » cochée pour une personne de plus de 120 ans
 settings-warning-event-before-birth = Événement daté avant la naissance
 settings-warning-event-after-death = Événement daté de plus d’un mois après le décès
 settings-warning-parent-born-after-child = Parent né après son enfant
 settings-warning-parent-too-young = Parent trop jeune à la naissance de son enfant
 settings-warning-parent-too-old = Parent trop âgé à la naissance de son enfant
 settings-warning-parent-died-before-birth = Parent décédé plus d’un an avant la naissance de son enfant
+settings-warning-duplicate-event = Événement saisi plusieurs fois
 settings-parent-ages = Âge des parents
 settings-parent-youngest = Le plus jeune
 settings-parent-oldest = Le plus âgé
-settings-parent-ages-help = Un parent plus jeune ou plus âgé que ces âges à la naissance de son enfant reçoit un avertissement, son enfant aussi. L’âge le plus jeune va de { $youngest_min } à { $youngest_max }, le plus âgé de { $oldest_min } à { $oldest_max }, et le plus jeune doit être inférieur au plus âgé.
+settings-parent-ages-help = Un parent plus jeune ou plus âgé que ces âges à la naissance de son enfant reçoit un avertissement, son enfant aussi.
+settings-parent-ages-missing = Saisissez les deux âges. En attendant, { $youngest } et { $oldest } restent utilisés.
+settings-parent-ages-order = L’âge du plus jeune doit être inférieur à celui du plus âgé. En attendant, { $youngest } et { $oldest } restent utilisés.
 settings-updates = Mises à jour
 settings-check-updates = Rechercher une nouvelle version au démarrage de Geneiced
-settings-check-updates-help = Geneiced demande alors à GitHub le numéro de sa dernière version, sans rien envoyer d’autre : c’est son seul accès au réseau. Vous utilisez la version { $version }.
 
 ## À propos
 
@@ -740,7 +864,13 @@ about-third-party-missing = Les licences tierces sont installées avec le progra
 about-icons = Icônes
 about-icon-application = Icône de l’application :
 about-icon-fan-chart = Bouton de l’éventail :
-about-icon-tree-view = Bouton de la vue en arbre :
+about-icon-fit = Bouton d’ajustement à l’écran :
+about-icon-tree-view = Vue en arbre et page Arbre généalogique :
+about-icon-outside-persons = Page des personnes extérieures :
+about-icon-timeline = Page de la frise chronologique :
+about-icon-statistics = Page des statistiques :
+about-icon-relationship = Page du calcul de parenté :
+about-icon-notes = Page des notes :
 language-english = English
 language-french = Français
 
@@ -758,6 +888,12 @@ notify-open-failed = L’arbre n’a pas pu être ouvert : { $error }
 notify-create-failed = L’arbre n’a pas pu être créé : { $error }
 notify-list-failed = Les arbres n’ont pas pu être listés : { $error }
 notify-settings-failed = Les paramètres n’ont pas pu être enregistrés : { $error }
+notify-update-checking = Recherche de mises à jour…
+notify-up-to-date = Vous utilisez la dernière version de Geneiced ({ $version }).
+notify-update-check-failed = La recherche de mises à jour a échoué. Vérifiez la connexion à Internet, puis réessayez.
+notify-copy-saved = La copie « { $name } » a été enregistrée et ouverte.
+notify-copy-failed = La copie n’a pas pu être enregistrée : { $error }
+notify-recent-failed = Les arbres ouverts récemment n’ont pas pu être lus : { $error }
 notify-skip-failed = La version ignorée n’a pas pu être enregistrée : { $error }
 notify-page-not-opened = La page n’a pas pu être ouverte dans le navigateur.
 notify-licences-not-opened = Les licences tierces n’ont pas pu être ouvertes.
@@ -813,6 +949,8 @@ tree-unavailable-unreadable = le fichier ne peut pas être lu
 
 command-rename-tree = renommage de l’arbre
 command-add-parent = ajout d’un parent
+command-remove-parent = retrait d’un parent
+command-replace-parent = remplacement d’un parent
 command-add-child = ajout d’un enfant
 command-add-outside-person = ajout d’une personne extérieure
 command-add-spouse = ajout d’un conjoint
@@ -824,9 +962,14 @@ command-delete-event = suppression d’un événement
 command-edit-place = modification d’un lieu
 command-edit-event-type = modification d’un type d’événement
 command-merge-persons = fusion
+command-merge-events = fusion d’événements
 command-mark-distinct = marquage comme personnes différentes
 command-dismiss-import-warning = suppression d’un avertissement d’import
 command-change-root = changement de personne racine
+command-add-note = ajout d’une note
+command-edit-note = modification d’une note
+command-delete-note = suppression d’une note
+command-delete-tag = suppression d’une étiquette
 
 ## Dates
 
@@ -943,27 +1086,124 @@ import-report-source-media = Média de la source « { $title } » non importé :
 import-report-place-media = Média du lieu « { $name } » non importé : { $path }
 import-report-event-without-person = « { $event } » sans personne dans le fichier, non importé ({ $date })
 
-## Import page, its summary and the import warnings.
+## GEDCOM import: description and note lines, roles, facts and the leftover report.
 
-import-intro = Créez un nouvel arbre à partir d’un fichier Heredis. Seuls les fichiers de Heredis 20.2 (version de base 713) peuvent être importés.
-import-contents-title = Ce qui est importé
-import-contents = Toutes les personnes, avec leurs noms, sexe, profession, titre de noblesse et notes ; les parents et les enfants ; les mariages et les autres événements, avec leurs dates, lieux, sources et les personnes qui leur sont liées ; les photos. Les personnes qui ne sont pas reliées à la personne racine par des parents et des enfants deviennent des personnes extérieures.
-import-original = Le fichier Heredis n’est pas modifié. Une copie est gardée avec le nouvel arbre, à côté d’un rapport de ce qui a été modifié ou non importé.
+import-line-type = Type : { $value }
+import-line-address = Adresse : { $value }
+import-line-contact = Contact : { $value }
+import-line-agency = Organisme : { $value }
+import-line-date-phrase = Date telle qu’écrite : { $value }
+import-line-source = Source : { $value }
+import-line-fact = { $name } : { $value }
+import-role-associated = Personne associée
+import-role-child-of = Enfant
+import-role-clergy = Membre du clergé
+import-role-friend = { $sex ->
+    [female] Amie
+   *[other] Ami
+}
+import-role-multiple = { $sex ->
+    [female] Née ensemble (jumelle...)
+   *[other] Né ensemble (jumeau...)
+}
+import-role-neighbour = { $sex ->
+    [female] Voisine
+   *[other] Voisin
+}
+import-role-parent = Parent
+import-role-spouse = { $sex ->
+    [female] Épouse
+   *[other] Époux
+}
+import-pedigree-adopted = adoption
+import-pedigree-foster = placement
+import-source-author = Auteur : { $value }
+import-source-publication = Publication : { $value }
+import-source-page = Page : { $value }
+import-source-quality = Fiabilité (0 à 3) : { $value }
+import-fact-adoption = Adoption
+import-fact-annulment = Annulation du mariage
+import-fact-banns = Bans
+import-fact-bar-mitzvah = Bar-mitsva
+import-fact-bat-mitzvah = Bat-mitsva
+import-fact-blessing = Bénédiction
+import-fact-burial = Inhumation
+import-fact-caste = Caste
+import-fact-census = Recensement
+import-fact-children = Nombre d’enfants
+import-fact-confirmation = Confirmation
+import-fact-cremation = Crémation
+import-fact-description = Description physique
+import-fact-divorce = Divorce
+import-fact-divorce-filed = Demande de divorce
+import-fact-education = Instruction
+import-fact-emigration = Émigration
+import-fact-engagement = Fiançailles
+import-fact-event = Événement
+import-fact-first-communion = Première communion
+import-fact-graduation = Diplôme
+import-fact-identification = Numéro d’identification
+import-fact-immigration = Immigration
+import-fact-marriages = Nombre de mariages
+import-fact-marriage-contract = Contrat de mariage
+import-fact-marriage-licence = Autorisation de mariage
+import-fact-marriage-settlement = Convention matrimoniale
+import-fact-nationality = Nationalité
+import-fact-naturalisation = Naturalisation
+import-fact-occupation = Profession
+import-fact-ordination = Ordination
+import-fact-other = Fait
+import-fact-probate = Homologation du testament
+import-fact-property = Biens
+import-fact-religion = Religion
+import-fact-residence = Domicile
+import-fact-retirement = Retraite
+import-fact-social-security = Numéro de sécurité sociale
+import-fact-title = Titre
+import-fact-will = Testament
+import-report-title-gedcom = Rapport d’import GEDCOM
+import-report-structure = Non importé : { $text }
+import-report-event-structure = Détail de « { $event } » non importé : { $text }
+import-report-union-structure = Détail de l’union avec { $name } non importé : { $text }
+import-report-source-structure = Détail de la source « { $title } » non importé : { $text }
+import-report-other-parents = Autres parents non importés : { $names }
+import-report-other-parents-kind = Autres parents non importés : { $names } ({ $kind })
+import-report-parents-kind = Les parents ont été importés sans leur type de lien : { $kind }
+import-report-parents-loop = Parents non importés, car cette personne serait son propre ancêtre : { $names }
+import-report-encoding = Le fichier indique que son texte est encodé en « { $name } », ce qui n’a pas pu être suivi : vérifiez les lettres accentuées
+import-report-encoding-unknown = Le fichier n’indique pas comment son texte est encodé : vérifiez les lettres accentuées
+import-report-file-note = Note du fichier : { $note }
+import-report-line = Ligne non comprise : { $text }
+import-report-unused-note = Note utilisée par aucun élément importé : { $note }
+
+## Import dialog, its summary and the import warnings.
+
+import-title = Importer un arbre
+import-intro = Créez un nouvel arbre à partir d’un fichier GEDCOM (.ged, versions 7 et 5.5), d’une archive GEDZIP (.gdz) ou d’un fichier Heredis (.heredis, Heredis 20.2 uniquement).
+import-original = Le fichier n’est pas modifié. Une copie est gardée avec le nouvel arbre, à côté d’un rapport d’import.
 import-warnings-help = Chaque valeur que l’import a modifiée ou n’a pas pu lire (calendriers, dates approximatives, photos) reçoit un avertissement d’import sur la fiche de sa personne.
 import-choose = Choisir un fichier…
 import-checking = Vérification du fichier…
 import-file = Fichier
 import-name = Nom du nouvel arbre
+import-root = Personne racine
+import-root-help = La personne à partir de laquelle l’arbre est construit. La première personne du fichier est proposée, et la personne racine peut être changée plus tard.
 import-button = Importer
 import-busy = Import en cours…
-import-dialog-title = Choisir un fichier Heredis
-import-dialog-filter = Fichiers Heredis
+import-dialog-title = Choisir un fichier à importer
+import-dialog-filter = Fichiers GEDCOM, GEDZIP et Heredis
 notify-import-failed = L’import a échoué : { $error }
 error-heredis-not-heredis = { $path } n’est pas un fichier Heredis
 error-heredis-version = ce fichier Heredis est de la version { $version }, et seuls les fichiers de Heredis 20.2 (version 713) peuvent être importés
 error-heredis-read = le fichier Heredis ne peut pas être lu
 error-heredis-inconsistent = le fichier Heredis contient des données qui ne peuvent pas être importées
 error-heredis-empty = le fichier Heredis ne contient aucune personne
+error-gedcom-not-gedcom = { $path } n’est pas un fichier GEDCOM
+error-gedcom-version = ce fichier GEDCOM est de la version { $version }, et seules les versions 7 et 5.5 peuvent être importées
+error-gedcom-read = { $path } ne peut pas être lu
+error-gedcom-too-large = { $path } est trop volumineux pour être importé
+error-gedcom-inconsistent = le fichier GEDCOM contient des données qui ne peuvent pas être importées
+error-gedcom-empty = le fichier GEDCOM ne contient aucune personne
 import-summary-title = Import terminé
 import-summary-tree = L’arbre « { $name } » est ouvert.
 import-summary-persons = Personnes de l’arbre

@@ -1196,7 +1196,7 @@ dependencies = [
 
 [[package]]
 name = "geneiced"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "embed-resource",
  "geneiced-core",
@@ -1221,7 +1221,7 @@ dependencies = [
 
 [[package]]
 name = "geneiced-core"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "thiserror 2.0.21",
  "tracing",
@@ -1230,21 +1230,25 @@ dependencies = [
 
 [[package]]
 name = "geneiced-gedcom"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "geneiced-core",
+ "geneiced-i18n",
+ "geneiced-import",
  "tempfile",
  "thiserror 2.0.21",
  "tracing",
+ "unicode-normalization",
  "zip",
 ]
 
 [[package]]
 name = "geneiced-heredis"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "geneiced-core",
  "geneiced-i18n",
+ "geneiced-import",
  "rusqlite",
  "tempfile",
  "thiserror 2.0.21",
@@ -1253,7 +1257,7 @@ dependencies = [
 
 [[package]]
 name = "geneiced-i18n"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "fluent-bundle",
  "geneiced-core",
@@ -1263,15 +1267,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "geneiced-import"
+version = "0.3.0"
+dependencies = [
+ "geneiced-core",
+ "geneiced-i18n",
+]
+
+[[package]]
 name = "geneiced-layout"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "geneiced-core",
 ]
 
 [[package]]
 name = "geneiced-storage"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "futures-channel",
  "futures-executor",
@@ -1286,7 +1298,7 @@ dependencies = [
 
 [[package]]
 name = "geneiced-update"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "semver",
  "serde",
@@ -1313,6 +1325,15 @@ checksum = "1bd49230192a3797a9a4d6abe9b3eed6f7fa4c8a8a4947977c6f80025f92cbd8"
 dependencies = [
  "rustix 1.1.6",
  "windows-link",
+]
+
+[[package]]
+name = "getopts"
+version = "0.2.24"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cfe4fbac503b8d1f88e6676011885f34b7174f46e59956bba534ba83abded4df"
+dependencies = [
+ "unicode-width",
 ]
 
 [[package]]
@@ -1749,6 +1770,7 @@ dependencies = [
  "iced_renderer",
  "log",
  "num-traits",
+ "pulldown-cmark",
  "rustc-hash 2.1.3",
  "thiserror 2.0.21",
  "unicode-segmentation",
@@ -2984,6 +3006,25 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3d595e54a326bc53c1c197b32d295e14b169e3cfeaa8dc82b529f947fba6bcf5"
 
 [[package]]
+name = "pulldown-cmark"
+version = "0.12.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f86ba2052aebccc42cbbb3ed234b8b13ce76f75c3551a303cb2bcffcff12bb14"
+dependencies = [
+ "bitflags 2.13.2",
+ "getopts",
+ "memchr",
+ "pulldown-cmark-escape",
+ "unicase",
+]
+
+[[package]]
+name = "pulldown-cmark-escape"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "007d8adb5ddab6f8e3f491ac63566a7d5002cc7ed73901f72057943fa71ae1ae"
+
+[[package]]
 name = "pxfm"
 version = "0.1.30"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3468,9 +3509,9 @@ dependencies = [
 
 [[package]]
 name = "serde_json"
-version = "1.0.154"
+version = "1.0.157"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e7e9cc8b1b85264074fbcc02a88680c4096b1e47df8f739dceb03bf482f04bd6"
+checksum = "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
 dependencies = [
  "itoa",
  "memchr",
@@ -4212,6 +4253,12 @@ dependencies = [
  "syn 2.0.119",
  "unic-langid-impl",
 ]
+
+[[package]]
+name = "unicase"
+version = "2.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "357cc3acc6a036009fd6c973ed009037c732d60d0b4f6c673e9041497482a28f"
 
 [[package]]
 name = "unicode-bidi"

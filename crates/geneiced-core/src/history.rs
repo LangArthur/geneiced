@@ -9,6 +9,10 @@ use crate::operation::{Operation, invert_all};
 pub enum CommandKind {
     RenameTree,
     AddParent,
+    /// A parent of one person removed: their full siblings keep them.
+    RemoveParent,
+    /// A parent of one person replaced by another existing person.
+    ReplaceParent,
     AddChild,
     AddOutsidePerson,
     /// A new person as the partner of a marriage.
@@ -21,8 +25,15 @@ pub enum CommandKind {
     EditPlace,
     EditEventType,
     MergePersons,
+    /// Copies of an event merged into one of them.
+    MergeEvents,
     MarkDistinct,
     DismissImportWarning,
+    AddNote,
+    EditNote,
+    DeleteNote,
+    /// A tag deleted, and taken off the notes that had it.
+    DeleteTag,
     /// Another person became the root person. Never recorded in the
     /// history: see [`Document::change_root`](crate::Document::change_root).
     ChangeRoot,

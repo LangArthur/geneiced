@@ -4,23 +4,31 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use geneiced_core::{
-    Applied, Document, Language, ParentAges, PersonId, Settings, ThemePreference, TreeSettings,
-    WarningKind, WarningKinds,
+    Applied, CardDisplay, Document, Language, LongNames, NameOrder, ParentAges, PersonId, Settings,
+    ThemePreference, TreeSettings, WarningKind, WarningKinds,
 };
 use geneiced_i18n::{Arg, Localizer, MessageId, msg};
-use geneiced_storage::{Autosaver, Library, OpenedTree, StorageError, TreeId, TreeSummary};
+use geneiced_storage::{
+    Autosaver, Library, OpenedTree, RecentTree, StorageError, TreeId, TreeSummary,
+};
 use geneiced_update::{Checker, GENEICED, UpdateError, Version};
 use iced::{Subscription, Task, Theme, event, keyboard, mouse, system, time, widget, window};
 
 use crate::about::About;
 use crate::background;
 use crate::change_root;
+use crate::clipboard::{self, Targets};
+use crate::clock;
+use crate::converter::{self, Converter};
 use crate::errors;
-use crate::export_page::{self, ExportView};
+use crate::export_dialog::{self, ExportView};
 use crate::handoff::Handoff;
-use crate::import_page::{self, ImportError, ImportOutcome, ImportSummary, ImportView};
+use crate::import_dialog::{self, ImportError, ImportOutcome, ImportSummary, ImportView};
 use crate::kinship_page::{self, KinshipView};
+use crate::menu::{self, Menu, Submenu};
 use crate::new_tree;
+use crate::notes_page::{self, NotesView};
+use crate::save_as;
 use crate::shortcuts::{Shortcut, shortcut};
 use crate::statistics_page::{self, StatisticsView};
 use crate::theme;
@@ -28,30 +36,32 @@ use crate::timeline_page::{self, TimelineView};
 use crate::toast::{ToastKind, Toasts};
 use crate::tree_page::{self, Notice, TreeView, TypingStep};
 
-/// Pages of the navigation bar.
+/// Most trees listed in the "Open recent" submenu.
+const RECENT_SHOWN: usize = 10;
+/// An identifier no widget has: focusing it takes the focus away from
+/// every field.
+const NO_FOCUS: &str = "no-focus";
+
+/// Pages of the navigation bar, which show the open tree.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Page {
     FamilyTree,
     /// The outside persons section of the family tree page.
     OutsidePersons,
     Timeline,
+    Notes,
     Statistics,
     Relationship,
-    Export,
-    Import,
-    Settings,
 }
 
 impl Page {
-    pub const ALL: [Page; 8] = [
+    pub const ALL: [Page; 6] = [
         Page::FamilyTree,
         Page::OutsidePersons,
         Page::Timeline,
+        Page::Notes,
         Page::Statistics,
         Page::Relationship,
-        Page::Export,
-        Page::Import,
-        Page::Settings,
     ];
 
     pub fn title(self) -> MessageId {
@@ -59,11 +69,9 @@ impl Page {
             Page::FamilyTree => msg::NAV_FAMILY_TREE,
             Page::OutsidePersons => msg::NAV_OUTSIDE_PERSONS,
             Page::Timeline => msg::NAV_TIMELINE,
+            Page::Notes => msg::NAV_NOTES,
             Page::Statistics => msg::NAV_STATISTICS,
             Page::Relationship => msg::NAV_RELATIONSHIP,
-            Page::Export => msg::NAV_EXPORT,
-            Page::Import => msg::NAV_IMPORT,
-            Page::Settings => msg::NAV_SETTINGS,
         }
     }
 
@@ -94,7 +102,9 @@ pub struct Workspace {
     pub statistics: StatisticsView,
     /// The relationship calculator page of this tree.
     pub kinship: KinshipView,
-    /// The export page of this tree.
+    /// The notes page of this tree.
+    pub notes: NotesView,
+    /// The export dialog of this tree.
     pub export: ExportView,
     autosaver: Autosaver,
     /// Number of the next background save.
@@ -165,18 +175,48 @@ pub enum Dialog {
     NewTree(new_tree::Form),
     /// `None` while the trees are being listed.
     OpenTree(Option<Vec<TreeSummary>>),
+    /// A copy of the open tree under a new name.
+    SaveAs(save_as::Form),
+    /// The export of the open tree, whose state is kept in its workspace.
+    Export,
+    /// The import of a file, whose state is kept in the application.
+    Import,
+    Settings,
     ChangeRoot(change_root::Dialog),
     /// What an import did, after it opened the new tree.
     ImportSummary(ImportSummary),
     About(About),
 }
 
-/// Menus of the menu bar.
+/// Why a tree is being opened.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Menu {
-    File,
-    Tree,
-    Help,
+pub enum Opening {
+    /// An existing tree, chosen by the user or opened at start-up.
+    Existing,
+    /// A tree just created.
+    Created,
+    /// A copy of the tree, just saved.
+    Copy,
+}
+
+/// Why the parent ages typed in the settings are not used.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ParentAgesProblem {
+    /// One of the fields is empty.
+    Missing,
+    /// The youngest is not below the oldest.
+    NotInOrder,
+}
+
+/// The Edit menu's requests to the [clipboard scope](clipboard::scope).
+#[derive(Debug, Default)]
+struct ClipboardState {
+    /// Serial number of the latest request.
+    serial: u64,
+    /// The request not answered yet.
+    request: Option<clipboard::Request>,
+    /// What the Edit menu could act on, at the latest answer.
+    targets: Targets,
 }
 
 /// Why the library could not be opened at start-up.
@@ -189,9 +229,18 @@ pub struct LibraryFailure {
 #[derive(Debug, Clone)]
 pub enum Message {
     SystemTheme(iced::theme::Mode),
+    /// Expands or reduces the navigation bar.
     ToggleNavigation,
     ToggleMenu(Menu),
     CloseMenu,
+    /// The pointer is over a menu's button: while another menu is open, it
+    /// opens this one instead.
+    MenuHovered(Menu),
+    /// The pointer is over an entry of the open menu: the submenu it opens,
+    /// if any, opens.
+    SubmenuHovered(Option<Submenu>),
+    /// An entry of a menu was chosen.
+    MenuAction(menu::Action),
     Navigate(Page),
     ShowNewTree,
     ShowOpenTree,
@@ -201,11 +250,22 @@ pub enum Message {
     NewTree(new_tree::Message),
     ChangeRoot(change_root::Message),
     TreesListed(Result<Vec<TreeSummary>, Arc<StorageError>>),
+    /// The trees opened recently, most recent first.
+    RecentTreesListed(Result<Vec<RecentTree>, Arc<StorageError>>),
     OpenTree(TreeId),
     TreeOpened {
-        created: bool,
+        opening: Opening,
         result: Handoff<Result<OpenedTree, StorageError>>,
     },
+    SaveAs(save_as::Message),
+    /// The copy of the tree was saved, under this name.
+    TreeCopied {
+        name: String,
+        result: Result<TreeId, Arc<StorageError>>,
+    },
+    /// The clipboard scope answered the request of this serial number.
+    ClipboardAnswered(u64, Targets),
+    Converter(converter::Message),
     Persisted {
         tree: TreeId,
         save: u64,
@@ -219,8 +279,9 @@ pub enum Message {
     Timeline(timeline_page::Message),
     Statistics(statistics_page::Message),
     Kinship(kinship_page::Message),
-    Export(export_page::Message),
-    Import(import_page::Message),
+    Notes(notes_page::Message),
+    Export(export_dialog::Message),
+    Import(import_dialog::Message),
     /// An import finished.
     Imported(Handoff<Result<ImportOutcome, ImportError>>),
     TreeSettingsSaved {
@@ -229,6 +290,17 @@ pub enum Message {
     },
     LanguageSelected(Language),
     ThemeSelected(ThemePreference),
+    /// The married name field was shown (`true`) or hidden.
+    MarriedNameToggled(bool),
+    /// Whether "Is alive" is hidden for the persons too old for it.
+    HideAliveToggled(bool),
+    /// The summary cards were set to show every first name (`true`) or the
+    /// first one only.
+    AllFirstNamesToggled(bool),
+    /// How every first name fits on a summary card was chosen.
+    LongNamesSelected(LongNames),
+    /// Which name comes first on the summary cards was chosen.
+    NameOrderSelected(NameOrder),
     UndoHistorySizeChanged(String),
     /// The youngest (`false`) or oldest (`true`) parent age was typed.
     ParentAgeChanged {
@@ -241,8 +313,13 @@ pub enum Message {
     /// Every kind of data warning was turned on (`true`) or off.
     AllWarningsToggled(bool),
     CheckForUpdatesToggled(bool),
+    /// Whether a complete card needs exact dates was turned on or off.
+    StrictCompletionToggled(bool),
     /// The update check ended, with the newer version to announce if any.
     UpdateChecked(Result<Option<Version>, Arc<UpdateError>>),
+    /// The update check asked from the Help menu ended, with the newer
+    /// version if any, even one skipped.
+    ManualUpdateChecked(Result<Option<Version>, Arc<UpdateError>>),
     /// Opens the page of the announced version.
     DownloadUpdate,
     /// Never announces the announced version again.
@@ -259,7 +336,8 @@ pub enum Message {
     PointerPressed,
     DismissToast(u64),
     Tick(Instant),
-    CloseRequested(window::Id),
+    /// The window is being closed.
+    CloseRequested,
     ReadyToClose(Result<(), Arc<StorageError>>),
 }
 
@@ -271,8 +349,16 @@ pub struct App {
     localizer: Localizer,
     page: Page,
     tree: TreeState,
-    nav_open: bool,
     menu: Option<Menu>,
+    /// The submenu open in the open menu.
+    submenu: Option<Submenu>,
+    /// The trees opened recently, most recent first, the open one included.
+    recent: Vec<RecentTree>,
+    clipboard: ClipboardState,
+    /// The calendar converter shown under the toolbar.
+    converter: Option<Converter>,
+    /// An update check asked from the Help menu is running.
+    checking_updates: bool,
     dialog: Option<Dialog>,
     toasts: Toasts,
     /// Closing was requested once while changes could not be saved.
@@ -281,7 +367,7 @@ pub struct App {
     /// The youngest and oldest parent ages as typed.
     parent_age_drafts: (String, String),
     settings_saves: SettingsSaves,
-    /// The import page, which works with or without an open tree.
+    /// The import dialog, which works with or without an open tree.
     import: ImportView,
     /// The newer version announced, until the announcement is closed.
     update: Option<Version>,
@@ -336,7 +422,7 @@ impl App {
         let tree = match &library {
             Ok(library) => match library.last_tree() {
                 Ok(Some(id)) => {
-                    tasks.push(open_tree(library.clone(), id));
+                    tasks.push(open_tree(library.clone(), id, Opening::Existing));
                     TreeState::Loading
                 }
                 Ok(None) => {
@@ -351,10 +437,11 @@ impl App {
             },
             Err(_) => TreeState::Closed { has_trees: false },
         };
-        if settings.check_for_updates
-            && let Ok(library) = &library
-        {
-            tasks.push(check_for_update(library.clone()));
+        if let Ok(library) = &library {
+            tasks.push(list_recent(library.clone()));
+            if settings.check_for_updates {
+                tasks.push(check_for_update(library.clone(), false));
+            }
         }
 
         let app = Self {
@@ -370,8 +457,12 @@ impl App {
             system_theme: None,
             page: Page::FamilyTree,
             tree,
-            nav_open: true,
             menu: None,
+            submenu: None,
+            recent: Vec::new(),
+            clipboard: ClipboardState::default(),
+            converter: None,
+            checking_updates: false,
             dialog: None,
             toasts: Toasts::default(),
             close_warned: false,
@@ -402,19 +493,61 @@ impl App {
         &self.tree
     }
 
-    pub fn nav_open(&self) -> bool {
-        self.nav_open
-    }
-
     /// The open menu of the menu bar.
     pub fn menu(&self) -> Option<Menu> {
         self.menu
     }
 
-    /// Whether the root person can be changed now: a tree is open, without
-    /// a dialog of the family tree page over it.
-    pub fn can_change_root(&self) -> bool {
-        matches!(&self.tree, TreeState::Open(workspace) if !workspace.view.has_dialog())
+    /// The submenu open in the open menu.
+    pub fn submenu(&self) -> Option<Submenu> {
+        self.submenu
+    }
+
+    /// The open tree.
+    pub fn workspace(&self) -> Option<&Workspace> {
+        match &self.tree {
+            TreeState::Open(workspace) => Some(workspace),
+            _ => None,
+        }
+    }
+
+    /// Whether a tree is open without a dialog of the family tree page
+    /// over it, so that it can be saved as a copy, exported, searched or
+    /// get another root person.
+    pub fn tree_ready(&self) -> bool {
+        self.workspace()
+            .is_some_and(|workspace| !workspace.view.has_dialog())
+    }
+
+    /// The trees opened recently that can be opened, most recent first:
+    /// the open tree is left out.
+    pub fn recent_trees(&self) -> Vec<&RecentTree> {
+        let open = self.workspace().map(|workspace| &workspace.id);
+        self.recent
+            .iter()
+            .filter(|tree| Some(&tree.id) != open)
+            .take(RECENT_SHOWN)
+            .collect()
+    }
+
+    /// What the Edit menu can cut, copy or paste.
+    pub fn clipboard_targets(&self) -> Targets {
+        self.clipboard.targets
+    }
+
+    /// The request for the clipboard scope, until it is answered.
+    pub fn clipboard_request(&self) -> Option<clipboard::Request> {
+        self.clipboard.request
+    }
+
+    /// The calendar converter shown under the toolbar.
+    pub fn converter(&self) -> Option<&Converter> {
+        self.converter.as_ref()
+    }
+
+    /// An update check asked from the Help menu is running.
+    pub fn checking_for_updates(&self) -> bool {
+        self.checking_updates
     }
 
     pub fn import(&self) -> &ImportView {
@@ -451,6 +584,15 @@ impl App {
         (&self.parent_age_drafts.0, &self.parent_age_drafts.1)
     }
 
+    /// The parent ages as typed, or why the settings cannot take them.
+    pub fn typed_parent_ages(&self) -> Result<ParentAges, ParentAgesProblem> {
+        let (youngest, oldest) = self.parent_age_drafts();
+        let (Ok(youngest), Ok(oldest)) = (youngest.parse(), oldest.parse()) else {
+            return Err(ParentAgesProblem::Missing);
+        };
+        ParentAges::new(youngest, oldest).ok_or(ParentAgesProblem::NotInOrder)
+    }
+
     /// The theme actually applied: the chosen one, else the operating
     /// system's, else light.
     pub fn effective_theme(&self) -> ThemePreference {
@@ -462,6 +604,34 @@ impl App {
 
     pub fn theme(&self) -> Theme {
         self.theme.clone()
+    }
+
+    /// Whether an undo, or a redo with `redo`, would change something: the
+    /// typing in the field being typed first, then the tree, as
+    /// [`Shortcut::Undo`] does.
+    pub fn can_step(&self, redo: bool) -> bool {
+        let TreeState::Open(workspace) = &self.tree else {
+            return false;
+        };
+        if self.dialog.is_some() {
+            return false;
+        }
+        let typing = if self.page == Page::Notes {
+            workspace.notes.can_step_typing(redo)
+        } else if self.page.shows_tree_view() {
+            workspace.view.can_step_typing(redo)
+        } else {
+            None
+        };
+        typing.unwrap_or_else(|| {
+            let history = workspace.document.history();
+            let step = if redo {
+                history.can_redo()
+            } else {
+                history.can_undo()
+            };
+            step && !workspace.view.has_dialog()
+        })
     }
 
     pub fn title(&self) -> String {
@@ -477,7 +647,7 @@ impl App {
     pub fn subscription(&self) -> Subscription<Message> {
         let mut subscriptions = vec![
             event::listen_with(on_event),
-            window::close_requests().map(Message::CloseRequested),
+            window::close_requests().map(|_| Message::CloseRequested),
             system::theme_changes().map(Message::SystemTheme),
         ];
         if !self.toasts.is_empty() {
@@ -505,12 +675,17 @@ impl App {
             let document = &workspace.document;
             match self.page {
                 Page::Timeline => workspace.timeline.refresh(document, &self.localizer),
-                Page::Statistics => workspace
-                    .statistics
-                    .refresh(document, self.settings.warning_checks()),
+                Page::Statistics => workspace.statistics.refresh(
+                    document,
+                    self.settings.warning_checks(clock::current_day()),
+                    self.settings.completeness_checks(),
+                ),
                 Page::Relationship => workspace.kinship.refresh(document, &self.localizer),
-                Page::Export => workspace.export.refresh(document),
-                Page::FamilyTree | Page::OutsidePersons | Page::Import | Page::Settings => {}
+                Page::Notes => workspace.notes.refresh(document),
+                Page::FamilyTree | Page::OutsidePersons => {}
+            }
+            if matches!(self.dialog, Some(Dialog::Export)) {
+                workspace.export.refresh(document);
             }
         }
         task
@@ -528,18 +703,38 @@ impl App {
                 Task::none()
             }
             Message::ToggleNavigation => {
-                self.nav_open = !self.nav_open;
-                Task::none()
+                self.settings.navigation_expanded = !self.settings.navigation_expanded;
+                self.save_settings()
             }
             Message::ToggleMenu(menu) => {
-                self.menu = (self.menu != Some(menu) && self.library.is_ok()).then_some(menu);
+                let open = (self.menu != Some(menu) && self.library.is_ok()).then_some(menu);
+                self.open_menu(open)
+            }
+            Message::CloseMenu => self.open_menu(None),
+            Message::MenuHovered(menu) => {
+                if self.menu.is_some_and(|open| open != menu) {
+                    return self.open_menu(Some(menu));
+                }
                 Task::none()
             }
-            Message::CloseMenu => {
-                self.menu = None;
+            Message::SubmenuHovered(submenu) => {
+                if self.menu.is_some() {
+                    self.submenu = submenu;
+                }
                 Task::none()
+            }
+            Message::MenuAction(action) => {
+                // Closed first: the actions run on the page under it.
+                let _ = self.open_menu(None);
+                self.menu_action(action)
             }
             Message::Navigate(page) => {
+                // The note being edited is saved and closed with its page.
+                let saved = if self.page == Page::Notes && page != Page::Notes {
+                    self.close_note()
+                } else {
+                    Task::none()
+                };
                 self.page = page;
                 if let Some(section) = page.section()
                     && let TreeState::Open(workspace) = &mut self.tree
@@ -549,7 +744,7 @@ impl App {
                         &mut workspace.document,
                         &self.localizer,
                     );
-                    return self.tree_outcome(outcome);
+                    return Task::batch([saved, self.tree_outcome(outcome)]);
                 }
                 // The calculator starts from the person shown in the tree.
                 if page == Page::Relationship
@@ -560,7 +755,7 @@ impl App {
                         .kinship
                         .prefill(selected, &workspace.document, &self.localizer);
                 }
-                Task::none()
+                saved
             }
             Message::ShowNewTree => {
                 self.menu = None;
@@ -580,7 +775,7 @@ impl App {
             }
             Message::ShowChangeRoot => {
                 self.menu = None;
-                if !self.can_change_root() {
+                if !self.tree_ready() {
                     return Task::none();
                 }
                 let TreeState::Open(workspace) = &mut self.tree else {
@@ -602,7 +797,7 @@ impl App {
                 ])
             }
             Message::CloseDialog => {
-                self.dialog = None;
+                self.close_dialog();
                 Task::none()
             }
             Message::NewTree(message) => self.update_new_tree(message),
@@ -640,13 +835,61 @@ impl App {
                 if !matches!(self.tree, TreeState::Open(_)) {
                     self.tree = TreeState::Loading;
                 }
-                open_tree(library.clone(), id)
+                open_tree(library.clone(), id, Opening::Existing)
             }
-            Message::TreeOpened { created, result } => {
+            Message::RecentTreesListed(result) => {
+                match result {
+                    Ok(recent) => self.recent = recent,
+                    Err(error) => self.notify_error(msg::NOTIFY_RECENT_FAILED, &error),
+                }
+                Task::none()
+            }
+            Message::TreeOpened { opening, result } => {
                 let Some(result) = result.take() else {
                     return Task::none();
                 };
-                self.tree_opened(created, result)
+                self.tree_opened(opening, result)
+            }
+            Message::SaveAs(message) => self.update_save_as(message),
+            Message::TreeCopied { name, result } => match result {
+                Ok(id) => {
+                    if matches!(self.dialog, Some(Dialog::SaveAs(_))) {
+                        self.dialog = None;
+                    }
+                    let Ok(library) = &self.library else {
+                        return Task::none();
+                    };
+                    open_tree(library.clone(), id, Opening::Copy)
+                }
+                Err(error) => {
+                    tracing::error!(name, %error, "cannot save a copy of the tree");
+                    if let Some(Dialog::SaveAs(form)) = &mut self.dialog {
+                        form.failed();
+                    }
+                    self.notify_error(msg::NOTIFY_COPY_FAILED, &error);
+                    Task::none()
+                }
+            },
+            Message::ClipboardAnswered(serial, targets) => {
+                if self
+                    .clipboard
+                    .request
+                    .is_some_and(|request| request.serial == serial)
+                {
+                    self.clipboard.request = None;
+                }
+                if serial == self.clipboard.serial {
+                    self.clipboard.targets = targets;
+                }
+                Task::none()
+            }
+            Message::Converter(message) => {
+                if let Some(converter) = &mut self.converter
+                    && converter.update(message) == converter::Action::Close
+                {
+                    self.converter = None;
+                }
+                Task::none()
             }
             Message::Persisted { tree, save, result } => {
                 self.saved(&tree, Some(save), result);
@@ -705,6 +948,19 @@ impl App {
                     return Task::none();
                 };
                 self.imported(result)
+            }
+            Message::Notes(message) => {
+                let TreeState::Open(workspace) = &mut self.tree else {
+                    return Task::none();
+                };
+                let outcome = workspace.notes.update(
+                    message,
+                    &mut workspace.document,
+                    &self.localizer,
+                    Instant::now(),
+                    clock::current_time(),
+                );
+                self.notes_outcome(outcome)
             }
             Message::Kinship(message) => {
                 if let TreeState::Open(workspace) = &mut self.tree {
@@ -770,6 +1026,41 @@ impl App {
                 self.refresh_theme();
                 self.save_settings()
             }
+            Message::MarriedNameToggled(shown) => {
+                let display = CardDisplay {
+                    married_name: shown,
+                    ..self.settings.card_display
+                };
+                self.set_card_display(display)
+            }
+            Message::HideAliveToggled(hidden) => {
+                let display = CardDisplay {
+                    hide_alive_when_too_old: hidden,
+                    ..self.settings.card_display
+                };
+                self.set_card_display(display)
+            }
+            Message::AllFirstNamesToggled(shown) => {
+                let display = CardDisplay {
+                    all_first_names: shown,
+                    ..self.settings.card_display
+                };
+                self.set_card_display(display)
+            }
+            Message::LongNamesSelected(long_names) => {
+                let display = CardDisplay {
+                    long_names,
+                    ..self.settings.card_display
+                };
+                self.set_card_display(display)
+            }
+            Message::NameOrderSelected(name_order) => {
+                let display = CardDisplay {
+                    name_order,
+                    ..self.settings.card_display
+                };
+                self.set_card_display(display)
+            }
             Message::UndoHistorySizeChanged(draft) => {
                 let draft: String = draft.chars().filter(char::is_ascii_digit).take(4).collect();
                 let valid = draft
@@ -795,16 +1086,8 @@ impl App {
                 } else {
                     self.parent_age_drafts.0 = draft;
                 }
-                // Both ages are kept as long as the pair is not valid.
-                let ages = self
-                    .parent_age_drafts
-                    .0
-                    .parse()
-                    .ok()
-                    .zip(self.parent_age_drafts.1.parse().ok())
-                    .and_then(|(youngest, oldest)| ParentAges::new(youngest, oldest));
-                match ages {
-                    Some(ages) if ages != self.settings.parent_ages => {
+                match self.typed_parent_ages() {
+                    Ok(ages) if ages != self.settings.parent_ages => {
                         self.settings.parent_ages = ages;
                         self.warning_checks_changed();
                         self.save_settings()
@@ -843,6 +1126,14 @@ impl App {
                 self.settings.check_for_updates = check;
                 self.save_settings()
             }
+            Message::StrictCompletionToggled(strict) => {
+                if self.settings.strict_completion == strict {
+                    return Task::none();
+                }
+                self.settings.strict_completion = strict;
+                self.completeness_checks_changed();
+                self.save_settings()
+            }
             Message::UpdateChecked(result) => {
                 match result {
                     // Turned off while the check was running.
@@ -853,6 +1144,30 @@ impl App {
                     }
                     Ok(None) => tracing::info!("no newer version to announce"),
                     Err(error) => tracing::warn!(%error, "the update check failed"),
+                }
+                Task::none()
+            }
+            Message::ManualUpdateChecked(result) => {
+                self.checking_updates = false;
+                match result {
+                    Ok(Some(version)) => {
+                        tracing::info!(%version, "a newer version is available");
+                        self.update = Some(version);
+                    }
+                    Ok(None) => {
+                        let text = self.localizer.format(
+                            msg::NOTIFY_UP_TO_DATE,
+                            &[("version", geneiced_update::CURRENT.into())],
+                        );
+                        self.notify(ToastKind::Info, text);
+                    }
+                    Err(error) => {
+                        tracing::warn!(%error, "the update check failed");
+                        self.notify(
+                            ToastKind::Error,
+                            self.localizer.text(msg::NOTIFY_UPDATE_CHECK_FAILED),
+                        );
+                    }
                 }
                 Task::none()
             }
@@ -915,14 +1230,7 @@ impl App {
                 self.toasts.expire(now);
                 Task::none()
             }
-            Message::CloseRequested(_window) => match &self.tree {
-                TreeState::Open(workspace) => {
-                    Task::perform(workspace.autosaver.flush(), |result| {
-                        Message::ReadyToClose(result.map_err(Arc::new))
-                    })
-                }
-                _ => Task::done(Message::ReadyToClose(Ok(()))),
-            },
+            Message::CloseRequested => self.close(),
             Message::ReadyToClose(result) => {
                 if let Err(error) = result
                     && !self.close_warned
@@ -960,7 +1268,7 @@ impl App {
                 Task::perform(
                     background::run(move || library.create_tree(&name, *root)),
                     |result| Message::TreeOpened {
-                        created: true,
+                        opening: Opening::Created,
                         result: Handoff::new(result),
                     },
                 )
@@ -968,9 +1276,9 @@ impl App {
         }
     }
 
-    fn update_import(&mut self, message: import_page::Message) -> Task<Message> {
+    fn update_import(&mut self, message: import_dialog::Message) -> Task<Message> {
         match message {
-            import_page::Message::OpenReport(path) => {
+            import_dialog::Message::OpenReport(path) => {
                 if let Err(error) = crate::opener::open(&path) {
                     tracing::error!(path = %path.display(), %error, "cannot open the import report");
                     let text = self.localizer.format(
@@ -981,7 +1289,7 @@ impl App {
                 }
                 Task::none()
             }
-            import_page::Message::CloseSummary => {
+            import_dialog::Message::CloseSummary => {
                 if matches!(self.dialog, Some(Dialog::ImportSummary(_))) {
                     self.dialog = None;
                 }
@@ -999,7 +1307,8 @@ impl App {
                     self.import.finished(false);
                     return task;
                 };
-                let import = import_page::run(library.clone(), request, self.localizer.language());
+                let import =
+                    import_dialog::run(library.clone(), request, self.localizer.language());
                 Task::batch([
                     task,
                     Task::perform(import, |result| Message::Imported(Handoff::new(result))),
@@ -1020,7 +1329,7 @@ impl App {
                     left_out,
                     imported.report,
                 );
-                let task = self.tree_opened(false, Ok(imported.opened));
+                let task = self.tree_opened(Opening::Existing, Ok(imported.opened));
                 self.dialog = Some(Dialog::ImportSummary(summary));
                 task
             }
@@ -1098,7 +1407,7 @@ impl App {
         let (page, message) = if outside {
             (
                 Page::OutsidePersons,
-                tree_page::Message::OpenOutside(person),
+                tree_page::Message::ShowOutside(person),
             )
         } else {
             (Page::FamilyTree, tree_page::Message::Select(person))
@@ -1109,7 +1418,7 @@ impl App {
 
     fn tree_opened(
         &mut self,
-        created: bool,
+        opening: Opening,
         result: Result<OpenedTree, StorageError>,
     ) -> Task<Message> {
         match result {
@@ -1120,7 +1429,9 @@ impl App {
                     &opened.tree,
                     opened.settings.tree_view,
                     opened.pictures_dir,
-                    self.settings.warning_checks(),
+                    self.settings.warning_checks(clock::current_day()),
+                    self.settings.completeness_checks(),
+                    self.settings.card_display,
                 );
                 let mut timeline_settings = opened.settings.timeline;
                 // Identifiers of removed custom types may be reused by now.
@@ -1132,6 +1443,7 @@ impl App {
                     timeline: TimelineView::new(timeline_settings),
                     statistics: StatisticsView::default(),
                     kinship: KinshipView::default(),
+                    notes: NotesView::default(),
                     export,
                     autosaver: opened.autosaver,
                     next_save: 0,
@@ -1145,18 +1457,27 @@ impl App {
                 self.tree = TreeState::Open(Box::new(workspace));
                 self.close_warned = false;
                 self.page = Page::FamilyTree;
-                if created {
-                    self.dialog = None;
-                    let text = self
-                        .localizer
-                        .format(msg::NOTIFY_TREE_CREATED, &[("name", name.into())]);
+                let notice = match opening {
+                    Opening::Existing => None,
+                    Opening::Created => {
+                        self.dialog = None;
+                        Some(msg::NOTIFY_TREE_CREATED)
+                    }
+                    Opening::Copy => Some(msg::NOTIFY_COPY_SAVED),
+                };
+                if let Some(notice) = notice {
+                    let text = self.localizer.format(notice, &[("name", name.into())]);
                     self.notify(ToastKind::Info, text);
                 }
-                save
+                let recent = match &self.library {
+                    Ok(library) => list_recent(library.clone()),
+                    Err(_) => Task::none(),
+                };
+                Task::batch([save, recent])
             }
             Err(error) => {
                 let error = Arc::new(error);
-                if created {
+                if opening == Opening::Created {
                     if let Some(Dialog::NewTree(form)) = &mut self.dialog {
                         form.creation_failed();
                     }
@@ -1195,6 +1516,32 @@ impl App {
         Task::batch(tasks)
     }
 
+    /// Saves the changes of the notes page, shows its notices and runs its
+    /// task.
+    fn notes_outcome(&mut self, outcome: notes_page::Outcome) -> Task<Message> {
+        let mut tasks = vec![outcome.task.map(Message::Notes)];
+        if let TreeState::Open(workspace) = &mut self.tree {
+            for applied in &outcome.applied {
+                tasks.push(workspace.persist(applied));
+            }
+        }
+        self.show_notices(outcome.notices);
+        Task::batch(tasks)
+    }
+
+    /// Saves the note being edited and closes its dialog.
+    fn close_note(&mut self) -> Task<Message> {
+        let TreeState::Open(workspace) = &mut self.tree else {
+            return Task::none();
+        };
+        let outcome = workspace.notes.close_editor(
+            &mut workspace.document,
+            &self.localizer,
+            clock::current_time(),
+        );
+        self.notes_outcome(outcome)
+    }
+
     fn show_notices(&mut self, notices: Vec<Notice>) {
         for notice in notices {
             match notice {
@@ -1204,35 +1551,55 @@ impl App {
         }
     }
 
+    /// Closes the dialog (Escape, its ×, a click outside it), unless it is
+    /// copying the tree, which cannot be stopped.
+    fn close_dialog(&mut self) {
+        if !matches!(&self.dialog, Some(Dialog::SaveAs(form)) if form.is_busy()) {
+            self.dialog = None;
+        }
+    }
+
     fn shortcut(&mut self, shortcut: Shortcut) -> Task<Message> {
         match shortcut {
             Shortcut::Escape => {
                 if self.menu.is_some() {
-                    self.menu = None;
-                } else if let Some(Dialog::ChangeRoot(dialog)) = &mut self.dialog
-                    && dialog.escape()
-                {
-                    // Its search results closed first.
-                } else if self.dialog.is_some() {
-                    self.dialog = None;
-                } else if let TreeState::Open(workspace) = &mut self.tree {
-                    match self.page {
+                    return self.open_menu(None);
+                }
+                let results_closed = match &mut self.dialog {
+                    Some(Dialog::ChangeRoot(dialog)) => dialog.escape(),
+                    Some(Dialog::Import) => self.import.escape(),
+                    _ => false,
+                };
+                if results_closed {
+                    return Task::none();
+                }
+                if self.dialog.is_some() {
+                    self.close_dialog();
+                    return Task::none();
+                }
+                let (closed, outcome) = match &mut self.tree {
+                    TreeState::Open(workspace) => match self.page {
                         Page::FamilyTree | Page::OutsidePersons => {
-                            let (_, outcome) = workspace
+                            let (closed, outcome) = workspace
                                 .view
                                 .escape(&mut workspace.document, &self.localizer);
-                            return self.tree_outcome(outcome);
+                            (closed, Some(outcome))
                         }
-                        Page::Timeline => {
-                            workspace.timeline.escape();
+                        Page::Timeline => (workspace.timeline.escape(), None),
+                        Page::Relationship => (workspace.kinship.escape(), None),
+                        Page::Statistics => (false, None),
+                        Page::Notes if workspace.notes.has_editor() => {
+                            return self.close_note();
                         }
-                        Page::Relationship => {
-                            workspace.kinship.escape();
-                        }
-                        Page::Statistics | Page::Export | Page::Import | Page::Settings => {}
-                    }
+                        Page::Notes => (workspace.notes.escape(), None),
+                    },
+                    TreeState::Loading | TreeState::Closed { .. } => (false, None),
+                };
+                // The converter closes once the page has nothing left open.
+                if !closed {
+                    self.converter = None;
                 }
-                Task::none()
+                outcome.map_or_else(Task::none, |outcome| self.tree_outcome(outcome))
             }
             Shortcut::AddParent => match self.tree_page_workspace() {
                 Some(workspace) if !workspace.view.has_dialog() => {
@@ -1245,9 +1612,16 @@ impl App {
                 direction,
                 captured,
             } => {
-                if let Some(Dialog::ChangeRoot(dialog)) = &mut self.dialog {
-                    dialog.move_highlight(direction);
-                    return Task::none();
+                match &mut self.dialog {
+                    Some(Dialog::ChangeRoot(dialog)) => {
+                        dialog.move_highlight(direction);
+                        return Task::none();
+                    }
+                    Some(Dialog::Import) => {
+                        self.import.move_highlight(direction);
+                        return Task::none();
+                    }
+                    _ => {}
                 }
                 let localizer = &self.localizer;
                 let workspace = match &mut self.tree {
@@ -1331,6 +1705,15 @@ impl App {
                 };
                 // The typing in the field being typed is the newest part of
                 // the history: it becomes one action when the field is saved.
+                // While a note is open, only its typing is undone.
+                if self.page == Page::Notes
+                    && let Some(stepped) = workspace.notes.step_typing(!undo)
+                {
+                    if !stepped {
+                        self.notify(ToastKind::Info, self.localizer.text(nothing));
+                    }
+                    return Task::none();
+                }
                 if self.page.shows_tree_view() {
                     let (step, task) = workspace.view.step_typing(!undo, &workspace.document);
                     match step {
@@ -1385,6 +1768,242 @@ impl App {
         }
     }
 
+    /// Opens `menu`, or closes the open one, with no submenu open. The File
+    /// menu lists the recent trees again, the Edit menu asks what it can
+    /// cut, copy and paste.
+    fn open_menu(&mut self, menu: Option<Menu>) -> Task<Message> {
+        self.menu = menu;
+        self.submenu = None;
+        match (menu, &self.library) {
+            (Some(Menu::File), Ok(library)) => list_recent(library.clone()),
+            (Some(Menu::Edit), _) => {
+                self.clipboard.targets = Targets::default();
+                self.ask_clipboard(clipboard::Task::Targets);
+                Task::none()
+            }
+            _ => Task::none(),
+        }
+    }
+
+    /// Hands a task to the clipboard scope, which does it on the next event.
+    fn ask_clipboard(&mut self, task: clipboard::Task) {
+        self.clipboard.serial += 1;
+        self.clipboard.request = Some(clipboard::Request {
+            serial: self.clipboard.serial,
+            task,
+        });
+    }
+
+    fn menu_action(&mut self, action: menu::Action) -> Task<Message> {
+        use menu::Action;
+        match action {
+            Action::Save => return self.shortcut(Shortcut::Save),
+            Action::Undo => return self.shortcut(Shortcut::Undo),
+            Action::Redo => return self.shortcut(Shortcut::Redo),
+            // The field being typed keeps its focus and its selection.
+            Action::Cut => {
+                self.ask_clipboard(clipboard::Task::Run(clipboard::Action::Cut));
+                return Task::none();
+            }
+            Action::Copy => {
+                self.ask_clipboard(clipboard::Task::Run(clipboard::Action::Copy));
+                return Task::none();
+            }
+            Action::Paste => {
+                self.ask_clipboard(clipboard::Task::Run(clipboard::Action::Paste));
+                return Task::none();
+            }
+            Action::Quit => return self.close(),
+            // Saves the field being typed itself.
+            Action::ChangeRoot => return self.handle(Message::ShowChangeRoot),
+            Action::CheckForUpdates => return self.check_for_updates_now(),
+            Action::NewTree
+            | Action::Open
+            | Action::OpenRecent(_)
+            | Action::SaveAs
+            | Action::Export
+            | Action::Import
+            | Action::Settings
+            | Action::Find
+            | Action::Converter(_)
+            | Action::About => {}
+        }
+        // The other actions leave the field being typed: it is saved first,
+        // and loses the focus that the menu bar left it, so that the keys go
+        // to what the action shows (or to nothing).
+        let saved = self.commit_typing();
+        let task = match action {
+            Action::NewTree => self.handle(Message::ShowNewTree),
+            Action::Open => self.handle(Message::ShowOpenTree),
+            Action::OpenRecent(id) => self.handle(Message::OpenTree(id)),
+            Action::SaveAs => self.show_save_as(),
+            Action::Export => {
+                if self.tree_ready() {
+                    self.dialog = Some(Dialog::Export);
+                }
+                Task::none()
+            }
+            Action::Import => {
+                if self.library.is_ok() {
+                    self.dialog = Some(Dialog::Import);
+                }
+                Task::none()
+            }
+            Action::Settings => {
+                self.dialog = Some(Dialog::Settings);
+                Task::none()
+            }
+            Action::Find => self.find(),
+            Action::Converter(calendar) => {
+                // Choosing the converter shown closes it; the other replaces it.
+                if self.converter.as_ref().map(Converter::calendar) == Some(calendar) {
+                    self.converter = None;
+                    return Task::none();
+                }
+                let converter = self.converter.insert(Converter::new(calendar));
+                converter
+                    .first_input()
+                    .map_or_else(Task::none, widget::operation::focus)
+            }
+            Action::About => self.handle(Message::ShowAbout),
+            Action::Save
+            | Action::Undo
+            | Action::Redo
+            | Action::Cut
+            | Action::Copy
+            | Action::Paste
+            | Action::Quit
+            | Action::ChangeRoot
+            | Action::CheckForUpdates => Task::none(),
+        };
+        Task::batch([saved, widget::operation::focus(NO_FOCUS).chain(task)])
+    }
+
+    /// Saves the field being typed on the family tree page, or the note
+    /// being edited, before an action that leaves it or shows something
+    /// over it.
+    fn commit_typing(&mut self) -> Task<Message> {
+        match &mut self.tree {
+            TreeState::Open(workspace) if self.page.shows_tree_view() => {
+                let outcome = workspace
+                    .view
+                    .commit_pending(&mut workspace.document, &self.localizer);
+                self.tree_outcome(outcome)
+            }
+            TreeState::Open(workspace) if self.page == Page::Notes => {
+                let outcome = workspace.notes.commit(
+                    &mut workspace.document,
+                    &self.localizer,
+                    clock::current_time(),
+                );
+                self.notes_outcome(outcome)
+            }
+            _ => Task::none(),
+        }
+    }
+
+    /// Puts the cursor in the search of the outside persons in their
+    /// section, else in the search of the family tree, shown first.
+    fn find(&mut self) -> Task<Message> {
+        if !self.tree_ready() {
+            return Task::none();
+        }
+        if self.page == Page::OutsidePersons {
+            return widget::operation::focus(tree_page::OUTSIDE_SEARCH_INPUT);
+        }
+        let shown = if self.page == Page::FamilyTree {
+            Task::none()
+        } else {
+            self.handle(Message::Navigate(Page::FamilyTree))
+        };
+        Task::batch([shown, widget::operation::focus(tree_page::SEARCH_INPUT)])
+    }
+
+    fn show_save_as(&mut self) -> Task<Message> {
+        if !self.tree_ready() {
+            return Task::none();
+        }
+        let Some(workspace) = self.workspace() else {
+            return Task::none();
+        };
+        let form = save_as::Form::new(&self.localizer, workspace.document.tree().name());
+        self.dialog = Some(Dialog::SaveAs(form));
+        widget::operation::focus(save_as::NAME_INPUT)
+            .chain(widget::operation::select_all(save_as::NAME_INPUT))
+    }
+
+    fn update_save_as(&mut self, message: save_as::Message) -> Task<Message> {
+        let Some(Dialog::SaveAs(form)) = &mut self.dialog else {
+            return Task::none();
+        };
+        match form.update(message) {
+            save_as::Action::None => Task::none(),
+            save_as::Action::Cancel => {
+                self.dialog = None;
+                Task::none()
+            }
+            save_as::Action::Save(name) => {
+                let (TreeState::Open(workspace), Ok(library)) = (&self.tree, &self.library) else {
+                    return Task::none();
+                };
+                // Every change is written first, then the file is copied.
+                let library = library.clone();
+                let source = workspace.id.clone();
+                Task::perform(workspace.autosaver.flush(), |result| result).then(move |flushed| {
+                    let name = name.clone();
+                    match flushed {
+                        Ok(()) => {
+                            let library = library.clone();
+                            let source = source.clone();
+                            let copied = name.clone();
+                            Task::perform(
+                                background::run(move || library.copy_tree(&source, &copied)),
+                                move |result| Message::TreeCopied {
+                                    name: name.clone(),
+                                    result: result.map_err(Arc::new),
+                                },
+                            )
+                        }
+                        Err(error) => Task::done(Message::TreeCopied {
+                            name,
+                            result: Err(Arc::new(error)),
+                        }),
+                    }
+                })
+            }
+        }
+    }
+
+    /// Checks for a newer version at once, whatever the settings, and says
+    /// what it found.
+    fn check_for_updates_now(&mut self) -> Task<Message> {
+        let Ok(library) = self.library.as_ref().map(Library::clone) else {
+            return Task::none();
+        };
+        if self.checking_updates {
+            return Task::none();
+        }
+        self.checking_updates = true;
+        self.notify(
+            ToastKind::Info,
+            self.localizer.text(msg::NOTIFY_UPDATE_CHECKING),
+        );
+        check_for_update(library, true)
+    }
+
+    /// Writes every change, then quits. Closing the window and the Quit
+    /// entry of the File menu both end here.
+    fn close(&mut self) -> Task<Message> {
+        let saved = self.commit_typing();
+        let closed = match &self.tree {
+            TreeState::Open(workspace) => Task::perform(workspace.autosaver.flush(), |result| {
+                Message::ReadyToClose(result.map_err(Arc::new))
+            }),
+            _ => Task::done(Message::ReadyToClose(Ok(()))),
+        };
+        saved.chain(closed)
+    }
+
     /// The open tree, when its family tree page is shown without a dialog
     /// or menu over it.
     fn tree_page_workspace(&mut self) -> Option<&mut Workspace> {
@@ -1425,10 +2044,34 @@ impl App {
     /// they are shown.
     fn warning_checks_changed(&mut self) {
         if let TreeState::Open(workspace) = &mut self.tree {
+            workspace.view.set_warning_checks(
+                workspace.document.tree(),
+                self.settings.warning_checks(clock::current_day()),
+            );
+        }
+    }
+
+    fn completeness_checks_changed(&mut self) {
+        if let TreeState::Open(workspace) = &mut self.tree {
+            workspace.view.set_completeness_checks(
+                workspace.document.tree(),
+                self.settings.completeness_checks(),
+            );
+        }
+    }
+
+    /// Changes what the cards show; the open tree's cards follow at once.
+    fn set_card_display(&mut self, display: CardDisplay) -> Task<Message> {
+        if display == self.settings.card_display {
+            return Task::none();
+        }
+        self.settings.card_display = display;
+        if let TreeState::Open(workspace) = &mut self.tree {
             workspace
                 .view
-                .set_warning_checks(workspace.document.tree(), self.settings.warning_checks());
+                .set_card_display(workspace.document.tree(), &self.localizer, display);
         }
+        self.save_settings()
     }
 
     fn save_settings(&mut self) -> Task<Message> {
@@ -1507,24 +2150,30 @@ fn on_event(event: iced::Event, status: event::Status, _window: window::Id) -> O
     }
 }
 
-fn open_tree(library: Library, id: TreeId) -> Task<Message> {
-    Task::perform(background::run(move || library.open_tree(&id)), |result| {
-        Message::TreeOpened {
-            created: false,
+fn open_tree(library: Library, id: TreeId, opening: Opening) -> Task<Message> {
+    Task::perform(
+        background::run(move || library.open_tree(&id)),
+        move |result| Message::TreeOpened {
+            opening,
             result: Handoff::new(result),
-        }
-    })
+        },
+    )
 }
 
 /// Asks GitHub for the latest release in the background, and keeps it if
-/// it is newer than the running version and than the version skipped.
-fn check_for_update(library: Library) -> Task<Message> {
+/// it is newer than the running version and, unless the check was asked
+/// (`manual`), than the version skipped.
+fn check_for_update(library: Library, manual: bool) -> Task<Message> {
     let check = move || {
-        let skipped = match library.skipped_version() {
-            Ok(skipped) => skipped.and_then(|text| Version::parse(&text).ok()),
-            Err(error) => {
-                tracing::warn!(%error, "cannot read the skipped version");
-                None
+        let skipped = if manual {
+            None
+        } else {
+            match library.skipped_version() {
+                Ok(skipped) => skipped.and_then(|text| Version::parse(&text).ok()),
+                Err(error) => {
+                    tracing::warn!(%error, "cannot read the skipped version");
+                    None
+                }
             }
         };
         let latest = Checker::new(GENEICED).latest_release()?;
@@ -1532,8 +2181,19 @@ fn check_for_update(library: Library) -> Task<Message> {
         Ok(latest
             .filter(|latest| geneiced_update::is_announced(latest, &current, skipped.as_ref())))
     };
-    Task::perform(background::run(check), |result| {
-        Message::UpdateChecked(result.map_err(Arc::new))
+    Task::perform(background::run(check), move |result| {
+        let result = result.map_err(Arc::new);
+        if manual {
+            Message::ManualUpdateChecked(result)
+        } else {
+            Message::UpdateChecked(result)
+        }
+    })
+}
+
+fn list_recent(library: Library) -> Task<Message> {
+    Task::perform(background::run(move || library.recent_trees()), |result| {
+        Message::RecentTreesListed(result.map_err(Arc::new))
     })
 }
 
@@ -1552,6 +2212,8 @@ mod tests {
         Change, Command, CommandKind, Date, Event, EventKind, EventRef, Operation, ParentSlot,
         PartialDate, Participants, Person, PersonId, Sex,
     };
+    use iced_test::core::renderer::Headless;
+    use iced_test::runtime::{UserInterface, user_interface};
     use iced_test::simulator;
 
     use super::*;
@@ -1564,8 +2226,11 @@ mod tests {
     }
 
     /// Clicks the widget showing `label` and returns the produced messages.
+    /// The window is tall enough for a whole dialog, as only what is in view
+    /// can be clicked.
     fn click(app: &App, label: &str) -> Vec<Message> {
-        let mut ui = simulator(view(app));
+        let mut ui =
+            iced_test::Simulator::with_size(iced::Settings::default(), (1024.0, 2000.0), view(app));
         if let Err(error) = ui.click(label) {
             panic!("cannot click {label:?}: {error}");
         }
@@ -1574,6 +2239,28 @@ mod tests {
 
     fn shows(app: &App, label: &str) -> bool {
         simulator(view(app)).find(label).is_ok()
+    }
+
+    /// Clicks the close button (×) of the dialog and returns the produced
+    /// messages.
+    fn click_cross(app: &App) -> Vec<Message> {
+        let mut ui = simulator(view(app));
+        if let Err(error) = ui.click(iced_test::selector::id(crate::modal::CLOSE_BUTTON)) {
+            panic!("cannot click the close button: {error}");
+        }
+        ui.into_messages().collect()
+    }
+
+    /// Presses and releases the left button at `position` and returns the
+    /// produced messages.
+    fn press_at(app: &App, position: iced::Point) -> Vec<Message> {
+        let mut ui = simulator(view(app));
+        ui.point_at(position);
+        ui.simulate([
+            iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
+            iced::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)),
+        ]);
+        ui.into_messages().collect()
     }
 
     fn open_new_tree(app: &mut App, library: &Library) {
@@ -1585,9 +2272,72 @@ mod tests {
         };
         let opened = library.create_tree("Valbrume", root).unwrap();
         let _ = app.update(Message::TreeOpened {
-            created: true,
+            opening: Opening::Created,
             result: Handoff::new(Ok(opened)),
         });
+    }
+
+    /// Lets the clipboard scope answer its request, as the next frame does.
+    fn settle(app: &mut App) {
+        let messages: Vec<Message> = {
+            let mut ui = simulator(view(app));
+            ui.simulate([iced::Event::Window(window::Event::RedrawRequested(
+                Instant::now(),
+            ))]);
+            ui.into_messages().collect()
+        };
+        for message in messages {
+            let _ = app.update(message);
+        }
+    }
+
+    /// The window of the application, whose widgets keep their state from a
+    /// frame to the next.
+    struct Window {
+        cache: user_interface::Cache,
+        renderer: iced::Renderer,
+    }
+
+    impl Window {
+        fn new() -> Self {
+            let renderer =
+                <iced::Renderer as Headless>::new(iced::Font::DEFAULT, 16.0.into(), None);
+            Self {
+                cache: user_interface::Cache::default(),
+                renderer: iced::futures::executor::block_on(renderer).unwrap(),
+            }
+        }
+
+        /// Shows the next frame and handles the messages it produces.
+        fn redraw(&mut self, app: &mut App) {
+            let mut messages = Vec::new();
+            let mut ui = UserInterface::build(
+                view(app),
+                iced::Size::new(1024.0, 768.0),
+                std::mem::take(&mut self.cache),
+                &mut self.renderer,
+            );
+            let _ = ui.update(
+                &[iced::Event::Window(window::Event::RedrawRequested(
+                    Instant::now(),
+                ))],
+                mouse::Cursor::Unavailable,
+                &mut self.renderer,
+                &mut iced::advanced::clipboard::Null,
+                &mut messages,
+            );
+            self.cache = ui.into_cache();
+            for message in messages {
+                let _ = app.update(message);
+            }
+        }
+    }
+
+    /// Opens `menu` as a click on its button does.
+    fn open_menu(app: &mut App, menu: Menu) {
+        let _ = app.update(Message::ToggleMenu(menu));
+        settle(app);
+        assert_eq!(app.menu(), Some(menu));
     }
 
     #[test]
@@ -1601,8 +2351,10 @@ mod tests {
         let _ = app.update(Message::ShowNewTree);
         assert!(matches!(app.dialog(), Some(Dialog::NewTree(_))));
         assert!(shows(&app, "Root person"));
+        // The × replaces the Cancel button.
+        assert!(!shows(&app, "Cancel"));
 
-        let messages = click(&app, "Cancel");
+        let messages = click_cross(&app);
         for message in messages {
             let _ = app.update(message);
         }
@@ -1613,18 +2365,36 @@ mod tests {
     fn a_created_tree_opens_on_the_family_tree_page() {
         let dir = tempfile::tempdir().unwrap();
         let (mut app, library) = start(dir.path());
-        let _ = app.update(Message::Navigate(Page::Settings));
+        let _ = app.update(Message::MenuAction(menu::Action::Settings));
         open_new_tree(&mut app, &library);
 
         assert_eq!(app.page(), Page::FamilyTree);
         assert_eq!(app.title(), "Valbrume — Geneiced");
-        assert!(shows(&app, "Fit to screen"));
+        assert!(shows(&app, "Root person"));
         assert!(shows(&app, "Generations"));
         assert!(shows(&app, "The tree “Valbrume” was created."));
         let TreeState::Open(workspace) = app.tree() else {
             panic!("the tree should be open");
         };
         assert_eq!(library.last_tree().unwrap(), Some(workspace.id.clone()));
+    }
+
+    #[test]
+    fn the_cards_of_a_tree_replacing_another_have_their_texts() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut app, library) = start(dir.path());
+        let mut window = Window::new();
+        let root_has_texts = |app: &App| {
+            let workspace = app.workspace().unwrap();
+            let root = workspace.document.tree().root();
+            workspace.view.has_card_texts(root)
+        };
+        for tree in ["first", "second"] {
+            open_new_tree(&mut app, &library);
+            assert!(!root_has_texts(&app), "{tree}");
+            window.redraw(&mut app);
+            assert!(root_has_texts(&app), "{tree}");
+        }
     }
 
     #[test]
@@ -1661,13 +2431,11 @@ mod tests {
         let (mut app, library) = start(dir.path());
         open_new_tree(&mut app, &library);
         let _ = app.update(Message::Navigate(Page::OutsidePersons));
-        assert!(shows(&app, "0 outside persons"));
         let _ = app.update(Message::Tree(tree_page::Message::NewOutsidePerson));
         let _ = app.update(Message::Tree(tree_page::Message::Editor(
             tree_page::EditorMessage::Input(tree_page::Field::FirstNames, "Rozenn".into()),
         )));
         let _ = app.update(Message::Tree(tree_page::Message::SaveForm));
-        assert!(shows(&app, "1 outside person"));
         let TreeState::Open(workspace) = &app.tree else {
             panic!("the tree should be open");
         };
@@ -1678,17 +2446,20 @@ mod tests {
             .find(|person| person.first_names == ["Rozenn"])
             .unwrap()
             .id;
+        assert!(workspace.view.is_outside(rozenn));
 
         // From another page, a link to an outside person opens their card
         // in their section.
         let _ = app.update(Message::Navigate(Page::Timeline));
         let _ = app.update(Message::Kinship(kinship_page::Message::ShowPerson(rozenn)));
         assert_eq!(app.page(), Page::OutsidePersons);
+        // The gallery is drawn on a canvas: the texts found are the full
+        // card's.
         assert!(shows(&app, "Rozenn"));
-        assert!(shows(&app, "Add child"));
+        assert!(shows(&app, "Notes"));
         // And back to the family tree.
         let _ = app.update(Message::Navigate(Page::FamilyTree));
-        assert!(!shows(&app, "1 outside person"));
+        assert!(!shows(&app, "Rozenn"));
     }
 
     #[test]
@@ -1711,9 +2482,9 @@ mod tests {
     fn parent_ages_accept_only_valid_pairs() {
         let dir = tempfile::tempdir().unwrap();
         let (mut app, _) = start(dir.path());
-        let _ = app.update(Message::Navigate(Page::Settings));
+        let _ = app.update(Message::MenuAction(menu::Action::Settings));
         assert!(shows(&app, "Ages of parents"));
-        assert_eq!(app.parent_age_drafts(), ("10", "80"));
+        assert_eq!(app.parent_age_drafts(), ("14", "75"));
         let age = |app: &mut App, oldest: bool, draft: &str| {
             let _ = app.update(Message::ParentAgeChanged {
                 oldest,
@@ -1721,18 +2492,45 @@ mod tests {
             });
         };
         age(&mut app, true, "9x5");
-        assert_eq!(app.parent_age_drafts(), ("10", "95"));
-        assert_eq!(app.settings().parent_ages, ParentAges::new(10, 95).unwrap());
-        // Out of range, or not below the oldest: the settings keep the last
-        // valid pair while the typed text stays.
+        assert_eq!(app.parent_age_drafts(), ("14", "95"));
+        assert_eq!(app.settings().parent_ages, ParentAges::new(14, 95).unwrap());
         age(&mut app, false, "0");
-        assert_eq!(app.parent_age_drafts(), ("0", "95"));
-        assert_eq!(app.settings().parent_ages.youngest(), 10);
-        age(&mut app, true, "15");
+        age(&mut app, true, "150");
+        assert_eq!(app.settings().parent_ages, ParentAges::new(0, 150).unwrap());
+        // The settings keep the last valid pair while the typed text stays.
+        age(&mut app, false, "150");
+        assert_eq!(app.parent_age_drafts(), ("150", "150"));
+        assert_eq!(app.settings().parent_ages, ParentAges::new(0, 150).unwrap());
         age(&mut app, false, "16");
-        assert_eq!(app.settings().parent_ages, ParentAges::new(10, 95).unwrap());
         age(&mut app, true, "60");
         assert_eq!(app.settings().parent_ages, ParentAges::new(16, 60).unwrap());
+    }
+
+    #[test]
+    fn invalid_parent_ages_are_explained() {
+        const MISSING: &str = "Enter both ages. Until then, 14 and 75 stay in use.";
+        const ORDER: &str = "The youngest age must be lower than the oldest. \
+                             Until then, 14 and 75 stay in use.";
+        let dir = tempfile::tempdir().unwrap();
+        let (mut app, _) = start(dir.path());
+        let _ = app.update(Message::MenuAction(menu::Action::Settings));
+        assert!(!shows(&app, MISSING) && !shows(&app, ORDER));
+        for (oldest, draft, missing, order) in [
+            (false, "", true, false),
+            (false, "75", false, true),
+            (false, "76", false, true),
+            (true, "", true, false),
+            (true, "75", false, true),
+            (false, "14", false, false),
+        ] {
+            let _ = app.update(Message::ParentAgeChanged {
+                oldest,
+                draft: draft.into(),
+            });
+            assert_eq!(shows(&app, MISSING), missing, "{oldest} {draft:?}");
+            assert_eq!(shows(&app, ORDER), order, "{oldest} {draft:?}");
+            assert_eq!(app.settings().parent_ages, ParentAges::default());
+        }
     }
 
     #[test]
@@ -1772,7 +2570,7 @@ mod tests {
         };
         assert_eq!(flagged(&mut app), (true, 1));
 
-        let _ = app.update(Message::Navigate(Page::Settings));
+        let _ = app.update(Message::MenuAction(menu::Action::Settings));
         assert!(shows(&app, "Warnings"));
         assert!(shows(&app, "Parent too old at the birth of their child"));
         let messages = click(&app, "Death before birth");
@@ -1798,7 +2596,7 @@ mod tests {
         assert_eq!(flagged(&mut app), (true, 1));
 
         // Every kind at once; a button doing nothing is disabled.
-        let _ = app.update(Message::Navigate(Page::Settings));
+        let _ = app.update(Message::MenuAction(menu::Action::Settings));
         assert!(click(&app, "Tick all").is_empty());
         let messages = click(&app, "Untick all");
         assert!(matches!(
@@ -1818,12 +2616,15 @@ mod tests {
     fn settings_change_the_language_immediately() {
         let dir = tempfile::tempdir().unwrap();
         let (mut app, _) = start(dir.path());
-        let messages = click(&app, "Settings");
+        open_menu(&mut app, Menu::File);
+        let messages = click(&app, "Settings…");
         assert!(matches!(
             messages.as_slice(),
-            [Message::Navigate(Page::Settings)]
+            [Message::MenuAction(menu::Action::Settings)]
         ));
-        let _ = app.update(Message::Navigate(Page::Settings));
+        let _ = app.update(Message::MenuAction(menu::Action::Settings));
+        assert_eq!(app.menu(), None);
+        assert!(matches!(app.dialog(), Some(Dialog::Settings)));
 
         assert!(shows(&app, "Undo history size"));
         // Radio labels are drawn by the radio itself and cannot be selected
@@ -1831,6 +2632,31 @@ mod tests {
         let _ = app.update(Message::LanguageSelected(Language::French));
         assert!(shows(&app, "Paramètres"));
         assert_eq!(app.settings().language, Language::French);
+        let messages = click_cross(&app);
+        assert!(matches!(messages.as_slice(), [Message::CloseDialog]));
+    }
+
+    #[test]
+    fn dialogs_close_with_their_cross_or_a_click_outside() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut app, _) = start(dir.path());
+        let _ = app.update(Message::MenuAction(menu::Action::Settings));
+        assert!(matches!(app.dialog(), Some(Dialog::Settings)));
+        // No button closes it at the bottom any more.
+        assert!(!shows(&app, "Close"));
+
+        // A press on the dialog keeps it open.
+        let title = simulator(view(&app)).find("Settings").unwrap().bounds();
+        assert!(press_at(&app, title.center()).is_empty());
+        // A press around it closes it, as its × does.
+        let messages = press_at(&app, iced::Point::new(4.0, 400.0));
+        assert!(matches!(messages.as_slice(), [Message::CloseDialog]));
+        assert!(matches!(
+            click_cross(&app).as_slice(),
+            [Message::CloseDialog]
+        ));
+        let _ = app.update(Message::CloseDialog);
+        assert!(app.dialog().is_none());
     }
 
     #[test]
@@ -1871,17 +2697,227 @@ mod tests {
     }
 
     #[test]
+    fn notifications_are_at_the_bottom_centre_of_the_page_area() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut app, _) = start(dir.path());
+        let _ = app.update(Message::UpdateChecked(Ok(Some(Version::new(9, 0, 0)))));
+        app.notify(ToastKind::Info, "A short notification".to_owned());
+        let announcement = format!(
+            "Geneiced 9.0.0 is available. You are using version {}.",
+            geneiced_update::CURRENT
+        );
+        // The size of the simulator's window.
+        let screen = window::Settings::default().size;
+        // Where the texts start: inside the column centred in the area right
+        // of the navigation bar, expanded or reduced.
+        let check = |app: &App, area_left: f32| {
+            let mut ui = simulator(view(app));
+            let update = ui.find(announcement.as_str()).unwrap().bounds();
+            let toast = ui.find("A short notification").unwrap().bounds();
+            let left =
+                area_left + (screen.width - area_left - crate::view::NOTIFICATION_WIDTH) / 2.0;
+            assert!(update.x > left && update.x < left + 20.0, "{update:?}");
+            assert!((toast.x - update.x).abs() < 0.5, "{toast:?}");
+            // The announcement first, the notification under it, at the
+            // bottom.
+            assert!(toast.y > update.y + update.height);
+            let bottom = screen.height - crate::view::NOTIFICATION_MARGIN;
+            let gap = bottom - (toast.y + toast.height);
+            assert!(gap > 0.0 && gap < 30.0, "{toast:?}");
+        };
+
+        assert!(app.settings().navigation_expanded);
+        check(&app, crate::view::NAV_WIDTH);
+        let _ = app.update(Message::ToggleNavigation);
+        check(&app, crate::view::NAV_REDUCED_WIDTH);
+    }
+
+    #[test]
+    fn the_navigation_bar_is_expanded_or_reduced_and_remembered() {
+        use crate::view::{NAV_REDUCED_WIDTH, NAV_WIDTH, navigation_id};
+
+        let dir = tempfile::tempdir().unwrap();
+        let (mut app, library) = start(dir.path());
+        open_new_tree(&mut app, &library);
+        let entry = |app: &App, page: Page| {
+            simulator(view(app))
+                .find(iced_test::selector::id(navigation_id(page)))
+                .unwrap()
+                .bounds()
+        };
+
+        // Expanded: each page's icon and name.
+        assert!(app.settings().navigation_expanded);
+        assert!(shows(&app, "Timeline"));
+        let expanded = entry(&app, Page::Timeline);
+        assert!((2.0 * expanded.x + expanded.width - NAV_WIDTH).abs() < 0.01);
+        assert!(matches!(
+            click(&app, "Timeline").as_slice(),
+            [Message::Navigate(Page::Timeline)]
+        ));
+
+        // Reduced: the icons alone, where they were, still leading to their
+        // pages.
+        let _ = app.update(Message::ToggleNavigation);
+        assert!(!app.settings().navigation_expanded);
+        assert!(!shows(&app, "Timeline"));
+        let reduced = entry(&app, Page::Timeline);
+        assert!((2.0 * reduced.x + reduced.width - NAV_REDUCED_WIDTH).abs() < 0.01);
+        assert_eq!((reduced.x, reduced.y), (expanded.x, expanded.y));
+        let mut ui = simulator(view(&app));
+        ui.click(iced_test::selector::id(navigation_id(Page::Statistics)))
+            .unwrap();
+        let messages: Vec<Message> = ui.into_messages().collect();
+        assert!(matches!(
+            messages.as_slice(),
+            [Message::Navigate(Page::Statistics)]
+        ));
+
+        // Saved with the settings (tests do not run the save task), it is
+        // reduced at the next start, and the same button expands it again.
+        library.save_settings(app.settings()).unwrap();
+        let (mut app, _) = start(dir.path());
+        assert!(!app.settings().navigation_expanded);
+        let _ = app.update(Message::ToggleNavigation);
+        assert!(app.settings().navigation_expanded);
+    }
+
+    #[test]
+    fn strict_completion_is_turned_on_in_the_settings() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut app, library) = start(dir.path());
+        assert!(!app.settings().strict_completion);
+        open_new_tree(&mut app, &library);
+        let TreeState::Open(workspace) = &mut app.tree else {
+            panic!("the tree should be open");
+        };
+        // The root person was born about 1990, and is alive.
+        let root = workspace.document.tree().root();
+        let (alive, _) = workspace
+            .document
+            .edit(root, Change::Alive(true))
+            .unwrap()
+            .unwrap();
+        workspace
+            .view
+            .tree_changed(workspace.document.tree(), &alive.operations, &app.localizer);
+        let (applied, _) = workspace
+            .document
+            .edit(
+                root,
+                Change::Date(EventRef::Birth, "ABT 1990".parse().unwrap()),
+            )
+            .unwrap()
+            .unwrap();
+        workspace.view.tree_changed(
+            workspace.document.tree(),
+            &applied.operations,
+            &app.localizer,
+        );
+        // Whether the card is complete, and the statistics count.
+        let complete = |app: &mut App| {
+            let _ = app.update(Message::Navigate(Page::Statistics));
+            let TreeState::Open(workspace) = app.tree() else {
+                panic!("the tree should be open");
+            };
+            let statistics = workspace.statistics.statistics().unwrap();
+            (
+                workspace.view.is_complete(root),
+                statistics.incomplete.cards.len(),
+            )
+        };
+        assert_eq!(complete(&mut app), (true, 0));
+
+        let _ = app.update(Message::MenuAction(menu::Action::Settings));
+        assert!(shows(&app, "Strict completion"));
+        let _ = app.update(Message::StrictCompletionToggled(true));
+        assert!(app.settings().strict_completion);
+        assert_eq!(complete(&mut app), (false, 1));
+
+        let _ = app.update(Message::StrictCompletionToggled(false));
+        assert!(!app.settings().strict_completion);
+        assert_eq!(complete(&mut app), (true, 0));
+    }
+
+    #[test]
     fn the_update_check_can_be_turned_off() {
         let dir = tempfile::tempdir().unwrap();
         let (mut app, _) = start(dir.path());
         assert!(app.settings().check_for_updates);
-        let _ = app.update(Message::Navigate(Page::Settings));
+        let _ = app.update(Message::MenuAction(menu::Action::Settings));
         assert!(shows(&app, "Check for a new version when Geneiced starts"));
         let _ = app.update(Message::CheckForUpdatesToggled(false));
         assert!(!app.settings().check_for_updates);
         // A check that was running when it was turned off is ignored.
         let _ = app.update(Message::UpdateChecked(Ok(Some(Version::new(9, 0, 0)))));
         assert_eq!(app.available_update(), None);
+    }
+
+    #[test]
+    fn what_the_cards_show_is_chosen_in_the_settings() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut app, library) = start(dir.path());
+        open_new_tree(&mut app, &library);
+        assert_eq!(app.settings().card_display, CardDisplay::default());
+        let _ = app.update(Message::MenuAction(menu::Action::Settings));
+        assert!(shows(&app, "Cards"));
+        let messages = click(&app, "Show the married name");
+        assert!(matches!(
+            messages.as_slice(),
+            [Message::MarriedNameToggled(false)]
+        ));
+        let _ = app.update(Message::MarriedNameToggled(false));
+        let messages = click(&app, "Hide “Is alive” for persons older than 120");
+        assert!(matches!(
+            messages.as_slice(),
+            [Message::HideAliveToggled(false)]
+        ));
+        let _ = app.update(Message::HideAliveToggled(false));
+        let messages = click(&app, "Show every first name on the cards");
+        assert!(matches!(
+            messages.as_slice(),
+            [Message::AllFirstNamesToggled(true)]
+        ));
+        let _ = app.update(Message::AllFirstNamesToggled(true));
+        let chosen = CardDisplay {
+            married_name: false,
+            all_first_names: true,
+            hide_alive_when_too_old: false,
+            ..CardDisplay::default()
+        };
+        assert_eq!(app.settings().card_display, chosen);
+        // The cards of the open tree follow.
+        let TreeState::Open(workspace) = &app.tree else {
+            panic!("the tree should be open");
+        };
+        assert_eq!(workspace.view.card_display(), chosen);
+        // The ticks show the settings.
+        let messages = click(&app, "Show the married name");
+        assert!(matches!(
+            messages.as_slice(),
+            [Message::MarriedNameToggled(true)]
+        ));
+        // With every first name, how they fit is chosen too (radio labels
+        // cannot be found by text): the card grows by default.
+        let choice = "When the first names do not fit on one line:";
+        assert!(shows(&app, choice));
+        let _ = app.update(Message::LongNamesSelected(LongNames::ShrinkText));
+        assert_eq!(
+            app.settings().card_display.long_names,
+            LongNames::ShrinkText
+        );
+        let _ = app.update(Message::AllFirstNamesToggled(false));
+        assert!(!shows(&app, choice));
+        // Which name comes first: the last name by default (radio labels
+        // cannot be found by text).
+        assert!(shows(&app, "Order of the names on the cards:"));
+        let _ = app.update(Message::NameOrderSelected(NameOrder::FirstNamesFirst));
+        let order = app.settings().card_display.name_order;
+        assert_eq!(order, NameOrder::FirstNamesFirst);
+        let TreeState::Open(workspace) = &app.tree else {
+            panic!("the tree should be open");
+        };
+        assert_eq!(workspace.view.card_display().name_order, order);
     }
 
     #[test]
@@ -1895,8 +2931,11 @@ mod tests {
         ));
         let _ = app.update(Message::ToggleMenu(Menu::Help));
         let messages = click(&app, "About Geneiced…");
-        assert!(matches!(messages.as_slice(), [Message::ShowAbout]));
-        let _ = app.update(Message::ShowAbout);
+        assert!(matches!(
+            messages.as_slice(),
+            [Message::MenuAction(menu::Action::About)]
+        ));
+        let _ = app.update(Message::MenuAction(menu::Action::About));
         assert_eq!(app.menu(), None);
 
         assert!(shows(
@@ -2017,6 +3056,84 @@ mod tests {
         assert_eq!(profession(&app).as_deref(), Some(""), "never saved");
     }
 
+    /// Clicks the Undo or Redo button of the menu bar and applies what it
+    /// sends. Returns whether it was enabled, checked against
+    /// [`App::can_step`].
+    fn press_history_button(app: &mut App, redo: bool) -> bool {
+        let id = if redo {
+            menu::REDO_BUTTON
+        } else {
+            menu::UNDO_BUTTON
+        };
+        let messages: Vec<Message> = {
+            let mut ui = simulator(view(app));
+            if let Err(error) = ui.click(iced_test::selector::id(id)) {
+                panic!("cannot click {id}: {error}");
+            }
+            ui.into_messages().collect()
+        };
+        assert_eq!(!messages.is_empty(), app.can_step(redo), "{id}");
+        let enabled = !messages.is_empty();
+        for message in messages {
+            let _ = app.update(message);
+        }
+        enabled
+    }
+
+    #[test]
+    fn the_history_buttons_follow_the_typing_then_the_tree() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut app, library) = start(dir.path());
+        assert!(!press_history_button(&mut app, false), "no tree");
+        open_new_tree(&mut app, &library);
+        assert!(!press_history_button(&mut app, false));
+        assert!(!press_history_button(&mut app, true));
+
+        let _ = app.update(Message::Navigate(Page::OutsidePersons));
+        let _ = app.update(Message::Tree(tree_page::Message::NewOutsidePerson));
+        assert!(!press_history_button(&mut app, false), "an empty form");
+        let _ = app.update(Message::Tree(tree_page::Message::Editor(
+            tree_page::EditorMessage::Input(tree_page::Field::FirstNames, "Rozenn".into()),
+        )));
+        // The typing in the form.
+        assert!(press_history_button(&mut app, false));
+        assert!(press_history_button(&mut app, true));
+        let _ = app.update(Message::Tree(tree_page::Message::SaveForm));
+
+        // Then the tree, from any page, but not under a dialog.
+        let persons = |app: &App| match &app.tree {
+            TreeState::Open(workspace) => workspace.document.tree().persons().count(),
+            _ => 0,
+        };
+        assert_eq!(persons(&app), 2);
+        let _ = app.update(Message::Navigate(Page::Statistics));
+        let _ = app.update(Message::MenuAction(menu::Action::Settings));
+        assert!(!app.can_step(false));
+        let _ = app.update(Message::CloseDialog);
+        assert!(press_history_button(&mut app, false));
+        assert_eq!(persons(&app), 1);
+        assert!(!press_history_button(&mut app, false));
+        assert!(press_history_button(&mut app, true));
+        assert_eq!(persons(&app), 2);
+        assert!(!press_history_button(&mut app, true));
+    }
+
+    #[test]
+    fn the_history_buttons_never_undo_the_tree_under_a_note() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut app, library) = start(dir.path());
+        open_new_tree(&mut app, &library);
+        let _ = app.update(Message::Navigate(Page::Notes));
+        write_note(&mut app, "Ask the archives");
+        let _ = app.update(Message::Shortcut(Shortcut::Escape));
+        assert!(app.can_step(false), "the note added");
+        let _ = app.update(Message::Notes(notes_page::Message::New));
+        assert!(!press_history_button(&mut app, false));
+        let _ = app.update(Message::Shortcut(Shortcut::Escape));
+        assert!(press_history_button(&mut app, false));
+        assert!(note_texts(&app).is_empty());
+    }
+
     #[test]
     fn ctrl_n_adds_a_parent_to_the_selected_person() {
         let dir = tempfile::tempdir().unwrap();
@@ -2101,7 +3218,7 @@ mod tests {
             .view
             .tree_changed(workspace.document.tree(), &operations, &app.localizer);
         let _ = app.update(Message::Tick(Instant::now()));
-        assert!(shows(&app, "1 event"));
+        assert!(!shows(&app, "No event has an exact date yet."));
 
         let _ = app.update(Message::Timeline(timeline_page::Message::ShowPerson(
             parent,
@@ -2241,20 +3358,22 @@ mod tests {
     }
 
     #[test]
-    fn the_export_page_follows_the_tree() {
+    fn the_export_dialog_follows_the_tree() {
         let dir = tempfile::tempdir().unwrap();
         let (mut app, library) = start(dir.path());
         open_new_tree(&mut app, &library);
-        let messages = click(&app, "Export");
+        open_menu(&mut app, Menu::File);
+        let messages = click(&app, "Export…");
         assert!(matches!(
             messages.as_slice(),
-            [Message::Navigate(Page::Export)]
+            [Message::MenuAction(menu::Action::Export)]
         ));
-        let _ = app.update(Message::Navigate(Page::Export));
+        let _ = app.update(Message::MenuAction(menu::Action::Export));
+        assert!(matches!(app.dialog(), Some(Dialog::Export)));
         assert!(shows(&app, "What the export holds"));
         assert!(shows(
             &app,
-            "The tree in one text file, without the pictures."
+            "The standard format read by most genealogy software. The pictures are not exported, only the text."
         ));
 
         add_father(&mut app);
@@ -2270,16 +3389,22 @@ mod tests {
         let messages = click(&app, "Export…");
         assert!(matches!(
             messages.as_slice(),
-            [Message::Export(export_page::Message::Export)]
+            [Message::Export(export_dialog::Message::Export)]
         ));
-        let _ = app.update(Message::Export(export_page::Message::Export));
+        let _ = app.update(Message::Export(export_dialog::Message::Export));
         // In a missing folder, so that the export started in the background
         // fails without writing anything.
         let destination = dir.path().join("missing").join("family.ged");
-        let _ = app.update(Message::Export(export_page::Message::DestinationChosen(
+        let _ = app.update(Message::Export(export_dialog::Message::DestinationChosen(
             Some(destination),
         )));
         assert!(shows(&app, "Exporting…"));
+        // Closed, the export goes on.
+        let _ = app.update(Message::CloseDialog);
+        let TreeState::Open(workspace) = app.tree() else {
+            panic!("the tree should be open");
+        };
+        assert!(workspace.export.is_busy());
     }
 
     #[test]
@@ -2386,7 +3511,7 @@ mod tests {
         let _ = app.update(Message::OpenTree(missing.clone()));
         assert!(matches!(app.tree(), TreeState::Open(_)));
         let _ = app.update(Message::TreeOpened {
-            created: false,
+            opening: Opening::Existing,
             result: Handoff::new(Err(StorageError::TreeNotFound(missing.to_string()))),
         });
         assert!(matches!(app.tree(), TreeState::Open(_)));
@@ -2417,9 +3542,12 @@ mod tests {
             [Message::ToggleMenu(Menu::File)]
         ));
         let _ = app.update(Message::ToggleMenu(Menu::File));
-        let messages = click(&app, "Open tree…");
-        assert!(matches!(messages.as_slice(), [Message::ShowOpenTree]));
-        let _ = app.update(Message::ShowOpenTree);
+        let messages = click(&app, "Open…");
+        assert!(matches!(
+            messages.as_slice(),
+            [Message::MenuAction(menu::Action::Open)]
+        ));
+        let _ = app.update(Message::MenuAction(menu::Action::Open));
         assert_eq!(app.menu(), None);
         assert!(matches!(app.dialog(), Some(Dialog::OpenTree(None))));
         let _ = app.update(Message::TreesListed(Ok(Vec::new())));
@@ -2427,18 +3555,27 @@ mod tests {
     }
 
     #[test]
-    fn the_tree_menu_needs_an_open_tree() {
+    fn the_edit_menu_needs_an_open_tree() {
         let dir = tempfile::tempdir().unwrap();
         let (mut app, _) = start(dir.path());
-        let messages = click(&app, "Tree");
+        let messages = click(&app, "Edit");
         assert!(matches!(
             messages.as_slice(),
-            [Message::ToggleMenu(Menu::Tree)]
+            [Message::ToggleMenu(Menu::Edit)]
         ));
-        let _ = app.update(Message::ToggleMenu(Menu::Tree));
-        assert_eq!(app.menu(), Some(Menu::Tree));
+        open_menu(&mut app, Menu::Edit);
         // Shown, but disabled.
-        assert!(click(&app, "Change the root person…").is_empty());
+        for entry in [
+            "Undo",
+            "Redo",
+            "Cut",
+            "Copy",
+            "Paste",
+            "Find",
+            "Change the root person…",
+        ] {
+            assert!(click(&app, entry).is_empty(), "{entry} should be disabled");
+        }
         let _ = app.update(Message::ShowChangeRoot);
         assert!(app.dialog().is_none());
         // The other menu replaces it.
@@ -2453,10 +3590,13 @@ mod tests {
         open_new_tree(&mut app, &library);
         let father = add_father(&mut app);
         let _ = app.update(Message::Navigate(Page::OutsidePersons));
-        let _ = app.update(Message::ToggleMenu(Menu::Tree));
+        open_menu(&mut app, Menu::Edit);
         let messages = click(&app, "Change the root person…");
-        assert!(matches!(messages.as_slice(), [Message::ShowChangeRoot]));
-        let _ = app.update(Message::ShowChangeRoot);
+        assert!(matches!(
+            messages.as_slice(),
+            [Message::MenuAction(menu::Action::ChangeRoot)]
+        ));
+        let _ = app.update(Message::MenuAction(menu::Action::ChangeRoot));
         assert_eq!(app.menu(), None);
         assert!(shows(&app, "Current root person: Aube Valbrume"));
         // The selected person is the root person: nobody is proposed.
@@ -2546,12 +3686,18 @@ mod tests {
     }
 
     #[test]
-    fn an_import_from_the_import_page_opens_the_tree_and_its_summary() {
+    fn an_import_from_the_import_dialog_opens_the_tree_and_its_summary() {
         let dir = tempfile::tempdir().unwrap();
         let (mut app, library) = start(dir.path());
-        // The page is there without an open tree.
-        let _ = app.update(Message::Navigate(Page::Import));
-        assert_eq!(app.page(), Page::Import);
+        // The dialog is there without an open tree.
+        open_menu(&mut app, Menu::File);
+        let messages = click(&app, "Import…");
+        assert!(matches!(
+            messages.as_slice(),
+            [Message::MenuAction(menu::Action::Import)]
+        ));
+        let _ = app.update(Message::MenuAction(menu::Action::Import));
+        assert!(matches!(app.dialog(), Some(Dialog::Import)));
         assert!(shows(&app, "Choose a file…"));
 
         let (file, connection) =
@@ -2564,11 +3710,12 @@ mod tests {
             )
             .unwrap();
         drop(connection);
-        let request = import_page::ImportRequest {
+        let request = import_dialog::ImportRequest {
             file,
             name: "Morel".into(),
+            source: import_dialog::Source::Heredis,
         };
-        let result = iced::futures::executor::block_on(import_page::run(
+        let result = iced::futures::executor::block_on(import_dialog::run(
             library,
             request,
             Language::English,
@@ -2581,7 +3728,47 @@ mod tests {
         assert_eq!(app.page(), Page::FamilyTree);
         assert!(matches!(app.dialog(), Some(Dialog::ImportSummary(_))));
         assert!(shows(&app, "Import finished"));
-        let _ = app.update(Message::Import(import_page::Message::CloseSummary));
+        let _ = app.update(Message::Import(import_dialog::Message::CloseSummary));
+        assert!(app.dialog().is_none());
+    }
+
+    #[test]
+    fn the_keyboard_drives_the_search_of_the_imported_root_person() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut app, _) = start(dir.path());
+        let _ = app.update(Message::MenuAction(menu::Action::Import));
+        let path = dir.path().join("Morel.ged");
+        let _ = app.update(Message::Import(import_dialog::Message::Choose));
+        let _ = app.update(Message::Import(import_dialog::Message::Chosen(Some(
+            path.clone(),
+        ))));
+        std::fs::write(
+            &path,
+            "0 HEAD\n0 @A@ INDI\n1 NAME Jeanne /Morel/\n0 @B@ INDI\n1 NAME Ode /Morel/\n0 TRLR",
+        )
+        .unwrap();
+        let result = import_dialog::check(&path, Language::English).map_err(Arc::new);
+        let _ = app.update(Message::Import(import_dialog::Message::Checked {
+            path,
+            result,
+        }));
+        assert!(shows(&app, "Root person"));
+
+        let search = import_dialog::Message::SearchRoot("morel".into());
+        let _ = app.update(Message::Import(search));
+        assert!(shows(&app, "Ode Morel"));
+        let _ = app.update(Message::Shortcut(Shortcut::Arrow {
+            direction: crate::shortcuts::Direction::Down,
+            captured: true,
+        }));
+        let _ = app.update(Message::Import(import_dialog::Message::SubmitRoot));
+        assert!(!shows(&app, "Jeanne Morel"));
+
+        let search = import_dialog::Message::SearchRoot("morel".into());
+        let _ = app.update(Message::Import(search));
+        let _ = app.update(Message::Shortcut(Shortcut::Escape));
+        assert!(matches!(app.dialog(), Some(Dialog::Import)));
+        let _ = app.update(Message::Shortcut(Shortcut::Escape));
         assert!(app.dialog().is_none());
     }
 
@@ -2598,5 +3785,425 @@ mod tests {
                 .iter()
                 .any(|toast| toast.text.starts_with("The import failed"))
         );
+    }
+
+    #[test]
+    fn settings_export_and_import_left_the_navigation_bar() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut app, library) = start(dir.path());
+        open_menu(&mut app, Menu::File);
+        // Settings and imports need no tree; exports, copies and saves do.
+        assert!(click(&app, "Export…").is_empty());
+        assert!(click(&app, "Save as…").is_empty());
+        assert!(click(&app, "Save").is_empty());
+        assert!(!click(&app, "Settings…").is_empty());
+        assert!(!click(&app, "Quit").is_empty());
+
+        let _ = app.update(Message::CloseMenu);
+        open_new_tree(&mut app, &library);
+        for page in ["Settings", "Export", "Import"] {
+            assert!(!shows(&app, page), "{page} should not be a page");
+        }
+        assert!(shows(&app, "Statistics"));
+    }
+
+    #[test]
+    fn menus_switch_when_another_button_is_pointed_at() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut app, _) = start(dir.path());
+        // Nothing opens while no menu is open.
+        let _ = app.update(Message::MenuHovered(Menu::Help));
+        assert_eq!(app.menu(), None);
+        open_menu(&mut app, Menu::File);
+        let _ = app.update(Message::MenuHovered(Menu::Tools));
+        assert_eq!(app.menu(), Some(Menu::Tools));
+        assert!(shows(&app, "Julian calendar converter"));
+        let _ = app.update(Message::MenuHovered(Menu::Tools));
+        assert_eq!(app.menu(), Some(Menu::Tools));
+        let _ = app.update(Message::CloseMenu);
+        assert_eq!(app.menu(), None);
+    }
+
+    #[test]
+    fn open_recent_lists_the_other_trees_opened_before() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut app, library) = start(dir.path());
+        let other = library
+            .create_tree("Corbel", Person::new(PersonId::from_raw(1)))
+            .unwrap()
+            .id;
+        let _ = library.open_tree(&other).unwrap();
+        open_new_tree(&mut app, &library);
+        let _ = library
+            .open_tree(&app.workspace().unwrap().id.clone())
+            .unwrap();
+
+        // Listed in the background when a tree opens or the menu opens.
+        let _ = app.update(Message::RecentTreesListed(
+            library.recent_trees().map_err(Arc::new),
+        ));
+        let names: Vec<&str> = app
+            .recent_trees()
+            .iter()
+            .map(|tree| tree.name.as_str())
+            .collect();
+        assert_eq!(names, ["Corbel"]);
+
+        open_menu(&mut app, Menu::File);
+        assert!(!shows(&app, "Corbel"));
+        let messages = click(&app, "Open recent");
+        assert!(matches!(
+            messages.as_slice(),
+            [Message::SubmenuHovered(Some(Submenu::OpenRecent))]
+        ));
+        let _ = app.update(Message::SubmenuHovered(Some(Submenu::OpenRecent)));
+        let messages = click(&app, "Corbel");
+        assert!(matches!(
+            messages.as_slice(),
+            [Message::MenuAction(menu::Action::OpenRecent(id))] if *id == other
+        ));
+        // Pointing at another entry closes the submenu.
+        let _ = app.update(Message::SubmenuHovered(None));
+        assert!(!shows(&app, "Corbel"));
+    }
+
+    #[test]
+    fn open_recent_is_disabled_without_another_tree() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut app, library) = start(dir.path());
+        open_new_tree(&mut app, &library);
+        let _ = app.update(Message::RecentTreesListed(
+            library.recent_trees().map_err(Arc::new),
+        ));
+        assert!(app.recent_trees().is_empty());
+        open_menu(&mut app, Menu::File);
+        assert!(click(&app, "Open recent").is_empty());
+    }
+
+    #[test]
+    fn save_as_opens_a_copy_of_the_tree() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut app, library) = start(dir.path());
+        open_new_tree(&mut app, &library);
+        let original = app.workspace().unwrap().id.clone();
+        open_menu(&mut app, Menu::File);
+        let messages = click(&app, "Save as…");
+        assert!(matches!(
+            messages.as_slice(),
+            [Message::MenuAction(menu::Action::SaveAs)]
+        ));
+        let _ = app.update(Message::MenuAction(menu::Action::SaveAs));
+        let Some(Dialog::SaveAs(_)) = app.dialog() else {
+            panic!("the Save as dialog should be open");
+        };
+        let _ = app.update(Message::SaveAs(save_as::Message::Name(
+            "  Valbrume 1900 ".into(),
+        )));
+        let _ = app.update(Message::SaveAs(save_as::Message::Save));
+        assert!(shows(&app, "Saving…"));
+        // Not cancelled while the copy is written: neither Escape nor a
+        // click outside closes it, and its × is disabled.
+        let _ = app.update(Message::Shortcut(Shortcut::Escape));
+        assert!(matches!(app.dialog(), Some(Dialog::SaveAs(_))));
+        let _ = app.update(Message::CloseDialog);
+        assert!(matches!(app.dialog(), Some(Dialog::SaveAs(_))));
+        assert!(click_cross(&app).is_empty());
+
+        // What the background tasks do.
+        let copy = library.copy_tree(&original, "Valbrume 1900").unwrap();
+        let _ = app.update(Message::TreeCopied {
+            name: "Valbrume 1900".into(),
+            result: Ok(copy.clone()),
+        });
+        assert!(app.dialog().is_none());
+        let _ = app.update(Message::TreeOpened {
+            opening: Opening::Copy,
+            result: Handoff::new(library.open_tree(&copy)),
+        });
+        assert_eq!(app.title(), "Valbrume 1900 — Geneiced");
+        assert!(shows(
+            &app,
+            "The copy “Valbrume 1900” was saved and opened."
+        ));
+        assert_eq!(library.trees().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn a_failed_copy_is_reported_and_can_be_tried_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut app, library) = start(dir.path());
+        open_new_tree(&mut app, &library);
+        let _ = app.update(Message::MenuAction(menu::Action::SaveAs));
+        let _ = app.update(Message::SaveAs(save_as::Message::Save));
+        let missing = TreeId::parse("67e55044-10b1-426f-9247-bb680e5fe0c8").unwrap();
+        let _ = app.update(Message::TreeCopied {
+            name: "Valbrume (copy)".into(),
+            result: Err(Arc::new(StorageError::TreeNotFound(missing.to_string()))),
+        });
+        assert!(matches!(app.dialog(), Some(Dialog::SaveAs(_))));
+        assert!(shows(&app, "Save"));
+        assert!(!shows(&app, "Saving…"));
+        assert_eq!(app.title(), "Valbrume — Geneiced");
+        assert_eq!(app.toasts().iter().count(), 2);
+    }
+
+    #[test]
+    fn find_shows_the_search_of_the_family_tree() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut app, library) = start(dir.path());
+        open_new_tree(&mut app, &library);
+        let _ = app.update(Message::Navigate(Page::Statistics));
+        let _ = app.update(Message::MenuAction(menu::Action::Find));
+        assert_eq!(app.page(), Page::FamilyTree);
+        // In the outside persons section, their own search.
+        let _ = app.update(Message::Navigate(Page::OutsidePersons));
+        let _ = app.update(Message::MenuAction(menu::Action::Find));
+        assert_eq!(app.page(), Page::OutsidePersons);
+    }
+
+    #[test]
+    fn a_converter_opens_in_a_band_until_escape() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut app, library) = start(dir.path());
+        // Available without a tree.
+        let _ = app.update(Message::MenuAction(menu::Action::Converter(
+            converter::Calendar::Republican,
+        )));
+        assert!(shows(&app, "Republican calendar"));
+        assert!(shows(&app, "Gregorian calendar"));
+        assert_eq!(app.converter().unwrap().gregorian(), "22/09/1792");
+
+        open_new_tree(&mut app, &library);
+        open_menu(&mut app, Menu::Tools);
+        let messages = click(&app, "Julian calendar converter");
+        assert!(matches!(
+            messages.as_slice(),
+            [Message::MenuAction(menu::Action::Converter(
+                converter::Calendar::Julian
+            ))]
+        ));
+        let _ = app.update(Message::MenuAction(menu::Action::Converter(
+            converter::Calendar::Julian,
+        )));
+        assert!(shows(&app, "Root person"));
+        assert!(shows(&app, "Julian calendar"));
+        let _ = app.update(Message::Converter(converter::Message::Julian(
+            "25/10/1917".into(),
+        )));
+        assert_eq!(app.converter().unwrap().gregorian(), "07/11/1917");
+        // The converter stays on every page.
+        for page in Page::ALL {
+            let _ = app.update(Message::Navigate(page));
+            assert!(shows(&app, "Julian calendar"), "{page:?}");
+        }
+        let _ = app.update(Message::Navigate(Page::FamilyTree));
+        // The search results close first, then the converter.
+        let _ = app.update(Message::Tree(tree_page::Message::SearchChanged(
+            "Val".into(),
+        )));
+        let _ = app.update(Message::Shortcut(Shortcut::Escape));
+        assert!(app.converter().is_some());
+        let _ = app.update(Message::Shortcut(Shortcut::Escape));
+        assert!(app.converter().is_none());
+
+        // Its close button is an icon, named by a tooltip.
+        let _ = app.update(Message::MenuAction(menu::Action::Converter(
+            converter::Calendar::Julian,
+        )));
+        let _ = app.update(Message::Converter(converter::Message::Close));
+        assert!(app.converter().is_none());
+    }
+
+    #[test]
+    fn the_notes_are_right_beneath_the_timeline_in_the_navigation_bar() {
+        let dir = tempfile::tempdir().unwrap();
+        let (app, _) = start(dir.path());
+        let mut ui = simulator(view(&app));
+        let mut top = |page: Page| {
+            let id = crate::view::navigation_id(page);
+            match ui.find(iced_test::selector::id(id)) {
+                Ok(entry) => entry.bounds().y,
+                Err(error) => panic!("cannot find {id}: {error}"),
+            }
+        };
+        let timeline = top(Page::Timeline);
+        let next = Page::ALL
+            .into_iter()
+            .map(|page| (page, top(page)))
+            .filter(|(_, top)| *top > timeline)
+            .min_by(|(_, a), (_, b)| a.total_cmp(b));
+        assert_eq!(next.map(|(page, _)| page), Some(Page::Notes));
+    }
+
+    #[test]
+    fn choosing_the_converter_shown_closes_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut app, _) = start(dir.path());
+        let ticks = |app: &App| -> Vec<Option<bool>> {
+            menu::sections(app, Menu::Tools)
+                .into_iter()
+                .flatten()
+                .map(|entry| entry.checked)
+                .collect()
+        };
+        let choose = |app: &mut App, calendar| {
+            let _ = app.update(Message::MenuAction(menu::Action::Converter(calendar)));
+        };
+        assert_eq!(ticks(&app), [Some(false), Some(false)]);
+
+        choose(&mut app, converter::Calendar::Republican);
+        assert_eq!(ticks(&app), [Some(true), Some(false)]);
+        // The other converter replaces it.
+        choose(&mut app, converter::Calendar::Julian);
+        assert_eq!(
+            app.converter().map(Converter::calendar),
+            Some(converter::Calendar::Julian)
+        );
+        assert_eq!(ticks(&app), [Some(false), Some(true)]);
+        // Choosing it again closes it.
+        choose(&mut app, converter::Calendar::Julian);
+        assert!(app.converter().is_none());
+        assert_eq!(ticks(&app), [Some(false), Some(false)]);
+        // The menu draws the tick of the converter shown.
+        choose(&mut app, converter::Calendar::Republican);
+        open_menu(&mut app, Menu::Tools);
+        let messages = click(&app, "Republican calendar converter");
+        assert!(matches!(
+            messages.as_slice(),
+            [Message::MenuAction(menu::Action::Converter(
+                converter::Calendar::Republican
+            ))]
+        ));
+    }
+
+    #[test]
+    fn check_for_updates_tells_what_it_found() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut app, _) = start(dir.path());
+        // Asked, even with the automatic check turned off.
+        let _ = app.update(Message::CheckForUpdatesToggled(false));
+        let _ = app.update(Message::MenuAction(menu::Action::CheckForUpdates));
+        assert!(app.checking_for_updates());
+        assert!(shows(&app, "Checking for updates…"));
+        open_menu(&mut app, Menu::Help);
+        assert!(click(&app, "Check for updates").is_empty());
+        let _ = app.update(Message::CloseMenu);
+
+        let _ = app.update(Message::ManualUpdateChecked(Ok(None)));
+        assert!(!app.checking_for_updates());
+        assert!(shows(
+            &app,
+            &format!(
+                "You are using the latest version of Geneiced ({}).",
+                geneiced_update::CURRENT
+            )
+        ));
+
+        let _ = app.update(Message::MenuAction(menu::Action::CheckForUpdates));
+        let _ = app.update(Message::ManualUpdateChecked(Err(Arc::new(
+            UpdateError::Interrupted,
+        ))));
+        assert!(shows(
+            &app,
+            "The update check failed. Check the internet connection, then try again."
+        ));
+
+        let _ = app.update(Message::MenuAction(menu::Action::CheckForUpdates));
+        let _ = app.update(Message::ManualUpdateChecked(Ok(Some(Version::new(
+            9, 0, 0,
+        )))));
+        assert_eq!(app.available_update(), Some(&Version::new(9, 0, 0)));
+    }
+
+    /// Opens a new note and types `text` in it.
+    fn write_note(app: &mut App, text: &str) {
+        let _ = app.update(Message::Notes(notes_page::Message::New));
+        let _ = app.update(Message::Notes(notes_page::Message::Editor(
+            notes_page::editor::Message::Edit(widget::text_editor::Action::Edit(
+                widget::text_editor::Edit::Paste(Arc::new(text.to_owned())),
+            )),
+        )));
+    }
+
+    fn note_texts(app: &App) -> Vec<String> {
+        let TreeState::Open(workspace) = &app.tree else {
+            panic!("the tree should be open");
+        };
+        workspace
+            .document
+            .tree()
+            .notes()
+            .map(|note| note.text.clone())
+            .collect()
+    }
+
+    fn note_open(app: &App) -> bool {
+        matches!(&app.tree, TreeState::Open(workspace) if workspace.notes.has_editor())
+    }
+
+    #[test]
+    fn notes_are_saved_when_closed_and_undone_after_their_typing() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut app, library) = start(dir.path());
+        open_new_tree(&mut app, &library);
+        assert!(matches!(
+            click(&app, "Notes").as_slice(),
+            [Message::Navigate(Page::Notes)]
+        ));
+        let _ = app.update(Message::Navigate(Page::Notes));
+        assert!(shows(&app, "New note"));
+        // Escape closes the list of the filter first.
+        let _ = app.update(Message::Notes(notes_page::Message::ToggleFilterList));
+        assert!(shows(&app, "No tags yet: give a note its first one."));
+        let _ = app.update(Message::Shortcut(Shortcut::Escape));
+        assert!(!shows(&app, "No tags yet: give a note its first one."));
+
+        write_note(&mut app, "Ask the archives");
+        // Ctrl+Z goes through the typing of the open note, never the tree.
+        let _ = app.update(Message::Shortcut(Shortcut::Undo));
+        let _ = app.update(Message::Shortcut(Shortcut::Undo));
+        assert!(shows(&app, "Nothing to undo."));
+        let _ = app.update(Message::Shortcut(Shortcut::Redo));
+        assert!(note_texts(&app).is_empty());
+
+        // Escape closes the note, saving it.
+        let _ = app.update(Message::Shortcut(Shortcut::Escape));
+        assert!(!note_open(&app));
+        assert_eq!(note_texts(&app), ["Ask the archives"]);
+        let _ = app.update(Message::Shortcut(Shortcut::Undo));
+        assert!(shows(&app, "Undo: note addition"));
+        assert!(note_texts(&app).is_empty());
+    }
+
+    #[test]
+    fn the_open_note_is_saved_before_leaving_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut app, library) = start(dir.path());
+        open_new_tree(&mut app, &library);
+        let _ = app.update(Message::Navigate(Page::Notes));
+
+        // An action of the menu saves it, and leaves it open.
+        write_note(&mut app, "Saved first");
+        let _ = app.update(Message::MenuAction(menu::Action::Settings));
+        assert_eq!(note_texts(&app), ["Saved first"]);
+        assert!(note_open(&app));
+        let _ = app.update(Message::CloseDialog);
+
+        // Another page saves and closes it.
+        let _ = app.update(Message::Navigate(Page::Timeline));
+        assert!(!note_open(&app));
+        assert_eq!(note_texts(&app), ["Saved first"]);
+
+        // The bin deletes a note at once; the undo brings it back.
+        let _ = app.update(Message::Navigate(Page::Notes));
+        let TreeState::Open(workspace) = &app.tree else {
+            panic!("the tree should be open");
+        };
+        let note = workspace.document.tree().notes().next().unwrap().id;
+        let _ = app.update(Message::Notes(notes_page::Message::Delete(note)));
+        assert!(shows(&app, "The note was deleted."));
+        assert!(note_texts(&app).is_empty());
+        let _ = app.update(Message::Shortcut(Shortcut::Undo));
+        assert_eq!(note_texts(&app), ["Saved first"]);
     }
 }
