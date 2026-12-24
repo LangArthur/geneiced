@@ -1022,7 +1022,7 @@ mod tests {
         };
         assert!(shows(&page, "With a death date") && shows(&page, "Alive"));
         assert!(shows(&page, "Incomplete cards"));
-        assert!(shows(&page, "Without a death date or “Is alive”"));
+        assert!(shows(&page, "Death not recorded"));
         let complete = page.statistics().unwrap().overview.persons - total;
         assert!(shows(&page, &complete.to_string()));
         assert!(shows(&page, "complete cards"));
@@ -1063,16 +1063,16 @@ mod tests {
             WarningChecks::on(0),
             CompletenessChecks::default(),
         );
-        assert!(shows(&page, "Without a birth date"));
-        assert!(!shows(&page, "Without an exact birth date"));
+        assert!(shows(&page, "Birth not recorded"));
+        assert!(!shows(&page, "Without an exact birth date recorded"));
 
         let strict = CompletenessChecks { exact_dates: true };
         page.refresh(&document, WarningChecks::on(0), strict);
         assert_eq!(page.statistics().unwrap().incomplete.checks, strict);
-        assert!(shows(&page, "Without an exact birth date"));
-        assert!(shows(&page, "Without an exact death date or “Is alive”"));
+        assert!(shows(&page, "Without an exact birth date recorded"));
+        assert!(shows(&page, "Without an exact death recorded"));
         assert!(shows(&page, "With a marriage not exactly dated"));
-        assert!(!shows(&page, "Without a birth date"));
+        assert!(!shows(&page, "Birth not recorded"));
     }
 
     #[test]
